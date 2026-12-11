@@ -1,3 +1,5 @@
+> **New:** [`shooter/`](shooter/) contains *Arena Ops*, a 3D third-person shooter prototype (Angular 22 + three.js). See [`shooter/README.md`](shooter/README.md).
+
 # Getting Started with Create React App
 
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).

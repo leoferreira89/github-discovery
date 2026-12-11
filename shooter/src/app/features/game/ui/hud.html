@@ -1,0 +1,58 @@
+<div class="crosshair" aria-hidden="true" [style.--gap.px]="crosshairGap()">
+  <span class="arm top"></span>
+  <span class="arm bottom"></span>
+  <span class="arm left"></span>
+  <span class="arm right"></span>
+  <span class="dot"></span>
+</div>
+
+@for (h of [store.hitMarker()]; track h.id) {
+  @if (h.id > 0) {
+    <div class="hit-marker" [class.kill]="h.kill" aria-hidden="true"></div>
+  }
+}
+
+@for (d of [store.damageFlash()]; track d) {
+  @if (d > 0) {
+    <div class="damage-flash" aria-hidden="true"></div>
+  }
+}
+<div class="low-health" [class.active]="store.lowHealth()" aria-hidden="true"></div>
+
+@for (b of [store.waveBanner()]; track b.id) {
+  @if (b.id > 0) {
+    <div class="wave-banner" aria-hidden="true">WAVE {{ b.wave }}</div>
+  }
+}
+<p class="sr-only" aria-live="polite">Wave {{ store.waveBanner().wave }}</p>
+
+<section class="panel top-left" aria-label="Score">
+  <div class="stat"><span class="label">Score</span><span class="value">{{ store.score() }}</span></div>
+  <div class="stat"><span class="label">Wave</span><span class="value">{{ store.wave() }}</span></div>
+  <div class="stat"><span class="label">Enemies</span><span class="value">{{ store.enemiesRemaining() }}</span></div>
+</section>
+
+<section class="panel bottom-left" aria-label="Health">
+  <span class="label">Health</span>
+  <div
+    class="bar"
+    role="progressbar"
+    aria-label="Health"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    [attr.aria-valuenow]="store.health()"
+    [class.low]="store.lowHealth()"
+  >
+    <div class="fill" [style.width.%]="store.healthPercent()"></div>
+  </div>
+  <span class="value">{{ store.health() }}</span>
+</section>
+
+<section class="panel bottom-right" aria-label="Ammunition">
+  @if (store.reloading()) {
+    <span class="reloading">RELOADING</span>
+  } @else {
+    <span class="ammo" [class.empty]="store.ammo() <= 5">{{ store.ammo() }}</span>
+    <span class="label">/ {{ store.magazineSize }} · ∞</span>
+  }
+</section>

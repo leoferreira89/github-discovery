@@ -1,0 +1,41 @@
+/** Tunable gameplay constants. Values map to requirements in docs/specs/0001. */
+export const CONFIG = {
+  arenaHalfSize: 40,
+  gravity: 24,
+  maxFrameDelta: 0.05,
+  player: {
+    radius: 0.45,
+    height: 1.8,
+    walkSpeed: 6,
+    sprintMultiplier: 1.6,
+    jumpSpeed: 8.5,
+    maxHealth: 100,
+    regenDelay: 4,
+    regenPerSecond: 5,
+  },
+  camera: {
+    pivotHeight: 1.6,
+    hip: { distance: 4.2, shoulder: 0.9, fov: 70 },
+    aim: { distance: 2.7, shoulder: 0.75, fov: 48 },
+    sensitivity: 0.0022,
+    maxPitch: 1.2,
+    collisionPadding: 0.25,
+    recoilKick: 0.012,
+    recoilRecovery: 10,
+  },
+  weapon: {
+    magazineSize: 30,
+    fireInterval: 0.1,
+    reloadTime: 1.5,
+    damage: 25,
+    range: 120,
+    spread: { aim: 0.004, hip: 0.02, movingBonus: 0.02 },
+  },
+  enemies: {
+    grunt: { health: 50, speed: 4.2, radius: 0.5, height: 1.7, meleeDamage: 8, meleeRange: 1.3, meleeCooldown: 1.1, score: 100, color: 0xd9433b },
+    gunner: { health: 75, speed: 3, radius: 0.55, height: 1.9, preferredRange: 12, fireCooldown: 1.6, score: 150, color: 0x8e4fd6 },
+    projectile: { speed: 14, damage: 8, radius: 0.18, lifetime: 4 },
+    separation: 1.3,
+  },
+  waves: { baseCount: 3, perWave: 2, gunnerFromWave: 2, gunnerRatio: 0.3, interWaveDelay: 3, minSpawnDistance: 18 },
+} as const;

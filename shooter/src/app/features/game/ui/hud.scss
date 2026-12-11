@@ -1,0 +1,203 @@
+:host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 70%);
+}
+
+.crosshair {
+  --gap: 8px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+
+  .arm {
+    position: absolute;
+    background: #fff;
+    box-shadow: 0 0 2px #000;
+    transition: transform 80ms linear;
+  }
+  .top,
+  .bottom {
+    width: 2px;
+    height: 9px;
+    left: -1px;
+  }
+  .left,
+  .right {
+    width: 9px;
+    height: 2px;
+    top: -1px;
+  }
+  .top { bottom: var(--gap); }
+  .bottom { top: var(--gap); }
+  .left { right: var(--gap); }
+  .right { left: var(--gap); }
+  .dot {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    left: -1px;
+    top: -1px;
+    background: #fff;
+  }
+}
+
+.hit-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  background:
+    linear-gradient(45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%);
+  mask: radial-gradient(circle, transparent 6px, #000 7px);
+  animation: fade 220ms ease-out forwards;
+
+  &.kill {
+    background:
+      linear-gradient(45deg, transparent 44%, #ff4d4d 44%, #ff4d4d 56%, transparent 56%),
+      linear-gradient(-45deg, transparent 44%, #ff4d4d 44%, #ff4d4d 56%, transparent 56%);
+    transform: scale(1.4);
+  }
+}
+
+.damage-flash {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 140px 40px rgb(220 20 20 / 65%);
+  animation: fade 450ms ease-out forwards;
+}
+
+.low-health {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 300ms;
+  box-shadow: inset 0 0 180px 60px rgb(140 0 0 / 55%);
+  &.active {
+    opacity: 1;
+  }
+}
+
+.wave-banner {
+  position: absolute;
+  top: 22%;
+  width: 100%;
+  text-align: center;
+  font-size: clamp(2rem, 6vw, 4rem);
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  animation: banner 2.2s ease-out forwards;
+}
+
+.panel {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  background: rgb(10 16 24 / 62%);
+}
+
+.label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #d5dde6;
+}
+
+.value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.top-left {
+  top: 1rem;
+  left: 1rem;
+  gap: 1.25rem;
+  .stat {
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+.bottom-left {
+  bottom: 1rem;
+  left: 1rem;
+  .bar {
+    width: 220px;
+    height: 12px;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 18%);
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    background: linear-gradient(90deg, #3ddc84, #7cf2a9);
+    transition: width 120ms linear;
+  }
+  .bar.low .fill {
+    background: linear-gradient(90deg, #ff3b3b, #ff7a59);
+  }
+}
+
+.bottom-right {
+  bottom: 1rem;
+  right: 1rem;
+  .ammo {
+    font-size: 2rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    &.empty {
+      color: #ff8a80;
+    }
+  }
+  .reloading {
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    color: #ffd54f;
+    animation: pulse 0.6s ease-in-out infinite alternate;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes banner {
+  0% { opacity: 0; transform: scale(1.3); }
+  15% { opacity: 1; transform: scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes pulse {
+  from { opacity: 0.5; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hit-marker,
+  .damage-flash,
+  .wave-banner,
+  .reloading {
+    animation-duration: 1ms;
+  }
+}

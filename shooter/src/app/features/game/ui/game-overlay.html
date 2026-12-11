@@ -1,0 +1,43 @@
+@let status = store.gameStatus();
+@if (status !== 'playing') {
+  <div class="backdrop">
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+      @switch (status) {
+        @case ('menu') {
+          <h1 id="overlay-title">Arena Ops</h1>
+          <p class="tagline">Third-person shooter prototype · survive the waves</p>
+        }
+        @case ('paused') {
+          <h1 id="overlay-title">Paused</h1>
+        }
+        @case ('gameover') {
+          <h1 id="overlay-title">Game Over</h1>
+          <p class="result" aria-live="assertive">
+            Score <strong>{{ store.score() }}</strong> · Wave <strong>{{ store.wave() }}</strong>
+            <br />
+            Best <strong>{{ store.bestScore() }}</strong>
+          </p>
+        }
+      }
+
+      <button #playButton type="button" class="play" (click)="playRequested.emit()">
+        @switch (status) {
+          @case ('paused') { Resume }
+          @case ('gameover') { Play again }
+          @default { Play }
+        }
+      </button>
+
+      <dl class="controls" aria-label="Controls">
+        <div><dt>W A S D</dt><dd>Move</dd></div>
+        <div><dt>Shift</dt><dd>Sprint</dd></div>
+        <div><dt>Space</dt><dd>Jump</dd></div>
+        <div><dt>Mouse</dt><dd>Look</dd></div>
+        <div><dt>Left click</dt><dd>Shoot</dd></div>
+        <div><dt>Right click</dt><dd>Aim</dd></div>
+        <div><dt>R</dt><dd>Reload</dd></div>
+        <div><dt>Esc</dt><dd>Pause</dd></div>
+      </dl>
+    </div>
+  </div>
+}

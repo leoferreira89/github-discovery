@@ -1,0 +1,30 @@
+services:
+  # Dev server with live reload → http://localhost:4200
+  shooter:
+    build:
+      context: .
+      target: dev
+    ports:
+      - "4200:4200"
+    volumes:
+      - ./src:/app/src
+      - ./public:/app/public
+
+  # Production build served by nginx → http://localhost:8080
+  shooter-prod:
+    profiles: [prod]
+    build:
+      context: .
+      target: prod
+    ports:
+      - "8080:80"
+
+  # One-off tooling: docker compose run --rm tools pnpm lint|test|build
+  tools:
+    profiles: [tools]
+    build:
+      context: .
+      target: base
+    volumes:
+      - ./src:/app/src
+      - ./public:/app/public
