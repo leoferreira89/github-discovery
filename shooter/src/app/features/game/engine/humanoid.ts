@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import type { Grip } from './weapon';
+
+/** What the body is doing, for skeletal animation (see thomas-model.ts, thug-model.ts). */
+export type MotionState = 'idle' | 'walk' | 'run' | 'crouch' | 'crouch_walk' | 'jump' | 'dive' | 'death';
+
+export interface Motion {
+  state: MotionState;
+  /** Ground speed in m/s; negative when moving backwards (plays the gait in reverse). */
+  speed: number;
+}
 
 export interface Humanoid {
   root: THREE.Group;
@@ -7,11 +17,25 @@ export interface Humanoid {
   rightLeg: THREE.Object3D;
   /** Optional part (e.g. a coat skirt) that sways with the stride. */
   sway?: THREE.Object3D;
-  /** Muzzle (only when built with a gun). */
+  /** Muzzle (only when built with a gun); the equipped gun's once one hangs on gunMount. */
   muzzle?: THREE.Object3D;
+  /** Where a gun model's grip goes, in the right hand (rigged Thomas; spec 0008). */
+  gunMount?: THREE.Object3D;
+  /** Switches the arms between the long-gun hold and the two-handed pistol hold. */
+  setGrip?: (grip: Grip) => void;
   materials: THREE.MeshStandardMaterial[];
   /** Meshes to raycast against for hits. */
   hitMeshes: THREE.Mesh[];
+  /** Skeletal animation driver (see thomas-model.ts); when set it replaces animateLegs. */
+  animate?: (dt: number, motion: Motion) => void;
+  /** Plays the firing recoil on top of whatever the body is doing. */
+  recoil?: () => void;
+  /** Plays the attack (a punch, or the weapon's recoil) on top of whatever the body is doing (thugs). */
+  attack?: () => void;
+  /** Plays a flinch from being hit on top of whatever the body is doing (thugs). */
+  flinch?: () => void;
+  /** A gunman's gun out (in his hands) or put away, arms hanging (spec 0024). */
+  setArmed?: (armed: boolean) => void;
   dispose(): void;
 }
 

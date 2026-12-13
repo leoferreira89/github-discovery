@@ -1,0 +1,157 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+
+/**
+ * The nostalgic noir look (spec 0011): an old print of a night film.
+ * - Colour drained to a cool silver-grey, except reds (the Eye, neon, blood) and warm lamp light, which keep some of theirs.
+ * - A hard contrast curve, blacks lifted a touch toward blue, highlights warmed toward sepia.
+ * - Soft halation (bloom) round lamps and neon, computed at half resolution.
+ * - Film grain, a vignette, a faint exposure flicker, and now and then a dust speck or a scratch.
+ */
+const NoirShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    time: { value: 0 },
+    flicker: { value: 0 },
+    strength: { value: 1 },
+    /** Slow motion (spec 0013): VESPER's cold, dark-edged look, 0..1. */
+    slowmo: { value: 0 },
+    resolution: { value: new THREE.Vector2(1, 1) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float time;
+    uniform float flicker;
+    uniform float strength;
+    uniform float slowmo;
+    uniform vec2 resolution;
+    varying vec2 vUv;
+
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+    vec3 rgb2hsv(vec3 c) {
+      vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+      vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+      vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+      float d = q.x - min(q.w, q.y);
+      return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+    }
+
+    void main() {
+      // A whisper of lens fringing toward the corners.
+      vec2 c = vUv - 0.5;
+      float edge = dot(c, c);
+      vec2 shift = c * edge * 0.006;
+      vec3 col;
+      col.r = texture2D(tDiffuse, vUv + shift).r;
+      col.g = texture2D(tDiffuse, vUv).g;
+      col.b = texture2D(tDiffuse, vUv - shift).b;
+      vec3 src = col;
+      // A touch more exposure: the curve below eats the shadows.
+      col = 1.0 - exp(-col * 1.45);
+      col /= 1.0 - exp(-1.45);
+
+      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 hsv = rgb2hsv(col);
+      // Reds keep their colour, warm lamp light keeps some; everything else goes silver.
+      float red = smoothstep(0.08, 0.0, min(hsv.x, 1.0 - hsv.x)) * smoothstep(0.25, 0.55, hsv.y);
+      float warm = smoothstep(0.03, 0.12, hsv.x) * smoothstep(0.17, 0.1, hsv.x) * smoothstep(0.45, 0.9, luma);
+      float keep = clamp(0.12 + red * 0.75 + warm * 0.3, 0.0, 1.0);
+      col = mix(vec3(luma), col, keep);
+
+      // Split tone: cool shadows, sepia highlights.
+      vec3 shadowTint = vec3(0.86, 0.94, 1.08);
+      vec3 highTint = vec3(1.1, 1.0, 0.82);
+      col *= mix(shadowTint, highTint, smoothstep(0.15, 0.75, luma));
+
+      // Contrast curve around mid grey, with blacks lifted slightly (old print stock).
+      col = clamp((col - 0.5) * 1.12 + 0.5, 0.0, 1.0);
+      col = col * col * (3.0 - 2.0 * col) * 0.35 + col * 0.65;
+      col = col * 0.96 + vec3(0.018, 0.02, 0.028);
+
+      // Exposure flicker of an old projector.
+      col *= 1.0 + flicker;
+
+      // Vignette.
+      float vig = smoothstep(0.85, 0.25, length(c * vec2(1.0, 0.85)));
+      col *= mix(0.55, 1.0, vig);
+
+      // Slow motion: colder, and the edges sink further (VESPER's slow_motion.gd shader).
+      float gs = dot(col, vec3(0.3, 0.59, 0.11));
+      col = mix(col, vec3(gs * 0.85, gs * 0.95, gs * 1.15), 0.8 * slowmo);
+      col *= 1.0 - (1.0 - vig) * 0.6 * slowmo;
+
+      // Grain: finer and stronger in the shadows.
+      vec2 px = floor(vUv * resolution / 1.5);
+      float g = hash(px + fract(time * 13.7) * 97.0) - 0.5;
+      col += g * mix(0.085, 0.035, luma);
+
+      // Dust specks and the odd vertical scratch.
+      float frame = floor(time * 24.0);
+      float speck = step(0.9993, hash(px * 0.37 + frame));
+      col = mix(col, vec3(0.92), speck * 0.6);
+      float scratchOn = step(0.93, hash(vec2(frame, 3.1)));
+      float sx = hash(vec2(frame, 7.7));
+      float scratch = scratchOn * smoothstep(0.0015, 0.0, abs(vUv.x - sx)) * (0.5 + 0.5 * hash(vec2(floor(vUv.y * 40.0), frame)));
+      col = mix(col, vec3(0.85, 0.82, 0.74), scratch * 0.45);
+
+      gl_FragColor = vec4(mix(src, col, strength), 1.0);
+    }
+  `,
+};
+
+export class NoirPost {
+  private readonly composer: EffectComposer;
+  private readonly bloom: UnrealBloomPass;
+  private readonly grade: ShaderPass;
+  private time = 0;
+  private flicker = 0;
+  /** Eased toward 1 while slow motion is on. */
+  slowmo = 0;
+
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+  ) {
+    this.composer = new EffectComposer(renderer);
+    this.composer.addPass(new RenderPass(scene, camera));
+    // Halation: half resolution, only the brightest things (lamps, neon, muzzle flashes).
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.82);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(NoirShader);
+    this.composer.addPass(this.grade);
+  }
+
+  setSize(w: number, h: number, pixelRatio: number): void {
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(w, h);
+    this.bloom.setSize(Math.max(1, Math.round((w * pixelRatio) / 2)), Math.max(1, Math.round((h * pixelRatio) / 2)));
+    (this.grade.uniforms['resolution'].value as THREE.Vector2).set(w * pixelRatio, h * pixelRatio);
+  }
+
+  render(dt: number): void {
+    this.time += dt;
+    // A slow random walk, pulled back to zero: the light breathes a little, like a projector lamp.
+    this.flicker = THREE.MathUtils.clamp(this.flicker * 0.9 + (Math.random() - 0.5) * 0.012, -0.03, 0.03);
+    this.grade.uniforms['time'].value = this.time;
+    this.grade.uniforms['flicker'].value = this.flicker;
+    this.grade.uniforms['slowmo'].value = this.slowmo;
+    this.composer.render(dt);
+  }
+
+  dispose(): void {
+    this.bloom.dispose();
+    this.grade.dispose();
+    this.composer.dispose();
+  }
+}

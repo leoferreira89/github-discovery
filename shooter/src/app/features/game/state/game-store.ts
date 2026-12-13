@@ -1,6 +1,22 @@
+import type { TalkView } from '../engine/dialogue';
+import type { LootView } from '../engine/loot';
+import type { ShopView } from '../engine/shop';
 import { computed, Service, signal } from '@angular/core';
-import { GameEvent, GameSink, GameStatus, HudSnapshot } from '../engine/game-events';
+import {
+  Awareness,
+  CaseNote,
+  ChapterResults,
+  ClueView,
+  GameEvent,
+  GameMode,
+  GameSink,
+  GameStatus,
+  HudSnapshot,
+  RoomView,
+} from '../engine/game-events';
 import { CONFIG } from '../engine/config';
+import type { ProgressView } from '../engine/progression';
+import { START_WEAPON, WEAPONS, WeaponId } from '../engine/weapon';
 
 /**
  * Single source of UI truth for the game. The engine writes through the `GameSink`
@@ -10,30 +26,80 @@ import { CONFIG } from '../engine/config';
 export class GameStore implements GameSink {
   readonly gameStatus = signal<GameStatus>('menu');
   readonly health = signal<number>(CONFIG.player.maxHealth);
-  readonly ammo = signal<number>(CONFIG.weapon.magazineSize);
+  readonly weapon = signal<WeaponId | 'fists'>(START_WEAPON);
+  readonly magazineSize = signal<number>(WEAPONS[START_WEAPON].magazineSize);
+  readonly ammo = signal<number>(WEAPONS[START_WEAPON].magazineSize);
   readonly reloading = signal(false);
   readonly score = signal(0);
   readonly wave = signal(0);
   readonly enemiesRemaining = signal(0);
-  readonly spread = signal<number>(CONFIG.weapon.spread.hip);
+  readonly spread = signal<number>(WEAPONS[START_WEAPON].spread.hip);
   readonly aiming = signal(false);
   /** Incremented per event so the UI can restart CSS animations. */
-  readonly hitMarker = signal({ id: 0, kill: false });
+  readonly hitMarker = signal({ id: 0, kill: false, crit: false });
   readonly damageFlash = signal(0);
   readonly waveBanner = signal({ id: 0, wave: 0 });
+  /** Caption of the current opening shot (spec 0007). */
+  readonly introCaption = signal({ title: '', subtitle: '' });
+
+  // Story (spec 0011).
+  readonly mode = signal<GameMode>('story');
+  readonly prompt = signal<string | null>(null);
+  readonly awareness = signal<Awareness>('hidden');
+  /** Out of the lamps' light (spec 0025). */
+  readonly shadow = signal(false);
+  /** The subtitle on screen; `id` restarts its typewriter. */
+  readonly subtitle = signal<{ id: number; speaker: string; text: string; seconds: number } | null>(null);
+  readonly notice = signal({ id: 0, text: '' });
+  readonly objective = signal({ id: 0, text: '' });
+  readonly clue = signal<ClueView | null>(null);
+  readonly room = signal<RoomView | null>(null);
+  readonly caseNotes = signal<CaseNote[]>([]);
+  readonly results = signal<ChapterResults | null>(null);
+  private subtitleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Attributes and skills (spec 0013).
+  readonly maxHealth = signal<number>(CONFIG.player.maxHealth);
+  readonly progress = signal<ProgressView | null>(null);
+  readonly slowMotion = signal({ available: false, active: false, energy: 1 });
+  /** "+30 XP" and "LEVEL 3"; `id` restarts its animation. */
+  readonly xpToast = signal({ id: 0, amount: 0, levels: 0 });
+  /** The case file is open over the pause screen. */
+  readonly caseFileOpen = signal(false);
+  /** Spec 0016: spare rounds for the gun in hand (null = never runs out), cash, medkits, and a body's open pockets. */
+  readonly reserve = signal<number | null>(null);
+  readonly money = signal(0);
+  readonly medkits = signal(0);
+  readonly loot = signal<LootView | null>(null);
+  readonly shop = signal<ShopView | null>(null);
+  /** An open conversation (spec 0017). */
+  readonly talk = signal<TalkView | null>(null);
 
   readonly bestScore = signal(0);
-  readonly healthPercent = computed(() => (this.health() / CONFIG.player.maxHealth) * 100);
+  readonly healthPercent = computed(() => (this.health() / this.maxHealth()) * 100);
   readonly lowHealth = computed(() => this.healthPercent() <= 30);
-  readonly magazineSize = CONFIG.weapon.magazineSize;
+  readonly weaponName = computed(() => {
+    const w = this.weapon();
+    return w === 'fists' ? 'Fists' : WEAPONS[w].name;
+  });
+  /** The last fifth of a magazine (always the last round). */
+  readonly lowAmmo = computed(() => this.ammo() <= Math.max(1, Math.floor(this.magazineSize() / 5)));
 
   status(status: GameStatus): void {
     this.gameStatus.set(status);
+    if (status !== 'paused') this.caseFileOpen.set(false);
+    if (status !== 'reading') {
+      this.loot.set(null);
+      this.talk.set(null);
+      this.shop.set(null);
+    }
     if (status === 'gameover') this.bestScore.update((b) => Math.max(b, this.score()));
   }
 
   snapshot(s: HudSnapshot): void {
     this.health.set(s.health);
+    this.weapon.set(s.weapon);
+    this.magazineSize.set(s.magazineSize);
     this.ammo.set(s.ammo);
     this.reloading.set(s.reloading);
     this.score.set(s.score);
@@ -41,18 +107,73 @@ export class GameStore implements GameSink {
     this.enemiesRemaining.set(s.enemiesRemaining);
     this.spread.set(s.spread);
     this.aiming.set(s.aiming);
+    this.mode.set(s.mode);
+    this.prompt.set(s.prompt);
+    this.awareness.set(s.awareness);
+    this.shadow.set(s.shadow ?? false);
+    this.maxHealth.set(s.maxHealth);
+    this.slowMotion.set(s.slowMotion);
+    this.reserve.set(s.reserve);
+    this.money.set(s.money);
+    this.medkits.set(s.medkits);
   }
 
   event(e: GameEvent): void {
     switch (e.type) {
       case 'hit':
-        this.hitMarker.update((h) => ({ id: h.id + 1, kill: e.kill }));
+        this.hitMarker.update((h) => ({ id: h.id + 1, kill: e.kill, crit: !!e.crit }));
         break;
       case 'damaged':
         this.damageFlash.update((n) => n + 1);
         break;
+      case 'intro':
+        this.introCaption.set({ title: e.title, subtitle: e.subtitle });
+        break;
       case 'wave-start':
         this.waveBanner.update((b) => ({ id: b.id + 1, wave: e.wave }));
+        break;
+      case 'say': {
+        const id = (this.subtitle()?.id ?? 0) + 1;
+        this.subtitle.set({ id, speaker: e.speaker, text: e.text, seconds: e.seconds });
+        clearTimeout(this.subtitleTimer);
+        this.subtitleTimer = setTimeout(() => {
+          if (this.subtitle()?.id === id) this.subtitle.set(null);
+        }, e.seconds * 1000);
+        break;
+      }
+      case 'note':
+        this.notice.update((n) => ({ id: n.id + 1, text: e.text }));
+        break;
+      case 'objective':
+        this.objective.update((o) => ({ id: o.id + 1, text: e.text }));
+        break;
+      case 'modal':
+        this.clue.set(e.clue);
+        this.room.set(e.room);
+        break;
+      case 'case-notes':
+        this.caseNotes.set(e.notes);
+        break;
+      case 'chapter-end':
+        this.results.set(e.results);
+        break;
+      case 'progress':
+        this.progress.set(e.progress);
+        break;
+      case 'xp':
+        this.xpToast.update((t) => ({ id: t.id + 1, amount: e.amount, levels: e.levels }));
+        break;
+      case 'case-file':
+        this.caseFileOpen.set(true);
+        break;
+      case 'loot':
+        this.loot.set(e.loot);
+        break;
+      case 'shop':
+        this.shop.set(e.shop);
+        break;
+      case 'talk':
+        this.talk.set(e.talk);
         break;
     }
   }

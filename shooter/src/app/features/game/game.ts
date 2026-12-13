@@ -1,19 +1,67 @@
-import { afterNextRender, Component, DestroyRef, ElementRef, inject, viewChild } from '@angular/core';
+import { afterNextRender, Component, DestroyRef, effect, ElementRef, inject, viewChild } from '@angular/core';
 import { GameEngine } from './engine/game-engine';
 import { GameStore } from './state/game-store';
+import type { GameMode } from './engine/game-events';
+import { ChapterResultsScreen } from './ui/chapter-results';
+import { Cutscene } from './ui/cutscene';
 import { GameOverlay } from './ui/game-overlay';
+import { LootPanel } from './ui/loot-panel';
+import { ShopPanel } from './ui/shop-panel';
+import { TalkPanel } from './ui/talk-panel';
+import { ReadingOverlay } from './ui/reading-overlay';
+import { StoryHud } from './ui/story-hud';
 import { Hud } from './ui/hud';
+import { IntroOverlay } from './ui/intro-overlay';
+import { MenuAudio } from './ui/menu-audio';
+import { TitleScreen } from './ui/title-screen';
 
 /** Hosts the WebGL canvas and wires the engine to the signal store. */
 @Component({
   selector: 'app-game',
-  imports: [Hud, GameOverlay],
+  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, Cutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
   template: `
     <canvas #canvas aria-label="Game view" role="img"></canvas>
-    @if (store.gameStatus() !== 'menu') {
-      <app-hud />
+    @switch (store.gameStatus()) {
+      @case ('menu') {
+        <app-title-screen (start)="start($event)" />
+      }
+      @case ('cutscene') {
+        <app-cutscene (done)="play()" />
+      }
+      @case ('intro') {
+        <app-intro-overlay />
+      }
+      @case ('chapter-end') {
+        <app-chapter-results (menu)="toMenu()" />
+      }
+      @case ('reading') {
+        <app-story-hud />
+        <app-talk-panel (choose)="engine?.chooseTalk($event)" (next)="engine?.talkNext()" (leave)="engine?.closeTalk($event)" />
+        <app-loot-panel
+          (take)="engine?.takeLoot($event)"
+          (takeAll)="engine?.takeAllLoot()"
+          (leave)="engine?.closeLoot($event)"
+        />
+        <app-shop-panel (buy)="engine?.buy($event)" (leave)="engine?.closeShop($event)" />
+        <app-reading-overlay
+          (hotspot)="engine?.useHotspot($event)"
+          (closeClue)="engine?.closeClue($event)"
+          (leaveRoom)="engine?.leaveRoom($event)"
+        />
+      }
+      @default {
+        <app-hud />
+        @if (store.mode() === 'story') {
+          <app-story-hud />
+        }
+      }
     }
-    <app-game-overlay (playRequested)="play()" />
+    <app-game-overlay
+      (playRequested)="play()"
+      (menuRequested)="toMenu()"
+      (spendAttribute)="engine?.spendAttribute($event)"
+      (spendSkill)="engine?.spendSkill($event)"
+    />
   `,
   styles: `
     :host {
@@ -32,18 +80,53 @@ import { Hud } from './ui/hud';
 })
 export class Game {
   protected readonly store = inject(GameStore);
+  private readonly audio = inject(MenuAudio);
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
-  private engine?: GameEngine;
+  protected engine?: GameEngine;
 
   constructor() {
     const destroyRef = inject(DestroyRef);
     afterNextRender(() => {
       this.engine = new GameEngine(this.canvas().nativeElement, this.store);
     });
-    destroyRef.onDestroy(() => this.engine?.dispose());
+    // Ctrl crouches (spec 0024), and Ctrl+W would close the tab mid-game: in fullscreen the keyboard is locked to the
+    // game; otherwise the browser asks before leaving while a game is on.
+    const keepTab = (e: BeforeUnloadEvent) => {
+      if (this.store.gameStatus() !== 'menu') e.preventDefault();
+    };
+    const lockKeys = () => {
+      const kb = (navigator as Navigator & { keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+      if (document.fullscreenElement) void kb?.lock?.().catch(() => undefined);
+      else kb?.unlock?.();
+    };
+    window.addEventListener('beforeunload', keepTab);
+    document.addEventListener('fullscreenchange', lockKeys);
+    destroyRef.onDestroy(() => {
+      window.removeEventListener('beforeunload', keepTab);
+      document.removeEventListener('fullscreenchange', lockKeys);
+      this.engine?.dispose();
+      this.audio.stopAll();
+    });
+    // Back on the title screen (from pause or game over) the theme starts again.
+    let last = this.store.gameStatus();
+    effect(() => {
+      const status = this.store.gameStatus();
+      if (status === 'menu' && last !== 'menu') this.audio.startMenu();
+      last = status;
+    });
+  }
+
+  /** From the title: the story starts with its prologue, the arena straight away. */
+  protected start(mode: GameMode): void {
+    if (mode === 'story') this.engine?.startStory();
+    else this.engine?.play('arena');
   }
 
   protected play(): void {
     this.engine?.play();
+  }
+
+  protected toMenu(): void {
+    this.engine?.toMenu();
   }
 }

@@ -7,7 +7,14 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "lint": "ng lint"
+    "lint": "ng lint",
+    "model:gunsmith": "node tools/blender/build-model.mjs gunsmith",
+    "model:thomas": "node tools/blender/build-model.mjs thomas_rigged",
+    "model:thugs": "node tools/blender/build-thugs.mjs",
+    "model:pedestrians": "node tools/blender/build-pedestrians.mjs",
+    "model": "node tools/blender/build-model.mjs",
+    "models": "node tools/blender/build-model.mjs gunsmith pierce_hart tenement hotel pawnshop lastcall tailor drugstore books barber cafe laundry sals diner jazz taxi odeon clinic",
+    "models:stores": "node tools/blender/build-model.mjs tailor drugstore books barber cafe laundry sals diner jazz taxi odeon clinic"
   },
   "private": true,
   "packageManager": "pnpm@10.28.0",
@@ -18,6 +25,7 @@
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "rxjs": "~7.8.0",
     "three": "^0.187.0",
     "tslib": "^2.3.0"
@@ -28,6 +36,7 @@
     "@angular/cli": "^22.3.1",
     "@angular/compiler-cli": "^22.3.0",
     "@eslint/js": "^10.0.1",
+    "@gltf-transform/cli": "^4.5.1",
     "@types/three": "^0.187.0",
     "angular-eslint": "22.8.0",
     "eslint": "^10.14.0",

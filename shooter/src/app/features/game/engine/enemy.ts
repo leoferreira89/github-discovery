@@ -2,9 +2,14 @@ import * as THREE from 'three';
 import { Aabb } from './collision';
 import { CONFIG } from './config';
 import { animateLegs, buildHumanoid, Humanoid } from './humanoid';
+import type { Character } from './physics';
+import { attachThugModel, Prepared, thugGait } from './thug-model';
 import { EnemyKind } from './waves';
 
+/** Primitive bodies tip over and fade; skeletal thugs play their death clip, lie still a moment, then fade. */
 const DEATH_DURATION = 1.2;
+const SKELETAL_DEATH_DURATION = 3.2;
+const FADE_TIME = 0.6;
 
 /** A single enemy. Steering/AI is driven by `EnemyManager`; this holds state + visuals. */
 export class Enemy {
@@ -21,6 +26,10 @@ export class Enemy {
   stuckTime = 0;
   strafeSign: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
   strafeTimer = 0;
+  /** Rapier capsule while alive (spec 0006); null without physics or once dead. */
+  character: Character | null = null;
+  /** Story mode (spec 0011): the body stays where he fell, to be found and searched. */
+  keepBody = false;
   private flashTimer = 0;
   private deathTimer = 0;
 
@@ -29,6 +38,7 @@ export class Enemy {
     scene: THREE.Scene,
     x: number,
     z: number,
+    thug?: Prepared,
   ) {
     this.stats = CONFIG.enemies[kind];
     this.health = this.stats.health;
@@ -39,6 +49,7 @@ export class Enemy {
       visorColor: kind === 'gunner' ? 0xffd84a : 0xffb08a,
     });
     for (const m of this.model.hitMeshes) m.userData['enemy'] = this;
+    if (thug) attachThugModel(this.model, thug);
     this.position.set(x, 0, z);
     this.model.root.position.copy(this.position);
     scene.add(this.model.root);
@@ -50,7 +61,11 @@ export class Enemy {
 
   /** True once the death animation finished and the enemy can be removed. */
   get finished(): boolean {
-    return !this.alive && this.deathTimer >= DEATH_DURATION;
+    return !this.alive && !this.keepBody && this.deathTimer >= this.deathDuration;
+  }
+
+  private get deathDuration(): number {
+    return this.model.animate ? SKELETAL_DEATH_DURATION : DEATH_DURATION;
   }
 
   /** Applies damage; returns true if this hit killed it. */
@@ -58,34 +73,58 @@ export class Enemy {
     if (!this.alive) return false;
     this.health -= damage;
     this.flashTimer = 0.08;
+    if (this.alive) this.model.flinch?.();
     return !this.alive;
   }
 
-  updateVisuals(dt: number, moving: boolean): void {
-    const [bodyMat] = this.model.materials;
-    if (this.flashTimer > 0) {
-      this.flashTimer -= dt;
-      bodyMat.emissive.setHex(0xffffff);
-      bodyMat.emissiveIntensity = 0.9;
-    } else {
-      bodyMat.emissiveIntensity = 0;
+  /** Plays the attack animation (punch or shot), if the model has one. */
+  attack(): void {
+    this.model.attack?.();
+  }
+
+  /** `speed` is this frame's ground speed in m/s (picks idle, walk or run for skeletal thugs). */
+  updateVisuals(dt: number, speed: number): void {
+    const flash = this.flashTimer > 0;
+    if (flash) this.flashTimer -= dt;
+    for (const m of this.model.materials) {
+      if (flash) m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = flash ? 0.9 : 0;
     }
 
     if (!this.alive) {
       this.deathTimer += dt;
-      const t = Math.min(1, this.deathTimer / 0.4);
-      this.model.root.rotation.x = -t * (Math.PI / 2);
-      const fade = 1 - Math.max(0, (this.deathTimer - 0.6) / (DEATH_DURATION - 0.6));
-      for (const m of this.model.materials) m.opacity = fade;
-      animateLegs(this.model, 0, 0);
+      const dur = this.deathDuration;
+      if (this.model.animate) this.model.animate(dt, { state: 'death', speed: 0 });
+      else {
+        const t = Math.min(1, this.deathTimer / 0.4);
+        this.model.root.rotation.x = -t * (Math.PI / 2);
+        animateLegs(this.model, 0, 0);
+      }
+      if (this.keepBody) return;
+      const fade = THREE.MathUtils.clamp(1 - (this.deathTimer - (dur - FADE_TIME)) / FADE_TIME, 0, 1);
+      for (const m of this.model.materials) {
+        if (fade < 1 && !m.transparent) {
+          m.transparent = true;
+          m.needsUpdate = true;
+        }
+        m.opacity = fade;
+      }
       return;
     }
-    animateLegs(this.model, this.stride, moving ? 1 : 0);
+    if (this.model.animate) this.model.animate(dt, { state: thugGait(speed), speed });
+    else animateLegs(this.model, this.stride, speed > 0.15 ? 1 : 0);
     this.model.root.position.copy(this.position);
     this.model.root.rotation.y = this.facing;
   }
 
+  /** Removes the capsule so the body no longer blocks anyone. */
+  releaseCharacter(): void {
+    this.character?.dispose();
+    this.character = null;
+  }
+
   dispose(scene: THREE.Scene): void {
+    this.releaseCharacter();
     scene.remove(this.model.root);
     this.model.dispose();
   }

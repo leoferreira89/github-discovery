@@ -1,0 +1,155 @@
+import * as THREE from 'three';
+import { place, ResourceBag } from './kit';
+import { END, FENCE_HEIGHT, FRONT, MACHINE_PARTS, RIVER_ROAD_HALF, YARD_FENCES, YARD_GATE_HALF, YARD_X } from './layout';
+
+/** Where Chapter 1's things stand on the street (spec 0011). Shared by the dressing and the chapter script. */
+export const STORY_SPOTS = {
+  agencyDoor: { x: -49, z: -10.4 },
+  /** Morelli & Sons' door (spec 0023): the gun shop. */
+  gunsmithDoor: { x: -65, z: -10.4 },
+  poster: { x: -36, z: -11 },
+  alleyDoor: { x: -60.5, z: 11 },
+  hotelDoor: { x: -1, z: -10.4 },
+  pawnDoor: { x: -49.5, z: 10.4 },
+  salsCart: { x: -70, z: 10.4 },
+  lastCallDoor: { x: 14.5, z: 10.4 },
+  newsStand: { x: -2, z: -10.2 },
+  yardSign: { x: YARD_X, z: -YARD_GATE_HALF },
+  riverGate: { x: END + 0.5, z: 0 },
+} as const;
+
+function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('2D canvas unavailable');
+  draw(ctx);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** The Eye's mark: a red eye sprayed with a can, drips and all. */
+function drawEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = 'rgba(170, 18, 14, 0.92)';
+  ctx.lineWidth = r * 0.14;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - r, cy);
+  ctx.quadraticCurveTo(cx, cy - r * 0.85, cx + r, cy);
+  ctx.quadraticCurveTo(cx, cy + r * 0.85, cx - r, cy);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  for (const dx of [-0.55, -0.1, 0.4]) {
+    ctx.lineWidth = r * 0.05;
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * r, cy + r * 0.35);
+    ctx.lineTo(cx + dx * r, cy + r * (0.8 + Math.abs(dx)));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Street furniture Chapter 1 needs: the yard fence and gate, its sign, the river gate, the poster, the alley door. */
+export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink: THREE.Texture): void {
+  const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
+  const metal = bag.track(new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.55, metalness: 0.7 }));
+
+  // Yard fence across the street, with the gate leaves swung back against it.
+  for (const f of YARD_FENCES) {
+    const len = f.z1 - f.z0;
+    const map = chainLink.clone();
+    map.repeat.set(len / 0.5, FENCE_HEIGHT / 0.5);
+    map.needsUpdate = true;
+    bag.track(map);
+    const mat = bag.track(new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 }));
+    const cz = (f.z0 + f.z1) / 2;
+    place(group, bag.track(new THREE.PlaneGeometry(len, FENCE_HEIGHT)), mat, f.x, FENCE_HEIGHT / 2, cz, { ry: Math.PI / 2, receive: false });
+    place(group, unit, metal, f.x, FENCE_HEIGHT, cz, { sx: 0.06, sy: 0.06, sz: len });
+    const posts = Math.max(2, Math.round(len / 1.5) + 1);
+    for (let i = 0; i < posts; i++) place(group, unit, metal, f.x, FENCE_HEIGHT / 2, f.z0 + (len * i) / (posts - 1), { sx: 0.09, sy: FENCE_HEIGHT, sz: 0.09 });
+  }
+  const leafMap = chainLink.clone();
+  leafMap.repeat.set(YARD_GATE_HALF / 0.5, FENCE_HEIGHT / 0.5);
+  leafMap.needsUpdate = true;
+  bag.track(leafMap);
+  const leafMat = bag.track(new THREE.MeshStandardMaterial({ map: leafMap, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 }));
+  const leafGeo = bag.track(new THREE.PlaneGeometry(YARD_GATE_HALF, FENCE_HEIGHT - 0.2).translate(YARD_GATE_HALF / 2, 0, 0));
+  for (const s of [-1, 1]) {
+    // Hinged at the gate posts, swung open into the yard.
+    const leaf = place(group, leafGeo, leafMat, YARD_X, FENCE_HEIGHT / 2, s * YARD_GATE_HALF, { ry: s > 0 ? Math.PI / 2 - 1.25 : -Math.PI / 2 + 1.25, receive: false });
+    leaf.castShadow = false;
+    place(group, unit, metal, YARD_X, FENCE_HEIGHT / 2 + 0.2, s * YARD_GATE_HALF, { sx: 0.16, sy: FENCE_HEIGHT + 0.4, sz: 0.16 });
+  }
+
+  // The sign on the fence by the gate: "Private yard", and the Eye sprayed over it.
+  const signTex = bag.track(
+    canvasTexture(512, 256, (ctx) => {
+      ctx.fillStyle = '#d8d2bf';
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.strokeStyle = '#1b1b1b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(8, 8, 496, 240);
+      ctx.fillStyle = '#1b1b1b';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 46px Georgia, serif';
+      ctx.fillText('DELANCEY FREIGHT', 256, 72);
+      ctx.font = 'bold 34px Arial, sans-serif';
+      ctx.fillText('PRIVATE YARD', 256, 132);
+      ctx.font = '26px Arial, sans-serif';
+      ctx.fillText('NO ADMITTANCE', 256, 178);
+      ctx.fillStyle = 'rgba(60, 40, 20, 0.35)';
+      for (let i = 0; i < 40; i++) ctx.fillRect(Math.random() * 512, Math.random() * 256, 3 + Math.random() * 20, 2 + Math.random() * 6);
+      drawEye(ctx, 400, 168, 70);
+    }),
+  );
+  const signMat = bag.track(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7, side: THREE.DoubleSide }));
+  place(group, bag.track(new THREE.PlaneGeometry(1.6, 0.8)), signMat, YARD_X - 0.08, 1.9, -YARD_GATE_HALF - 1.4, { ry: -Math.PI / 2, shadow: false });
+
+  // River gate at the east end: two posts and the chain hanging loose; the road runs on between the buildings.
+  for (const s of [-1, 1]) place(group, unit, metal, END + 0.5, 1.4, s * RIVER_ROAD_HALF, { sx: 0.2, sy: 2.8, sz: 0.2 });
+  // The river road itself, beyond the street's own asphalt, out to the warehouse on the water.
+  const tarmac = bag.track(new THREE.MeshStandardMaterial({ color: 0x1a1b1d, roughness: 0.55, metalness: 0.1 }));
+  const roadGeo = bag.track(new THREE.PlaneGeometry(24, RIVER_ROAD_HALF * 2 + 1.6).rotateX(-Math.PI / 2));
+  place(group, roadGeo, tarmac, 109, 0.001, 0, { shadow: false });
+
+  // The Eye's wanted poster on the fence of the vacant lot by the agency.
+  const posterTex = bag.track(new THREE.TextureLoader().load('clues/wanted_poster.webp'));
+  posterTex.colorSpace = THREE.SRGBColorSpace;
+  const posterMat = bag.track(new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.85, side: THREE.DoubleSide }));
+  place(group, bag.track(new THREE.PlaneGeometry(1.1, 0.75)), posterMat, STORY_SPOTS.poster.x, 1.6, -FRONT + 0.03, { shadow: false });
+
+  // The alley door: a steel door in the fence of the alley by the pawn shop, the Eye sprayed beside it.
+  const doorTex = bag.track(
+    canvasTexture(256, 512, (ctx) => {
+      ctx.fillStyle = '#2a2d2c';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.strokeStyle = '#151716';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(14, 14, 228, 484);
+      ctx.strokeRect(40, 50, 176, 170);
+      ctx.strokeRect(40, 270, 176, 190);
+      ctx.fillStyle = '#9a8f78';
+      ctx.fillRect(200, 250, 16, 34);
+      ctx.fillStyle = 'rgba(90, 50, 30, 0.5)';
+      for (let i = 0; i < 60; i++) ctx.fillRect(Math.random() * 256, 380 + Math.random() * 132, 2 + Math.random() * 8, 2 + Math.random() * 20);
+    }),
+  );
+  const doorMat = bag.track(new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.6, metalness: 0.4 }));
+  place(group, unit, doorMat, STORY_SPOTS.alleyDoor.x, 1.1, FRONT + 0.05, { sx: 1.1, sy: 2.2, sz: 0.12, shadow: false });
+  const eyeTex = bag.track(canvasTexture(256, 256, (ctx) => drawEye(ctx, 128, 110, 90)));
+  const eyeMat = bag.track(new THREE.MeshBasicMaterial({ map: eyeTex, transparent: true, depthWrite: false }));
+  const eyeGeo = bag.track(new THREE.PlaneGeometry(0.9, 0.9));
+  place(group, eyeGeo, eyeMat, STORY_SPOTS.alleyDoor.x + 1.1, 1.7, FRONT - 0.03, { ry: Math.PI, shadow: false, receive: false });
+  // ...and on every crate of "machine parts".
+  for (const p of MACHINE_PARTS) {
+    for (const s of [-1, 1]) {
+      place(group, eyeGeo, eyeMat, p.x + s * 0.62, 1.2, p.z, { ry: s * (Math.PI / 2), sx: 0.8, sy: 0.8, shadow: false, receive: false });
+    }
+  }
+}

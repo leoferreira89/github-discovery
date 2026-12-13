@@ -210,6 +210,22 @@ export function stripeTexture(a: string, b: string): THREE.CanvasTexture {
   return toTexture(c);
 }
 
+/** Chain-link mesh (diamond wire on transparent). One tile = 0.5 m. Use with alphaTest. */
+export function chainLinkTexture(): THREE.CanvasTexture {
+  const [c, ctx] = canvas(64);
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.strokeStyle = '#8a8f94';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 32);
+  ctx.lineTo(32, 0);
+  ctx.lineTo(64, 32);
+  ctx.lineTo(32, 64);
+  ctx.closePath();
+  ctx.stroke();
+  return toTexture(c);
+}
+
 /** Glowing sign: coloured neon text on a dark panel. Returns texture + panel aspect ratio. */
 export function signTexture(text: string, color: string): { texture: THREE.CanvasTexture; aspect: number } {
   const h = 128;

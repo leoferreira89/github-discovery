@@ -41,3 +41,20 @@ over-the-shoulder camera (mostly seen from behind and 3/4) and must stay built f
 - [x] Placeholder replaced by Thomas in-game; recognizable from behind (coat, belt strap, hair) and from the front (face, shirt/tie, lapels).
 - [x] Muzzle flash and tracers start at the new gun's muzzle.
 - [x] `pnpm lint`, `pnpm test`, `pnpm build` pass.
+
+## 6. Blender model (revision 2)
+
+Built from the user's turnaround sheet and face close-up (`tools/blender/images/thomas_sheet.webp`, `thomas_face.webp`).
+
+| ID | Requirement |
+|----|-------------|
+| T-7 | `tools/blender/thomas.py` builds Thomas as one skinned mesh on a 26-bone skeleton: long open suede trench coat (lapels, collar, back yoke, epaulettes, cuff straps, double-breasted buttons, flap pockets, back belt with untied ends and buckle), shirt, tie, belt, trousers, shoes, sculpted head with the face photo projected on the front, hair cap with loose locks. Every material is textured (`TEXTURE CHECK: OK`). |
+| T-8 | Posed holding the SMG, then that pose is applied as the rest pose; gun and `muzzle` hang from the right-hand bone. Built with `pnpm model:thomas` (KTX2 + Draco) to `public/models/thomas.glb`. |
+| T-9 | The game shows the primitive Thomas at once and swaps in the GLB when it loads (`thomas-model.ts`); if it fails, the primitive stays. Walking turns the `leftLeg`/`rightLeg` swing into thigh-bone rotations and bends the back knee; the coat skirt follows the thighs. |
+| T-10 | A unit test checks the swap (body hidden, muzzle replaced) and the leg-bone pose. |
+
+![Blender Thomas: front, side, back, 3/4](../images/thomas-blender-turnaround.png)
+
+- [x] Model loads in game, no console errors; walks with the leg bones.
+- [x] `pnpm lint`, `pnpm test`, `pnpm build` pass.
+- [ ] Idle/run/aim clips (later: the gun pose is fixed for now).

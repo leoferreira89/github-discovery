@@ -61,3 +61,36 @@ export function place(
   parent.add(m);
   return m;
 }
+
+/**
+ * A level plane over x0..x1 × z0..z1 with rectangular holes cut in it (the subway's stairwell, spec 0021), in world
+ * coordinates (place it at the origin). UVs repeat every `tile` metres, as the arena's plain ground planes do.
+ */
+export function holedPlane(
+  x0: number,
+  x1: number,
+  z0: number,
+  z1: number,
+  tile: number,
+  holes: readonly { x0: number; x1: number; z0: number; z1: number }[],
+): THREE.BufferGeometry {
+  // Shape space is (x, -z): rotating it -90° about x lays it on the ground with +y up.
+  const shape = new THREE.Shape([
+    new THREE.Vector2(x0, -z1),
+    new THREE.Vector2(x1, -z1),
+    new THREE.Vector2(x1, -z0),
+    new THREE.Vector2(x0, -z0),
+  ]);
+  for (const h of holes) {
+    shape.holes.push(
+      new THREE.Path([new THREE.Vector2(h.x0, -h.z1), new THREE.Vector2(h.x0, -h.z0), new THREE.Vector2(h.x1, -h.z0), new THREE.Vector2(h.x1, -h.z1)]),
+    );
+  }
+  const g = new THREE.ShapeGeometry(shape);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - x0) / tile, (pos.getY(i) + z1) / tile);
+  uv.needsUpdate = true;
+  g.rotateX(-Math.PI / 2);
+  return g;
+}

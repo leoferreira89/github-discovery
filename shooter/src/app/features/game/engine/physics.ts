@@ -1,0 +1,198 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import { Aabb } from './collision';
+import { CONFIG } from './config';
+import { PropKind } from './map/layout';
+
+/** Collision shape and mass of each loose prop (origin at its base). */
+export const PROP_BODIES: Partial<Record<PropKind, { shape: 'cyl'; r: number; h: number; mass: number } | { shape: 'box'; hx: number; hy: number; hz: number; mass: number }>> = {
+  trashCan: { shape: 'cyl', r: 0.32, h: 0.95, mass: 6 },
+  drum: { shape: 'cyl', r: 0.31, h: 0.92, mass: 20 },
+  crate: { shape: 'box', hx: 0.4, hy: 0.4, hz: 0.4, mass: 10 },
+};
+
+/** Result of moving a character: its new feet position and whether it stands on something. */
+export interface CharacterMove {
+  x: number;
+  y: number;
+  z: number;
+  grounded: boolean;
+}
+
+/** A capsule moved by Rapier's kinematic character controller. Positions are at the feet. */
+export class Character {
+  private readonly controller: RAPIER.KinematicCharacterController;
+  private readonly out: CharacterMove = { x: 0, y: 0, z: 0, grounded: false };
+
+  constructor(
+    private readonly world: RAPIER.World,
+    readonly body: RAPIER.RigidBody,
+    readonly collider: RAPIER.Collider,
+    private readonly lift: number,
+  ) {
+    const P = CONFIG.physics;
+    this.controller = world.createCharacterController(0.02);
+    this.controller.setUp({ x: 0, y: 1, z: 0 });
+    this.controller.enableAutostep(P.stepHeight, 0.2, false);
+    this.controller.enableSnapToGround(P.snapToGround);
+    this.controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
+    this.controller.setApplyImpulsesToDynamicBodies(true);
+    this.controller.setCharacterMass(P.characterMass);
+  }
+
+  /** Moves by `delta` (metres), sliding along walls and pushing loose props. The body follows on the next step. */
+  move(delta: { x: number; y: number; z: number }): CharacterMove {
+    // Snapping to the ground can leave the capsule a centimetre or two inside the street. From there any move with a
+    // downward part (gravity, every frame) is refused whole, and he stands frozen though nothing is in the way. Nothing
+    // lies below the street, so a capsule under it is always sunk: lift it back out first.
+    const t0 = this.collider.translation();
+    if (t0.y < this.lift - 0.001) {
+      this.body.setTranslation({ x: t0.x, y: this.lift, z: t0.z }, true);
+      this.world.propagateModifiedBodyPositionsToColliders();
+    }
+    const flags = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+    this.controller.computeColliderMovement(this.collider, delta, flags);
+    let m = this.controller.computedMovement();
+    // Still refused with nothing in the way: try once more without the downward part (snap-to-ground keeps him down).
+    const want = Math.hypot(delta.x, delta.z);
+    if (want > 1e-4 && delta.y < 0 && Math.hypot(m.x, m.z) < want * 0.05) {
+      this.controller.computeColliderMovement(this.collider, { x: delta.x, y: 0, z: delta.z }, flags);
+      m = this.controller.computedMovement();
+    }
+    const t = this.collider.translation();
+    const x = t.x + m.x;
+    const y = t.y + m.y;
+    const z = t.z + m.z;
+    // The body (and its collider) reach this on the next world step, which runs once per frame after all moves.
+    this.body.setNextKinematicTranslation({ x, y, z });
+    this.out.x = x;
+    this.out.y = y - this.lift;
+    this.out.z = z;
+    this.out.grounded = this.controller.computedGrounded();
+    return this.out;
+  }
+
+  /** Jumps straight to a feet position (spawn, reset). */
+  teleport(x: number, y: number, z: number): void {
+    const p = { x, y: y + this.lift, z };
+    this.body.setTranslation(p, true);
+    this.body.setNextKinematicTranslation(p);
+    this.world.propagateModifiedBodyPositionsToColliders();
+  }
+
+  dispose(): void {
+    this.world.removeCharacterController(this.controller);
+    this.world.removeRigidBody(this.body);
+  }
+}
+
+interface Loose {
+  body: RAPIER.RigidBody;
+  root: THREE.Object3D;
+}
+
+/**
+ * Rapier world: static boxes for the scenery, a ground plane, loose props that tumble when pushed or shot,
+ * and kinematic capsules for the player and the enemies.
+ */
+export class Physics {
+  private readonly loose: Loose[] = [];
+  private readonly byRoot = new Map<THREE.Object3D, Loose>();
+
+  private constructor(readonly world: RAPIER.World) {}
+
+  /** Loads the Rapier WASM once, then builds the world. */
+  static async create(boxes: readonly Aabb[]): Promise<Physics> {
+    await RAPIER.init();
+    const physics = new Physics(new RAPIER.World({ x: 0, y: -CONFIG.gravity, z: 0 }));
+    physics.addStatic(boxes);
+    // A zero-length step fills the query structures, so characters see the scenery before the first real step.
+    physics.world.timestep = 0;
+    physics.world.step();
+    return physics;
+  }
+
+  private addStatic(boxes: readonly Aabb[]): void {
+    const w = this.world;
+    const fixed = w.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    w.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0).setFriction(0.9), fixed);
+    for (const b of boxes) {
+      const desc = RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2)
+        .setTranslation((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2)
+        .setFriction(0.7);
+      w.createCollider(desc, fixed);
+    }
+  }
+
+  /** Makes a prop's scene group a physics body. Its origin must be at its base, as `PropFactory.build` makes it. */
+  addLoose(kind: PropKind, root: THREE.Object3D): boolean {
+    const spec = PROP_BODIES[kind];
+    if (!spec) return false;
+    const q = root.quaternion;
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(root.position.x, root.position.y, root.position.z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+        .setLinearDamping(0.3)
+        .setAngularDamping(0.6)
+        .setCanSleep(true),
+    );
+    const desc =
+      spec.shape === 'cyl'
+        ? RAPIER.ColliderDesc.cylinder(spec.h / 2, spec.r).setTranslation(0, spec.h / 2, 0)
+        : RAPIER.ColliderDesc.cuboid(spec.hx, spec.hy, spec.hz).setTranslation(0, spec.hy, 0);
+    desc.setMass(spec.mass).setFriction(0.6).setRestitution(0.15);
+    this.world.createCollider(desc, body);
+    body.sleep(); // stays put until something touches it
+    const entry = { body, root };
+    this.loose.push(entry);
+    this.byRoot.set(root, entry);
+    root.traverse((o) => (o.userData['prop'] = root));
+    return true;
+  }
+
+  /** Kinematic capsule for a character whose feet are at (x, y, z). */
+  addCharacter(radius: number, height: number, x: number, y: number, z: number): Character {
+    const half = Math.max(0.05, height / 2 - radius);
+    const lift = half + radius;
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + lift, z));
+    const collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(half, radius), body);
+    return new Character(this.world, body, collider, lift);
+  }
+
+  /** Bullet hit on a loose prop: an impulse at the hit point, along the shot. */
+  shove(root: THREE.Object3D, point: THREE.Vector3, dir: THREE.Vector3, impulse: number): void {
+    const entry = this.byRoot.get(root);
+    if (!entry) return;
+    entry.body.applyImpulseAtPoint(
+      { x: dir.x * impulse, y: dir.y * impulse + impulse * 0.15, z: dir.z * impulse },
+      { x: point.x, y: point.y, z: point.z },
+      true,
+    );
+  }
+
+  /** Advances the simulation by `dt` and copies loose-prop poses to their scene groups. */
+  step(dt: number): void {
+    if (dt <= 0) return;
+    this.world.timestep = dt;
+    this.world.step();
+    for (const { body, root } of this.loose) {
+      if (body.isSleeping()) continue;
+      const t = body.translation();
+      const r = body.rotation();
+      if (t.y < -20) {
+        body.setTranslation({ x: t.x, y: 1, z: t.z }, false); // safety: never lose a prop under the street
+        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      root.position.set(t.x, t.y, t.z);
+      root.quaternion.set(r.x, r.y, r.z, r.w);
+    }
+  }
+
+  dispose(): void {
+    for (const { root } of this.loose) root.traverse((o) => delete o.userData['prop']);
+    this.loose.length = 0;
+    this.byRoot.clear();
+    this.world.free();
+  }
+}

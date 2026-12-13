@@ -1,22 +1,49 @@
-import { afterRenderEffect, Component, ElementRef, inject, output, viewChild } from '@angular/core';
+import { afterRenderEffect, Component, computed, ElementRef, inject, output, viewChild } from '@angular/core';
+import type { Attribute, Skill } from '../engine/progression';
 import { GameStore } from '../state/game-store';
+import { CaseFile } from './case-file';
+import { ControlsList } from './controls-list';
 
-/** Start / pause / game-over screens. Emits `playRequested` when the user wants to (re)enter the game. */
+/** Pause and game-over screens (the title screen is `TitleScreen`). Emits when the user wants to play or go to the menu. */
 @Component({
   selector: 'app-game-overlay',
   templateUrl: './game-overlay.html',
   styleUrl: './game-overlay.scss',
+  imports: [CaseFile, ControlsList],
+  host: { '(document:keydown)': 'onKey($event)' },
 })
 export class GameOverlay {
   protected readonly store = inject(GameStore);
   readonly playRequested = output<void>();
+  readonly menuRequested = output<void>();
+  readonly spendAttribute = output<Attribute>();
+  readonly spendSkill = output<Skill>();
+  /** Stat and skill points waiting (spec 0013). */
+  protected readonly pointsToSpend = computed(() => {
+    const p = this.store.progress();
+    return p ? p.statPoints + p.skillPoints : 0;
+  });
   private readonly playButton = viewChild<ElementRef<HTMLButtonElement>>('playButton');
 
   constructor() {
     // Move focus to the primary action whenever an overlay screen appears.
     afterRenderEffect(() => {
       this.store.gameStatus();
+      this.store.caseFileOpen();
       this.playButton()?.nativeElement.focus();
     });
+  }
+
+  /** Tab opens the case file from play (the engine) and Tab closes it, straight back to the street; Esc closes it to the pause screen. */
+  protected onKey(e: KeyboardEvent): void {
+    if (this.store.gameStatus() !== 'paused' || !this.store.caseFileOpen() || e.repeat) return;
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      this.store.caseFileOpen.set(false);
+    } else if (e.code === 'Tab') {
+      e.preventDefault();
+      this.store.caseFileOpen.set(false);
+      this.playRequested.emit();
+    }
   }
 }

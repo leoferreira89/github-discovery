@@ -1,0 +1,18 @@
+{
+  "music": "music.ogg",
+  "musicVolume": 0.22,
+  "slides": [
+    { "image": "01_clock.jpg", "move": "in", "voice": "01.ogg", "text": "11:47. The alarm. Same as every night. Same as everybody." },
+    { "image": "02_bed.jpg", "move": "right", "voice": "02.ogg", "text": "In Vesper we wake at a quarter to midnight, and we're in bed again before the sun comes up." },
+    { "voice": "03.ogg", "text": "Nobody remembers deciding that. Most people don't ask." },
+    { "voice": "04.ogg", "text": "I stopped asking a long time ago. I sleep badly anyway." },
+    { "image": "03_city.jpg", "move": "left", "voice": "05.ogg", "text": "The whole city opens its eyes at once. Trains, shops, schools, rain. A whole life squeezed between midnight and dawn." },
+    { "image": "04_office.jpg", "move": "in", "voice": "06.ogg", "text": "The name is Thomas Pierce. Private investigator. Hart and I find people who don't want to be found." },
+    { "image": "05_desk.jpg", "move": "out", "voice": "07.ogg", "text": "Three nights ago, Jack Hart didn't show up. Hart always shows up." },
+    { "image": "06_hotel.jpg", "move": "up", "voice": "08.ogg", "text": "His last case: a girl who checked into the Riverside Hotel. Room three-oh-five." },
+    { "voice": "09.ogg", "text": "She never checked out." },
+    { "image": "07_room305.jpg", "move": "in", "voice": "10.ogg", "text": "Somebody painted an eye on the wall above her bed." },
+    { "image": "08_street.jpg", "move": "right", "voice": "11.ogg", "text": "Lately this city loses people faster than I can find them." },
+    { "voice": "12.ogg", "text": "Tonight, I find out who's watching." }
+  ]
+}

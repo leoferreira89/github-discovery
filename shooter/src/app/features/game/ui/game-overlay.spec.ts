@@ -3,28 +3,56 @@ import { GameStore } from '../state/game-store';
 import { GameOverlay } from './game-overlay';
 
 describe('GameOverlay', () => {
-  it('shows the start screen and emits play', async () => {
-    const fixture = TestBed.createComponent(GameOverlay);
-    let played = false;
-    fixture.componentInstance.playRequested.subscribe(() => (played = true));
-    await fixture.whenStable();
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('h1')?.textContent).toContain('Arena Ops');
-    el.querySelector<HTMLButtonElement>('button.play')?.click();
-    expect(played).toBe(true);
-  });
-
-  it('hides while playing and shows game over results', async () => {
+  it('shows nothing on the title screen, while playing or during the intro', async () => {
     const store = TestBed.inject(GameStore);
     const fixture = TestBed.createComponent(GameOverlay);
-    store.status('playing');
+    for (const s of ['menu', 'intro', 'playing'] as const) {
+      store.status(s);
+      await fixture.whenStable();
+      expect((fixture.nativeElement as HTMLElement).querySelector('[role="dialog"]')).toBeNull();
+    }
+  });
+
+  it('pauses with Resume and Main menu', async () => {
+    const store = TestBed.inject(GameStore);
+    const fixture = TestBed.createComponent(GameOverlay);
+    let played = false;
+    let menu = false;
+    fixture.componentInstance.playRequested.subscribe(() => (played = true));
+    fixture.componentInstance.menuRequested.subscribe(() => (menu = true));
+    store.status('paused');
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('[role="dialog"]')).toBeNull();
+    expect(el.querySelector('h1')?.textContent).toContain('Paused');
+    el.querySelector<HTMLButtonElement>('button.play')?.click();
+    el.querySelector<HTMLButtonElement>('button.menu')?.click();
+    expect(played).toBe(true);
+    expect(menu).toBe(true);
+  });
 
+  it('shows the game over results', async () => {
+    const store = TestBed.inject(GameStore);
+    const fixture = TestBed.createComponent(GameOverlay);
+    store.mode.set('arena');
     store.status('gameover');
     await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('Game Over');
     expect(el.querySelector('button.play')?.textContent).toContain('Play again');
+  });
+
+  it('tells the story its own way when Thomas dies, and keeps the case notes in the pause menu (spec 0011)', async () => {
+    const store = TestBed.inject(GameStore);
+    const fixture = TestBed.createComponent(GameOverlay);
+    store.mode.set('story');
+    store.status('gameover');
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('h1')?.textContent).toContain('Lights Out');
+    expect(el.querySelector('button.play')?.textContent).toContain('Try again');
+    store.event({ type: 'case-notes', notes: [{ id: 'poster', title: 'WANTED POSTER', text: 'WANTED', picture: null }] });
+    store.status('paused');
+    await fixture.whenStable();
+    expect(el.querySelector('.notes summary')?.textContent).toContain('WANTED POSTER');
   });
 });

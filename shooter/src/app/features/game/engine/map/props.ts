@@ -9,6 +9,8 @@ const DRUM_COLORS = [0x6b3a1e, 0x1f3550, 0x2c2c2c] as const;
 export interface Lamp {
   light: THREE.PointLight;
   lantern: THREE.Mesh;
+  /** The pool of light painted on the ground under it. */
+  pool: THREE.Object3D;
   baseIntensity: number;
 }
 
@@ -83,13 +85,13 @@ export class PropFactory {
     const lantern = place(root, g.hex, m.lampGlass, 0, 4.52, 0, { shadow: false });
     place(root, g.cone6, m.iron, 0, 4.87, 0);
     place(root, g.sphere, m.iron, 0, 5.03, 0, { sx: 0.1, sy: 0.1, sz: 0.1 });
-    place(root, g.glow, m.glowPool, 0, 0.035, 0, { rx: -Math.PI / 2, sx: 10, sy: 10, shadow: false, receive: false });
+    const pool = place(root, g.glow, m.glowPool, 0, 0.035, 0, { rx: -Math.PI / 2, sx: 10, sy: 10, shadow: false, receive: false });
 
     const baseIntensity = 38;
     const light = new THREE.PointLight(0xffb469, baseIntensity, 22, 1.5);
     light.position.set(0, 4.45, 0);
     root.add(light);
-    return { light, lantern, baseIntensity };
+    return { light, lantern, pool, baseIntensity };
   }
 
   /** A bulb under a conical shade hung on wires over the intersection (no collision). */
@@ -111,11 +113,17 @@ export class PropFactory {
     place(root, g.glow, m.glowPool, 0, 0.035 - y, 0, { rx: -Math.PI / 2, sx: 12, sy: 12, shadow: false, receive: false });
   }
 
-  build(parent: THREE.Object3D, p: PropDef): void {
+  /** Builds a prop under its own group (origin at its base) and returns that group. */
+  build(parent: THREE.Object3D, p: PropDef): THREE.Group {
     const root = new THREE.Group();
     root.position.set(p.x, 0, p.z);
     root.rotation.y = ((p.turn ?? 0) * Math.PI) / 2;
     parent.add(root);
+    this.part(root, p);
+    return root;
+  }
+
+  private part(root: THREE.Group, p: PropDef): void {
     switch (p.kind) {
       case 'car':
         return this.car(root, p.variant ?? 0);
@@ -143,10 +151,12 @@ export class PropFactory {
         return this.phoneBooth(root);
       case 'clock':
         return this.clock(root);
+      case 'crate':
+        return this.crate(root);
     }
   }
 
-  /** 1930s sedan, long axis along z, front at −z. */
+  /** Placeholder sedan until the 90s car models load (map/cars.ts). Long axis along z, front at −z. */
   private car(r: THREE.Group, variant: number): void {
     const { g, m } = this;
     const body = this.carMats[variant % this.carMats.length];
@@ -209,6 +219,11 @@ export class PropFactory {
     place(r, g.unit, m.crate, -0.55, 0.5, 0, { sx: 1, sy: 1, sz: 1 });
     place(r, g.unit, m.crate, 0.55, 0.5, 0.05, { sx: 1, sy: 1, sz: 1, ry: 0.08 });
     place(r, g.unit, m.crate, -0.2, 1.4, 0, { sx: 0.8, sy: 0.8, sz: 0.8, ry: -0.2 });
+  }
+
+  /** One loose wooden crate (a physics body). */
+  private crate(r: THREE.Group): void {
+    place(r, this.g.unit, this.m.crate, 0, 0.4, 0, { sx: 0.8, sy: 0.8, sz: 0.8 });
   }
 
   private barricade(r: THREE.Group): void {

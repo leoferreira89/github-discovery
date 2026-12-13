@@ -64,6 +64,99 @@
       linear-gradient(-45deg, transparent 44%, #ff4d4d 44%, #ff4d4d 56%, transparent 56%);
     transform: scale(1.4);
   }
+
+  // A critical (Luck, spec 0013): gold and bigger.
+  &.crit:not(.kill) {
+    background:
+      linear-gradient(45deg, transparent 44%, #ffd36a 44%, #ffd36a 56%, transparent 56%),
+      linear-gradient(-45deg, transparent 44%, #ffd36a 44%, #ffd36a 56%, transparent 56%);
+    transform: scale(1.25);
+  }
+}
+
+// Level and XP, the slow-motion meter (spec 0013).
+.bottom-left {
+  flex-wrap: wrap;
+  max-width: 340px;
+
+  .level,
+  .slow {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+  }
+  .xp,
+  .meter {
+    width: 140px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgb(255 255 255 / 15%);
+    overflow: hidden;
+  }
+  .xp .fill {
+    height: 100%;
+    background: #c9a96a;
+  }
+  .meter .fill {
+    height: 100%;
+    background: #8fb4d9;
+  }
+  .slow.on .meter .fill {
+    background: #d8ecff;
+  }
+  .slow.low .meter .fill {
+    background: #6b7c8c;
+  }
+  .pts {
+    font-size: 0.7rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #e0574a;
+  }
+}
+
+.xp-toast {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #c9dcf0;
+  text-shadow: 1px 1px 0 #000;
+  animation: xp-rise 1.8s ease-out forwards;
+  pointer-events: none;
+
+  strong {
+    font-size: 1.2rem;
+    color: #f0d48a;
+    text-transform: uppercase;
+  }
+}
+
+@keyframes xp-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -24px);
+  }
 }
 
 .damage-flash {
@@ -151,6 +244,35 @@
 .bottom-right {
   bottom: 1rem;
   right: 1rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+  .slots {
+    display: flex;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgb(213 221 230 / 45%);
+    li.current {
+      color: #fff;
+    }
+    kbd {
+      margin-right: 0.3em;
+      padding: 0 0.3em;
+      border: 1px solid currentColor;
+      border-radius: 3px;
+      font: inherit;
+    }
+  }
+  .rounds {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
   .ammo {
     font-size: 2rem;
     font-weight: 800;

@@ -3,8 +3,8 @@ import { BuildingDef, BUILDINGS, FacadeStyle, FLOOR_HEIGHT, isWalkable, mulberry
 import { place, ResourceBag, worldBox } from './kit';
 import { FACADE_TILE, facadeTextures, signTexture, stripeTexture } from './textures';
 
-/** Shop signs: names from the user's 2D noir game first, then generic period shops. */
-const SIGNS: readonly [string, string][] = [
+/** Fallback shop signs for buildings without their own. */
+const SIGNS: readonly (readonly [string, string])[] = [
   ['SAINT LUCAN CLINIC', '#ff5a4f'],
   ['ODEON', '#ffd36b'],
   ['DINER', '#7ff0ff'],
@@ -46,11 +46,16 @@ function facesOf(b: BuildingDef): Face[] {
   ];
 }
 
-/** Builds every building (facade, roof, cornice, shopfronts, fire escapes, water towers). */
-export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): void {
+/**
+ * Builds every building (facade, roof, cornice, shopfronts, fire escapes, water towers).
+ * Buildings with a `model` are still built procedurally, but in their own group: the returned map lets the arena swap
+ * that placeholder for the Blender model once it loads (spec 0004 D-6).
+ */
+export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<BuildingDef, THREE.Group> {
+  const placeholders = new Map<BuildingDef, THREE.Group>();
   const rnd = mulberry32(42);
-  const group = new THREE.Group();
-  parent.add(group);
+  const root = new THREE.Group();
+  parent.add(root);
 
   // Shared materials.
   const roofMat = bag.track(new THREE.MeshStandardMaterial({ color: 0x1b1a1d, roughness: 0.95 }));
@@ -99,6 +104,12 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): void 
   let signIndex = 0;
 
   for (const b of BUILDINGS) {
+    let group = root;
+    if (b.model) {
+      group = new THREE.Group();
+      root.add(group);
+      placeholders.set(b, group);
+    }
     const w = b.maxX - b.minX;
     const d = b.maxZ - b.minZ;
     const h = b.floors * FLOOR_HEIGHT + 0.6;
@@ -137,13 +148,15 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): void 
       frame.rotation.y = Math.atan2(face.nx, face.nz); // local +Z = outward normal
       group.add(frame);
 
-      if (face.width >= 6) addShopfront(frame, face.width);
+      if (face.width >= 6) addShopfront(frame, face.width, b.sign);
       if (b.floors >= 3 && rnd() < 0.45) addFireEscape(frame, face.width, b.floors);
     }
   }
+  return placeholders;
 
-  function addShopfront(frame: THREE.Group, width: number): void {
-    const [name, color] = SIGNS[signIndex++ % SIGNS.length];
+  function addShopfront(frame: THREE.Group, width: number, sign?: readonly [string, string]): void {
+    const [name, color] = sign ?? SIGNS[signIndex % SIGNS.length];
+    signIndex++;
     const lit = rnd() < 0.7;
     const shopW = Math.min(width * 0.7, 9);
     // Base plinth, display window, door.

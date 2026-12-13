@@ -1,0 +1,122 @@
+/**
+ * Looting the dead (spec 0016), after VESPER's Enemy._roll_loot and its loot menu: what a man had on him, and what
+ * Thomas carries. Pure: no three.js, no DOM.
+ */
+import type { WeaponId } from './weapon';
+
+export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue';
+
+export interface LootItem {
+  kind: LootKind;
+  amount: number;
+  /** Rounds: which gun they fit. */
+  weapon?: WeaponId;
+  /** A clue: its id in the chapter's CLUES, and its name on the list ("HART'S MATCHBOOK"). */
+  id?: string;
+  name?: string;
+}
+
+/** Who he was, for what he carries: a tommy man, a pistol man, or a knife man. */
+export type LootTable = 'tommy' | 'pistol' | 'knife';
+
+interface TableSpec {
+  money: [number, number];
+  ammo: { chance: number; weapon: WeaponId; amount: [number, number] };
+  medkit: number;
+}
+
+/** VESPER's money_drop, ammo_drop_chance and medkit_drop_chance, per kind of man. */
+export const LOOT_TABLES: Readonly<Record<LootTable, TableSpec>> = {
+  tommy: { money: [12, 30], ammo: { chance: 0.75, weapon: 'thompson', amount: [20, 40] }, medkit: 0.15 },
+  pistol: { money: [5, 20], ammo: { chance: 0.6, weapon: 'silenced', amount: [6, 8] }, medkit: 0.12 },
+  knife: { money: [8, 25], ammo: { chance: 0.45, weapon: 'shotgun', amount: [3, 5] }, medkit: 0.12 },
+};
+
+/** Health a medkit gives back (VESPER: 40). */
+export const MEDKIT_HEAL = 40;
+/** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
+export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
+/** A quiet takedown leaves his spare rounds all there (VESPER adds 12). */
+export const TAKEDOWN_ROUNDS = 1.5;
+
+const between = (r: [number, number], rand: () => number): number => r[0] + Math.floor(rand() * (r[1] - r[0] + 1));
+
+/**
+ * What's on him once he's down: cash always (Luck adds 15% a point), sometimes rounds and a medkit, and the clue
+ * in his pocket if he has one. A quiet takedown leaves more rounds, and always some.
+ */
+export function rollLoot(
+  table: LootTable,
+  opts: { luck?: number; takedown?: boolean; clue?: { id: string; name: string }; rand?: () => number } = {},
+): LootItem[] {
+  const rand = opts.rand ?? Math.random;
+  const t = LOOT_TABLES[table];
+  const items: LootItem[] = [];
+  if (opts.clue) items.push({ kind: 'clue', amount: 1, id: opts.clue.id, name: opts.clue.name });
+  const cash = Math.round(between(t.money, rand) * (1 + 0.15 * (opts.luck ?? 0)));
+  if (cash > 0) items.push({ kind: 'money', amount: cash });
+  if (opts.takedown || rand() < t.ammo.chance) {
+    const n = between(t.ammo.amount, rand);
+    items.push({ kind: 'ammo', amount: opts.takedown ? Math.round(n * TAKEDOWN_ROUNDS) : n, weapon: t.ammo.weapon });
+  }
+  if (rand() < t.medkit) items.push({ kind: 'medkit', amount: 1 });
+  return items;
+}
+
+/** How a line reads on the loot list. */
+export function lootLabel(it: LootItem): string {
+  switch (it.kind) {
+    case 'money':
+      return `$${it.amount}  CASH`;
+    case 'ammo':
+      return `${it.amount} ${it.weapon === 'shotgun' ? 'SHELLS' : 'ROUNDS'}  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
+    case 'medkit':
+      return it.amount === 1 ? 'MEDKIT' : `${it.amount} MEDKITS`;
+    case 'clue':
+      return it.name ?? 'SOMETHING';
+  }
+}
+
+const AMMO_NAMES: Record<WeaponId, string> = {
+  pistol: 'PISTOL',
+  silenced: 'SILENCED PISTOL',
+  shotgun: 'SHOTGUN',
+  thompson: 'THOMPSON',
+};
+
+/** Icon on the loot list: VESPER's painted ones in public/ui/loot/. */
+export function lootIcon(it: LootItem): string {
+  const name = it.kind === 'clue' ? (it.id === 'matchbook' ? 'matchbook' : 'note') : it.kind;
+  return `/ui/loot/loot_${name}.png`;
+}
+
+/** What Thomas carries besides his guns: cash and medkits. */
+export class Inventory {
+  money = 0;
+  medkits = 0;
+  /** Brass knuckles from Morelli's (spec 0023). */
+  knuckles = false;
+
+  reset(): void {
+    this.money = 0;
+    this.medkits = 0;
+    this.knuckles = false;
+  }
+
+  /** Uses a medkit if he has one and is hurt; returns the health to give back, or 0. */
+  useMedkit(health: number, maxHealth: number): number {
+    if (this.medkits <= 0 || health >= maxHealth) return 0;
+    this.medkits--;
+    return Math.min(MEDKIT_HEAL, maxHealth - health);
+  }
+}
+
+/** A searched body's pockets. */
+export interface LootView {
+  title: string;
+  items: { label: string; icon: string; clue: boolean }[];
+}
+
+export function lootView(title: string, items: readonly LootItem[]): LootView {
+  return { title, items: items.map((it) => ({ label: lootLabel(it), icon: lootIcon(it), clue: it.kind === 'clue' })) };
+}

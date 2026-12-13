@@ -1,89 +1,162 @@
+// Pause and game over, in the title screen's noir style (spec 0007).
+$serif: Georgia, 'Times New Roman', Times, serif;
+$grey: rgb(140 143 153);
+$lit: rgb(247 242 230);
+$red: rgb(184 20 20);
+
 :host {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: $serif;
 }
 
 .backdrop {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgb(8 12 20 / 55%);
-  backdrop-filter: blur(3px);
+  background: linear-gradient(90deg, rgb(0 0 0 / 86%) 0%, rgb(0 0 0 / 62%) 45%, rgb(0 0 0 / 35%) 100%);
   pointer-events: auto;
+  animation: appear 0.25s ease-out;
 }
 
-.card {
-  width: min(92vw, 460px);
-  padding: 2rem 2.25rem;
-  border-radius: 14px;
-  background: #111a26;
-  color: #f2f5f8;
-  text-align: center;
-  box-shadow: 0 20px 60px rgb(0 0 0 / 50%);
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.panel {
+  position: absolute;
+  left: 6.25vw;
+  top: 14vh;
+  max-width: min(88vw, 34rem);
+  color: $lit;
 }
 
 h1 {
-  margin: 0 0 0.25rem;
-  font-size: 2.4rem;
-  letter-spacing: 0.06em;
+  margin: 0;
+  font-size: clamp(2.2rem, 7vh, 5rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  color: rgb(237 230 214);
+  text-shadow: 3px 3px 0 rgb(0 0 0 / 90%);
 }
 
-.tagline,
+.rule {
+  width: 16rem;
+  height: 2px;
+  margin: 0.5rem 0 0.6rem 0.2rem;
+  background: $red;
+}
+
 .result {
-  margin: 0 0 1.5rem;
-  color: #c3ccd6;
-  line-height: 1.6;
+  margin: 0 0 0 0.2rem;
+  font-size: clamp(0.8rem, 1.9vh, 1.1rem);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $grey;
+
+  strong {
+    color: $lit;
+    font-weight: 400;
+  }
 }
 
-.result strong {
-  color: #fff;
+.items {
+  margin-top: 6vh;
 }
 
-.play {
-  min-width: 180px;
-  padding: 0.8rem 1.6rem;
+.item {
+  display: block;
+  padding: 0.28em 0;
   border: 0;
-  border-radius: 999px;
-  background: #ffb02e;
-  color: #1a1200;
-  font-size: 1.1rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
+  background: none;
+  font: inherit;
+  font-size: clamp(1.05rem, 3vh, 1.85rem);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $grey;
+  text-shadow: 2px 2px 0 rgb(0 0 0 / 80%);
   cursor: pointer;
 
-  &:hover {
-    background: #ffc35c;
+  span {
+    border-bottom: 2px solid transparent;
+    transition: border-color 0.15s;
   }
 
+  .pts {
+    margin-left: 0.8em;
+    font-size: 0.55em;
+    color: $red;
+  }
+
+  &:hover,
   &:focus-visible {
-    outline: 3px solid #fff;
-    outline-offset: 3px;
+    outline: none;
+    color: $lit;
+
+    span {
+      border-color: $red;
+    }
   }
 }
 
 .controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.4rem 1.25rem;
-  margin: 1.75rem 0 0;
-  text-align: left;
-  font-size: 0.9rem;
+  margin: 4vh 0 0;
+  font-size: clamp(0.72rem, 1.6vh, 0.92rem);
+}
 
-  div {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
+// Story mode: the case notes beside the pause menu (spec 0011).
+.notes {
+  position: fixed;
+  right: 6.25vw;
+  top: 14vh;
+  width: min(26rem, 36vw);
+  max-height: 72vh;
+  overflow: auto;
+  padding: 1rem 1.2rem;
+  background: rgb(226 214 186 / 94%);
+  color: rgb(30 26 22);
+  font-family: 'Courier New', Courier, monospace;
+  box-shadow: 5px 6px 0 rgb(0 0 0 / 55%);
+  transform: rotate(0.6deg);
+  pointer-events: auto;
+
+  h2 {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: $red;
+    border-bottom: 1px solid rgb(30 26 22 / 40%);
+    padding-bottom: 0.3rem;
   }
-  dt {
+
+  .now {
+    margin: 0 0 0.8rem;
+    font-size: 0.85rem;
     font-weight: 700;
-    color: #ffd38a;
   }
-  dd {
+
+  .none {
     margin: 0;
-    color: #d5dde6;
+    font-size: 0.8rem;
+    font-style: italic;
+  }
+
+  details {
+    margin: 0.35rem 0;
+    font-size: 0.8rem;
+  }
+
+  summary {
+    cursor: pointer;
+    letter-spacing: 0.12em;
+  }
+
+  details p {
+    margin: 0.3rem 0 0.5rem 1rem;
+    line-height: 1.4;
   }
 }

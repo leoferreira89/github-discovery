@@ -5,7 +5,7 @@ Survive endless waves of enemies at a rainy night-time city intersection: brick 
 
 You play as **Thomas**, the trench-coated detective from the 2D noir side-scroller, rebuilt in 3D.
 
-- Specs: [`0001` game prototype](docs/specs/0001-third-person-shooter-prototype.md), [`0002` player character Thomas](docs/specs/0002-player-character-thomas.md), [`0003` noir city map](docs/specs/0003-noir-city-map.md)
+- Specs: [`0001` game prototype](docs/specs/0001-third-person-shooter-prototype.md), [`0002` player character Thomas](docs/specs/0002-player-character-thomas.md), [`0003` noir city map](docs/specs/0003-noir-city-map.md), [`0004` Delancey Street](docs/specs/0004-delancey-street.md)
 - Architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md)
 
 ## Controls

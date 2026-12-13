@@ -8,7 +8,7 @@
 
 @for (h of [store.hitMarker()]; track h.id) {
   @if (h.id > 0) {
-    <div class="hit-marker" [class.kill]="h.kill" aria-hidden="true"></div>
+    <div class="hit-marker" [class.kill]="h.kill" [class.crit]="h.crit" aria-hidden="true"></div>
   }
 }
 
@@ -26,11 +26,13 @@
 }
 <p class="sr-only" aria-live="polite">Wave {{ store.waveBanner().wave }}</p>
 
-<section class="panel top-left" aria-label="Score">
-  <div class="stat"><span class="label">Score</span><span class="value">{{ store.score() }}</span></div>
-  <div class="stat"><span class="label">Wave</span><span class="value">{{ store.wave() }}</span></div>
-  <div class="stat"><span class="label">Enemies</span><span class="value">{{ store.enemiesRemaining() }}</span></div>
-</section>
+@if (store.mode() === 'arena') {
+  <section class="panel top-left" aria-label="Score">
+    <div class="stat"><span class="label">Score</span><span class="value">{{ store.score() }}</span></div>
+    <div class="stat"><span class="label">Wave</span><span class="value">{{ store.wave() }}</span></div>
+    <div class="stat"><span class="label">Enemies</span><span class="value">{{ store.enemiesRemaining() }}</span></div>
+  </section>
+}
 
 <section class="panel bottom-left" aria-label="Health">
   <span class="label">Health</span>
@@ -46,13 +48,65 @@
     <div class="fill" [style.width.%]="store.healthPercent()"></div>
   </div>
   <span class="value">{{ store.health() }}</span>
+  @if (store.progress(); as p) {
+    <div class="level">
+      <span class="label">Level {{ p.level }}</span>
+      <div class="xp" role="progressbar" aria-label="Experience" [attr.aria-valuenow]="p.xp" aria-valuemin="0" [attr.aria-valuemax]="p.xpNext">
+        <div class="fill" [style.width.%]="(p.xp / p.xpNext) * 100"></div>
+      </div>
+      @if (p.statPoints + p.skillPoints > 0) {
+        <span class="pts">Points to spend · Tab</span>
+      }
+    </div>
+  }
+  @if (store.money() || store.medkits()) {
+    <div class="level">
+      <span class="label">${{ store.money() }}</span>
+      @if (store.medkits()) {
+        <span class="label">Medkits {{ store.medkits() }} · H</span>
+      }
+    </div>
+  }
+  @if (store.slowMotion().available) {
+    <div class="slow" [class.on]="store.slowMotion().active" [class.low]="store.slowMotion().energy < 0.25">
+      <span class="label">L · Slow</span>
+      <div class="meter" role="progressbar" aria-label="Slow motion" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="store.slowMotion().energy * 100">
+        <div class="fill" [style.width.%]="store.slowMotion().energy * 100"></div>
+      </div>
+    </div>
+  }
 </section>
 
-<section class="panel bottom-right" aria-label="Ammunition">
-  @if (store.reloading()) {
-    <span class="reloading">RELOADING</span>
-  } @else {
-    <span class="ammo" [class.empty]="store.ammo() <= 5">{{ store.ammo() }}</span>
-    <span class="label">/ {{ store.magazineSize }} · ∞</span>
+@for (t of [store.xpToast()]; track t.id) {
+  @if (t.id > 0) {
+    <div class="xp-toast" aria-hidden="true">
+      +{{ t.amount }} XP
+      @if (t.levels > 0) {
+        <strong>Level {{ store.progress()?.level }} · points to spend (Tab)</strong>
+      }
+    </div>
   }
+}
+
+<section class="panel bottom-right" aria-label="Weapon">
+  <ol class="slots" aria-label="Guns">
+    @for (w of guns; track w.id; let i = $index) {
+      <li [class.current]="w.id === store.weapon()" [attr.aria-current]="w.id === store.weapon() || null">
+        <kbd>{{ i + 1 }}</kbd>{{ w.name }}
+      </li>
+    }
+    <li [class.current]="store.weapon() === 'fists'" [attr.aria-current]="store.weapon() === 'fists' || null">
+      <kbd>5</kbd>Fists
+    </li>
+  </ol>
+  <div class="rounds">
+    @if (store.weapon() === 'fists') {
+      <span class="label">G · whistle</span>
+    } @else if (store.reloading()) {
+      <span class="reloading">RELOADING</span>
+    } @else {
+      <span class="ammo" [class.empty]="store.lowAmmo()">{{ store.ammo() }}</span>
+      <span class="label">/ {{ store.reserve() ?? '∞' }}</span>
+    }
+  </div>
 </section>

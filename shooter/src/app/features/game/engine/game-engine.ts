@@ -1,15 +1,64 @@
 import * as THREE from 'three';
 import { createArena, Arena } from './arena';
-import { resolveAgainstWorld } from './collision';
+import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
 import { Effects } from './effects';
 import { Enemy, hasLineOfSight } from './enemy';
-import { GameSink, GameStatus } from './game-events';
+import { ChapterResults, ClueView, GameMode, GameSink, GameStatus, RoomView } from './game-events';
+import { NoirPost } from './noir-post';
+import { BEDS, pick, SFX } from './sfx';
+import { SoundBank } from './sound-bank';
+import { RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
+import { BAR_PEOPLE } from './map/rooms/bar';
+import { RoomPeople } from './map/rooms/room-people';
+import type { ShootableLight } from './map/lights';
+import { STORY_SPOTS } from './map/story-dressing';
+import { AVENUE, BOUNDARY_WALLS, SUBWAY_BOX, YARD_X } from './map/layout';
+
+/** What Thomas says at the edge of where he can go (spec 0019). */
+const BOUNDARY_LINES = [
+  "I can't go that way now.",
+  'I should be doing something else.',
+  "Not tonight. Hart's trail runs down Delancey.",
+  "Whatever's out there can wait. Hart can't.",
+  'The answers are on this street. Not out there.',
+];
+const MORELLI_VO = (line: string) => streetVoice('morelli', line);
+/** Bare hands (spec 0023): reach (m), damage, seconds between punches and until one lands, how far it's heard. */
+const PUNCH = { reach: 1.7, damage: 30, cooldown: 0.6, lands: 0.17, heard: 8 };
+/** How far a guard hears Thomas whistle, and run (m). */
+/** How far a shot-out lamp's pop carries (m). */
+const LAMP_HEARD = 12;
+const WHISTLE_HEARD = 22;
+const STEPS_HEARD = 4.5;
+/** At the top of the subway stairs (spec 0021). */
+const SUBWAY_LINES = [
+  'Delancey Street station. Hart took the train when his knee was bad.',
+  "Trains running at this hour. Where's everybody going?",
+  'Warm air coming up. Something big moving down there.',
+  "Not now. Whatever runs under this street, Hart's trail is up here.",
+];
+import { Pedestrians, streetVoice } from './map/pedestrians';
+import { canBuy, KNUCKLES_MULT, MORELLI, SHOP_ITEMS, shopView, START_MONEY } from './shop';
+import { Traffic } from './map/traffic';
+import type { PropKind } from './map/layout';
+import { Chapter1 } from './story/chapter1';
+import { THOMAS, thomasSays } from './story/thomas-lines';
 import { InputController } from './input';
+import { IntroCamera } from './intro-camera';
+import { INTRO_SHOT } from './map/layout';
+import type { Physics } from './physics';
 import { Player } from './player';
+import { Attribute, SLOW_MOTION, SlowMotion, Skill, XP } from './progression';
+import { loadThomasModel } from './thomas-model';
+import { ThugLibrary } from './thug-model';
 import { ThirdPersonCamera } from './third-person-camera';
 import { composeWave, EnemyKind, pickSpawnPoint } from './waves';
-import { Weapon } from './weapon';
+import { GunAudio } from './gun-audio';
+import { GunModels } from './gun-models';
+import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponSpec } from './weapon';
+import { Inventory, LootItem, LootTable, LootView, START_RESERVE } from './loot';
+import type { TalkView } from './dialogue';
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -20,6 +69,11 @@ interface Projectile {
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
+const tmpD = new THREE.Vector3();
+const tmpRight = new THREE.Vector3();
+const tmpUp = new THREE.Vector3();
+/** Played when switching guns. */
+const DRAW_SOUND = ['dry.ogg'];
 
 /**
  * Owns the three.js renderer, scene and the game simulation.
@@ -32,15 +86,37 @@ export class GameEngine {
   private readonly tps = new ThirdPersonCamera(this.camera);
   private readonly arena: Arena;
   private readonly player: Player;
-  private readonly weapon = new Weapon();
+  /** Thomas's four guns (spec 0008). */
+  private readonly arsenal = new Arsenal(START_RESERVE);
+  /** Cash and medkits, from the dead (spec 0016). */
+  private readonly inventory = new Inventory();
+  private readonly gunModels = new GunModels();
+  private readonly gunAudio = new GunAudio([
+    ...Object.values(WEAPONS).flatMap((w) => [...w.sounds, w.reloadSound]),
+    ...DRAW_SOUND,
+  ]);
+  private wasReloading = false;
+  private readonly thugs = new ThugLibrary();
   private readonly effects: Effects;
   private readonly input: InputController;
   private readonly raycaster = new THREE.Raycaster();
+  /** Finds the wall behind a man who is shot, for the blood (spec 0014). */
+  private readonly bloodRay = new THREE.Raycaster(undefined, undefined, 0, 2.6);
   private readonly resizeObserver: ResizeObserver;
   private readonly projectileGeo = new THREE.SphereGeometry(CONFIG.enemies.projectile.radius, 10, 8);
   private readonly projectileMat = new THREE.MeshBasicMaterial({ color: 0xff5cf2 });
 
   private enemies: Enemy[] = [];
+  /** Cars on the avenue (spec 0018). */
+  private readonly traffic: Traffic;
+  private readonly trafficPeople: { x: number; z: number }[] = [];
+  /** The street's people (spec 0020), story mode only. */
+  readonly pedestrians: Pedestrians;
+  /** The Last Call's regulars (spec 0025), once the street's figures have loaded. */
+  private barPeople: RoomPeople | null = null;
+  private readonly pedObstacles: { x: number; z: number }[] = [];
+  private boundaryCooldown = 0;
+  private lastBoundaryLine = '';
   private projectiles: Projectile[] = [];
   private spawnQueue: EnemyKind[] = [];
   private spawnTimer = 0;
@@ -49,6 +125,51 @@ export class GameEngine {
   private score = 0;
   private currentStatus: GameStatus = 'menu';
   private lastTime = 0;
+  private disposed = false;
+  private readonly intro = new IntroCamera();
+  /** The next lock starts the opening shot (a run started from the main menu). */
+  private introPending = false;
+  /** Rapier world (spec 0006). Loaded lazily; until it is ready the box collision is used. */
+  private physics: Physics | null = null;
+  /** Meshes of the loose props, so bullets can hit them. */
+  private readonly looseMeshes: THREE.Object3D[] = [];
+  /** The nostalgic noir film look (spec 0011). */
+  private readonly post: NoirPost;
+  private readonly sounds = new SoundBank();
+  /** 'story': Chapter 1 (spec 0011); 'arena': the waves. */
+  private mode: GameMode = 'story';
+  private story: Chapter1 | null = null;
+  /** A clue or room was closed: the next lock goes back to the street, not to the pause menu. */
+  private resuming = false;
+  private pauseOnClose = false;
+  // Foley and ambience (spec 0012).
+  private stepDistance = 0;
+  private wasOnGround = true;
+  private airTime = 0;
+  private wasDiving = false;
+  private painCooldown = 0;
+  private thunderTimer = 30 + Math.random() * 40;
+  private trainHeard = false;
+  private lastTrainX = -Infinity;
+  private readonly stepFrom = new THREE.Vector2();
+  private readonly propKinds = new Map<THREE.Object3D, PropKind>();
+  // Attributes and skills (spec 0013).
+  private readonly slowMo = new SlowMotion();
+  /** In one of the rooms off the street (the office, spec 0015; the bar, the back room, the flat, spec 0025), or null. */
+  private room: RoomId | null = null;
+  private get indoors(): boolean {
+    return this.room !== null;
+  }
+  /** Bare hands (slot 5, spec 0023): the gun's put away and the trigger throws a punch. On the street he starts so. */
+  private unarmed = false;
+  private punchCooldown = 0;
+  /** Seconds until a thrown punch lands (-1: none on the way). */
+  private punchLands = -1;
+  private fistHeld = false;
+  private whistleCooldown = 0;
+  /** Seconds before he'd say again that he won't draw in the bar. */
+  private peaceSaid = 0;
+  private stepNoise = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -62,8 +183,30 @@ export class GameEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
 
-    this.arena = createArena(this.scene);
+    this.arena = createArena(this.scene, this.renderer);
+    this.traffic = new Traffic(this.scene, this.arena.carModels);
+    this.pedestrians = new Pedestrians(this.scene);
+    // What the street says out loud (spec 0023): from where they stand, subtitled when it's the one that matters.
+    this.pedestrians.onSay = (said, subtitle) => {
+      if (subtitle) {
+        const seconds = Math.max(2.2, said.text.split(/\s+/).length * 0.36 + 0.9);
+        this.sink.event({ type: 'say', speaker: said.speaker, text: said.text, seconds });
+      }
+      this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0);
+    };
+    this.post = new NoirPost(this.renderer, this.scene, this.camera);
     this.player = new Player(this.scene);
+    void loadThomasModel(this.player.model, this.renderer);
+    void this.thugs.load(this.renderer);
+    void this.pedestrians.load(this.renderer).then(() => {
+      if (this.disposed) return;
+      this.barPeople = new RoomPeople(this.scene, this.pedestrians, BAR_PEOPLE);
+      this.barPeople.show(this.room === 'bar');
+    });
+    void this.gunModels.load();
+    for (const { root } of this.arena.looseProps) root.traverse((o) => o instanceof THREE.Mesh && this.looseMeshes.push(o));
+    for (const { kind, root } of this.arena.looseProps) this.propKinds.set(root, kind);
+    void this.loadPhysics();
     this.effects = new Effects(this.scene);
     this.scene.add(this.camera);
     this.input = new InputController(canvas, (locked) => this.onLockChange(locked));
@@ -78,20 +221,435 @@ export class GameEngine {
     this.renderer.setAnimationLoop((t: number) => this.frame(t));
   }
 
-  /** Starts a new run (from menu/game over) or resumes (from pause). */
-  play(): void {
-    if (this.currentStatus === 'menu' || this.currentStatus === 'gameover') this.reset();
+  /** Loads Rapier (its own chunk, WASM inlined), then hands it the scenery, the loose props and the characters. */
+  private async loadPhysics(): Promise<void> {
+    try {
+      const { Physics } = await import('./physics');
+      const physics = await Physics.create(this.arena.boxes);
+      if (this.disposed) {
+        physics.dispose();
+        return;
+      }
+      for (const { kind, root } of this.arena.looseProps) physics.addLoose(kind, root);
+      const P = CONFIG.player;
+      const pp = this.player.position;
+      this.player.setCharacter(physics.addCharacter(P.radius, P.height, pp.x, pp.y, pp.z));
+      for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, 0, e.position.z);
+      this.physics = physics;
+    } catch (err) {
+      console.warn('Physics failed to load; using simple box collision.', err);
+    }
+  }
+
+  /**
+   * Starts a new run (from the menu, the prologue or game over) or resumes (from pause). From the menu, `mode` picks
+   * the arena or the story; the story comes here after its prologue ('cutscene').
+   */
+  play(mode?: GameMode): void {
+    if (this.currentStatus === 'menu' || this.currentStatus === 'cutscene') {
+      if (mode) this.mode = mode;
+      if (this.currentStatus === 'menu') this.player.progress.reset(); // a new game; after the prologue it is the same one
+      this.reset();
+      this.introPending = true;
+    } else if (this.currentStatus === 'gameover') {
+      this.reset();
+    }
+    this.sounds.resume();
     this.input.requestLock();
   }
 
+  /** The story's prologue: painted panels and narration, shown by the UI before the street (spec 0011). */
+  startStory(): void {
+    this.mode = 'story';
+    this.player.progress.reset();
+    this.reset();
+    this.setStatus('cutscene');
+  }
+
+  // ---------------------------------------------------------------- the open clue or room (spec 0011)
+
+  useHotspot(id: string): void {
+    this.story?.useHotspot(id);
+  }
+
+  /** `pause`: closed with Esc, which cannot lock the pointer, so the street comes back paused. */
+  closeClue(pause = false): void {
+    this.pauseOnClose = pause;
+    this.story?.closeClue();
+  }
+
+  leaveRoom(pause = false): void {
+    this.pauseOnClose = pause;
+    this.story?.leaveRoom();
+  }
+
+  // ---------------------------------------------------------------- conversations (spec 0017)
+
+  chooseTalk(i: number): void {
+    this.story?.chooseTalk(i);
+  }
+
+  talkNext(): void {
+    this.story?.talkNext();
+  }
+
+  /** Esc: walks off; `pause` as for closeClue. */
+  closeTalk(pause = false): void {
+    this.pauseOnClose = pause;
+    this.story?.closeTalk();
+  }
+
+  /** Chapter → engine: the talk over the paused street, or over (the chapter then goes back to the street). */
+  private showTalk(view: TalkView | null): void {
+    this.sink.event({ type: 'talk', talk: view });
+    if (view && this.currentStatus !== 'reading') {
+      this.setStatus('reading');
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    }
+  }
+
+  // ---------------------------------------------------------------- Morelli & Sons (spec 0023)
+
+  private shopOpen = false;
+
+  /** Across Morelli's counter, over the paused street. */
+  private openShop(): void {
+    this.shopOpen = true;
+    this.sounds.play(pick(SFX.door), 0.4);
+    this.morelliSays(MORELLI.hello);
+    if (this.currentStatus !== 'reading') {
+      this.setStatus('reading');
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    }
+  }
+
+  /** Buys item `i`, if he has the money. */
+  buy(i: number): void {
+    if (!this.shopOpen) return;
+    if (!canBuy(i, this.inventory.money, this.inventory.knuckles)) {
+      this.morelliSays(MORELLI.short);
+      return;
+    }
+    const it = SHOP_ITEMS[i];
+    this.inventory.money -= it.price;
+    const g = it.goods;
+    if (g.kind === 'ammo') this.arsenal.addRounds(g.weapon, g.amount);
+    else if (g.kind === 'medkit') this.inventory.medkits++;
+    else this.inventory.knuckles = true;
+    this.sounds.play(pick(SFX.coins), 0.5);
+    this.morelliSays(MORELLI.bought);
+    this.pushSnapshot();
+  }
+
+  /** LEAVE; `pause` as for closeClue. */
+  closeShop(pause = false): void {
+    if (!this.shopOpen) return;
+    this.shopOpen = false;
+    this.sink.event({ type: 'shop', shop: null });
+    this.sounds.play(MORELLI_VO(MORELLI.bye), 1, 0, 0, 'morelli');
+    this.sink.event({ type: 'say', speaker: 'MORELLI', text: MORELLI.bye, seconds: 3.5 });
+    this.pauseOnClose = pause;
+    this.showModal(null, null);
+  }
+
+  private morelliSays(line: string): void {
+    this.sink.event({ type: 'shop', shop: shopView(this.inventory.money, this.inventory.knuckles, line) });
+    this.sounds.play(MORELLI_VO(line), 1, 0, 0, 'morelli');
+  }
+
+  // ---------------------------------------------------------------- a body's pockets (spec 0016)
+
+  takeLoot(i: number): void {
+    this.story?.takeLoot(i);
+  }
+
+  takeAllLoot(): void {
+    this.story?.takeAllLoot();
+  }
+
+  /** LEAVE; `pause` as for closeClue. */
+  closeLoot(pause = false): void {
+    this.pauseOnClose = pause;
+    this.story?.closeLoot();
+  }
+
+  /** Chapter → engine: the pockets open over the paused street, or put away (the chapter then shows what's next). */
+  private showLoot(view: LootView | null): void {
+    this.sink.event({ type: 'loot', loot: view });
+    if (view && this.currentStatus !== 'reading') {
+      this.setStatus('reading');
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    }
+  }
+
+  /** Tommy man, knife man or pistol man: the same split as killXp. */
+  private lootTable(enemy: Enemy): LootTable {
+    const gun = this.story?.guards.find(enemy)?.spec.gun;
+    return gun === 'tommy' ? 'tommy' : enemy.kind === 'grunt' && !gun ? 'knife' : 'pistol';
+  }
+
+  private pocket(it: LootItem): void {
+    if (it.kind === 'money') this.inventory.money += it.amount;
+    else if (it.kind === 'medkit') this.inventory.medkits += it.amount;
+    else if (it.kind === 'ammo' && it.weapon) this.arsenal.addRounds(it.weapon, it.amount);
+    this.pushSnapshot();
+  }
+
+  /** H: a medkit, if he has one and is hurt. */
+  private useMedkit(): void {
+    const heal = this.inventory.useMedkit(this.player.health, this.player.maxHealth);
+    if (heal > 0) {
+      this.player.heal(heal);
+      this.sounds.play(pick(SFX.pickup), 0.6);
+      this.sink.event({ type: 'note', text: `+${heal} HEALTH` });
+    } else {
+      this.sink.event({ type: 'note', text: this.inventory.medkits ? 'NOT HURT' : 'NO MEDKITS' });
+    }
+  }
+
+  // ---------------------------------------------------------------- attributes and skills (spec 0013)
+
+  /** A stat point from the case file. */
+  spendAttribute(a: Attribute): void {
+    const p = this.player.progress;
+    if (!p.spendPoint(a)) return;
+    if (a === 'vitality') this.player.heal(15);
+    this.sounds.play(pick(SFX.paper), 0.5, 0, 0.1);
+    this.pushProgress();
+  }
+
+  /** A skill point from the case file: unlock a skill, or raise its rank. */
+  spendSkill(s: Skill): void {
+    if (!this.player.progress.spendSkillPoint(s)) return;
+    this.sounds.play(pick(SFX.paper), 0.5, 0, 0.1);
+    this.pushProgress();
+  }
+
+  private addXp(amount: number): void {
+    const levels = this.player.progress.addXp(amount);
+    if (levels) this.player.heal(this.player.maxHealth); // VESPER: a new level fills his health
+    this.sink.event({ type: 'xp', amount, levels });
+    this.pushProgress();
+  }
+
+  private pushProgress(): void {
+    this.sink.event({ type: 'progress', progress: this.player.progress.view() });
+    this.pushSnapshot();
+  }
+
+  /**
+   * Through a door (spec 0015, spec 0025): Thomas is moved into a room, or (null) back out onto the street in front of
+   * the door he went in by, facing the street; the sky light, rain and street sounds go down inside. In the Last Call
+   * the gun goes away (a peaceful place: he can't draw it there).
+   */
+  private setRoom(room: RoomId | null, at?: Spot): void {
+    const was = this.room;
+    this.room = room;
+    this.arena.setRoom(room);
+    this.barPeople?.show(room === 'bar');
+    const spot = at ?? (room ? ROOM_DOORS[room].arrive : was ? ROOM_DOORS[was].out : ROOM_DOORS.office.out);
+    if (room === 'bar' && !this.unarmed) this.holster();
+    this.player.teleport(spot.x, spot.z);
+    this.tps.yaw = spot.yaw;
+    this.tps.pitch = -0.12;
+    this.stepFrom.set(spot.x, spot.z); // not a footstep's worth of walking
+    this.input.consumeInteract();
+  }
+
+  /**
+   * Where Thomas can't go now (spec 0019): walking into the invisible wall at the avenue or the side street, he says
+   * so (not every time).
+   */
+  private updateBoundary(dt: number): void {
+    this.boundaryCooldown = Math.max(0, this.boundaryCooldown - dt);
+    if (this.boundaryCooldown > 0 || !this.story) return;
+    const p = this.player.position;
+    const r = 0.5;
+    const near = (b: Aabb) => p.x > b.minX - r && p.x < b.maxX + r && p.z > b.minZ - r && p.z < b.maxZ + r;
+    // At the subway, only at its open end, where he'd go down.
+    const subway = near(SUBWAY_BOX) && p.x > SUBWAY_BOX.maxX - 0.2;
+    if (!subway && !BOUNDARY_WALLS.some(near)) return;
+    this.boundaryCooldown = 9;
+    const lines = (subway ? SUBWAY_LINES : BOUNDARY_LINES).filter((l) => l !== this.lastBoundaryLine);
+    const text = lines[Math.floor(Math.random() * lines.length)];
+    this.lastBoundaryLine = text;
+    this.sink.event({ type: 'say', speaker: 'THOMAS', text, seconds: 3.2 });
+    this.sounds.play(thomasSays(text), 1, 0, 0, 'thomas');
+  }
+
+  /** Thomas speaks to someone in the street: they say a line as they go (no conversation). */
+  private talkToPassersby(): void {
+    if (this.indoors) return;
+    const said = this.pedestrians.talk(this.player.position);
+    if (!said) return;
+    const seconds = Math.max(2.4, said.text.split(/\s+/).length * 0.38 + 1);
+    this.sink.event({ type: 'say', speaker: said.speaker, text: said.text, seconds });
+    // In their own voice, from where they stand.
+    this.sounds.playAt(said.voice, said.x, said.z, 1, 30, 0);
+  }
+
+  /** The street's people (spec 0020): a fight sends them running; indoors, nobody's drawn. */
+  private updatePedestrians(dt: number): void {
+    if (this.story?.guards.awareness() === 'combat') this.pedestrians.panic();
+    this.pedObstacles.length = 0;
+    for (const e of this.enemies) if (e.alive) this.pedObstacles.push(e.position);
+    this.barPeople?.update(dt);
+    if (this.indoors) return this.pedestrians.hide();
+    this.pedestrians.armed = !this.unarmed;
+    this.pedestrians.update(dt, this.player.position, this.camera, this.pedObstacles);
+    // A gun pointed at someone frightens them (spec 0023).
+    if (!this.unarmed && this.input.aiming) this.pedestrians.aimedAt(this.camera.position, this.tps.getForward(tmpD));
+  }
+
+  /** The avenue's cars (spec 0018): they brake for anyone in the road, and shove Thomas aside if he walks into one. */
+  private updateTraffic(dt: number): void {
+    const p = this.player.position;
+    this.trafficPeople.length = 0;
+    this.trafficPeople.push(p);
+    for (const e of this.enemies) if (e.alive) this.trafficPeople.push(e.position);
+    this.pedestrians.positions(this.trafficPeople);
+    const hit = this.traffic.update(dt, p, this.trafficPeople);
+    if (hit) this.player.shove(hit.push.x, hit.push.z);
+  }
+
+  /** Blood where a bullet goes into a man: the spray, and a splatter on a wall just behind him (spec 0014). */
+  private bleed(at: THREE.Vector3, dir: THREE.Vector3, amount: number): void {
+    this.bloodRay.set(at, dir);
+    const hit = this.bloodRay.intersectObjects(this.arena.colliders, false)[0];
+    const normal = hit?.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
+    this.effects.blood(at, dir, hit && normal ? { point: hit.point, normal } : null, amount);
+  }
+
+  /** XP for a man down (VESPER's xp_reward), with the takedown's bonus. */
+  private killXp(enemy: Enemy, takedown: boolean): number {
+    const gun = this.story?.guards.find(enemy)?.spec.gun;
+    // A knife man (the grunts), a tommy gun, or a pistol (every other gunman).
+    const base = gun === 'tommy' ? XP.tommyMan : enemy.kind === 'grunt' && !gun ? XP.knifeMan : XP.pistolMan;
+    return base + (takedown ? XP.takedownBonus : 0);
+  }
+
+  /** L: slow motion on or off; the meter drains in real time (VESPER's slow_motion.gd). */
+  private updateSlowMotion(real: number): void {
+    const p = this.player.progress;
+    const s = this.slowMo;
+    if (this.input.consumeSlowMotion() && p.has('slow_motion')) {
+      if (s.toggle()) this.sounds.play(pick(SFX.whoosh), s.active ? 0.5 : 0.3, 0, 0, undefined);
+      else this.sounds.play(SFX.empty[0], 0.4);
+    }
+    if (!p.has('slow_motion') || !this.player.alive) s.active = false;
+    if (s.update(real, p.slowMotionMult)) this.sounds.play(pick(SFX.whoosh), 0.3);
+    const rate = s.active ? SLOW_MOTION.audioRate : 1;
+    this.sounds.rate = rate;
+    this.gunAudio.rate = rate;
+  }
+
+  /** Chapter → engine: show a clue / room (pausing the street), or with both null go back to it. */
+  private showModal(clue: ClueView | null, room: RoomView | null): void {
+    this.sink.event({ type: 'modal', clue, room });
+    if (clue || room) {
+      if (this.currentStatus !== 'reading') {
+        this.setStatus('reading');
+        if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+      }
+      return;
+    }
+    if (this.pauseOnClose) {
+      this.pauseOnClose = false;
+      this.setStatus('paused');
+      return;
+    }
+    this.input.consumeInteract(); // the E that closed it is not a new interaction
+    if (this.input.locked) {
+      // Free-cursor fallback (no pointer lock here): nothing to take back.
+      this.setStatus('playing');
+      return;
+    }
+    // Closed by a click or a key: that gesture may lock the pointer again.
+    this.resuming = true;
+    this.input.requestLock();
+  }
+
+  private finishChapter(results: ChapterResults): void {
+    this.sink.event({ type: 'chapter-end', results });
+    this.setStatus('chapter-end');
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
+  private newStory(): Chapter1 {
+    return new Chapter1({
+      scene: this.scene,
+      camera: this.camera,
+      player: this.player,
+      boxes: this.arena.boxes,
+      thugs: this.thugs,
+      effects: this.effects,
+      sounds: this.sounds,
+      carModels: this.arena.carModels,
+      physics: () => this.physics,
+      emit: (e) => this.sink.event(e),
+      show: (clue, room) => this.showModal(clue, room),
+      damagePlayer: (n) => this.damagePlayer(n),
+      heal: (n) => this.player.heal(n),
+      addEnemy: (e) => this.enemies.push(e),
+      addXp: (n) => this.addXp(n),
+      killXp: (e, takedown) => this.killXp(e, takedown),
+      charisma: () => this.player.progress.charisma,
+      removeEnemy: (e) => {
+        this.enemies = this.enemies.filter((o) => o !== e);
+        e.releaseCharacter();
+        e.dispose(this.scene);
+      },
+      finish: (r) => this.finishChapter(r),
+      showLoot: (v) => this.showLoot(v),
+      showTalk: (v) => this.showTalk(v),
+      lootTable: (e) => this.lootTable(e),
+      luck: () => this.player.progress.attributes.luck,
+      pocket: (it) => this.pocket(it),
+      personHere: (name) => this.pedestrians.present(name),
+      cash: () => this.inventory.money,
+      spend: (dollars) => {
+        this.inventory.money = Math.max(0, this.inventory.money - dollars);
+        this.pushSnapshot();
+      },
+      openShop: () => this.openShop(),
+      litAt: (x, z) => this.arena.lights.litAt(x, z),
+      enterRoom: (room, at) => this.setRoom(room, at),
+      leaveRoom: () => this.setRoom(null),
+      takeBackroomCash: () => (this.arena.backroom.cashPile.visible = false),
+    });
+  }
+
+  /** Back to the title screen: the run is dropped and the pointer released. */
+  toMenu(): void {
+    this.intro.finish(this.camera);
+    this.introPending = false;
+    this.reset();
+    this.setStatus('menu');
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
   dispose(): void {
+    this.barPeople?.dispose();
+    this.disposed = true;
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
+    this.traffic.dispose();
     this.input.dispose();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.clearEntities();
     this.effects.dispose();
     this.player.dispose(this.scene);
+    this.thugs.dispose();
+    this.pedestrians.dispose();
+    this.gunModels.dispose();
+    this.gunAudio.dispose();
+    this.story?.dispose();
+    this.story = null;
+    this.sounds.dispose();
+    this.post.dispose();
+    this.player.setCharacter(null);
+    this.physics?.dispose();
+    this.physics = null;
     this.arena.dispose();
     this.projectileGeo.dispose();
     this.projectileMat.dispose();
@@ -106,23 +664,71 @@ export class GameEngine {
   }
 
   private onLockChange(locked: boolean): void {
-    if (locked && this.currentStatus !== 'playing') {
+    if (locked) {
+      this.gunAudio.resume(); // the click that locked the pointer lets audio start
+      this.sounds.resume();
+    }
+    if (this.currentStatus === 'reading') {
+      // Reading lets the pointer go; locking again after it closes goes back to the street.
+      if (locked && this.resuming) {
+        this.resuming = false;
+        this.setStatus('playing');
+      }
+      return;
+    }
+    if (this.currentStatus === 'chapter-end' || (this.currentStatus === 'cutscene' && !this.introPending)) return;
+    if (locked && this.introPending) {
+      this.startIntro();
+    } else if (locked && this.currentStatus !== 'playing' && this.currentStatus !== 'intro') {
       this.setStatus('playing');
+    } else if (!locked && this.currentStatus === 'intro') {
+      this.intro.finish(this.camera); // Esc during the flight: skip it and pause
+      this.setStatus('paused');
     } else if (!locked && this.currentStatus === 'playing') {
       this.setStatus('paused');
     }
   }
 
+  /** Opening shot: the camera flies in and lands on the gameplay camera's first pose. */
+  private startIntro(): void {
+    this.introPending = false;
+    this.tps.update(0, this.player.position, false, this.arena.colliders); // where the flight must end
+    this.intro.start(INTRO_SHOT, this.camera);
+    const caption = this.mode === 'story' ? { title: 'CHAPTER ONE', subtitle: 'RAIN ON DELANCEY STREET' } : INTRO_SHOT;
+    this.sink.event({ type: 'intro', title: caption.title, subtitle: caption.subtitle });
+    this.setStatus('intro');
+  }
+
   private reset(): void {
     this.clearEntities();
+    this.arena.lights.reset();
+    this.arena.backroom.cashPile.visible = true;
+    this.story?.dispose();
+    this.story = null;
+    this.resuming = false;
+    if (this.room) {
+      this.room = null;
+      this.arena.setRoom(null);
+    }
     this.player.reset();
-    this.weapon.reset();
+    this.slowMo.reset();
+    this.arsenal.reset();
+    this.unarmed = this.mode === 'story';
+    this.shopOpen = false;
+    this.punchCooldown = 0;
+    this.punchLands = -1;
+    this.inventory.reset();
+    if (this.mode === 'story') this.inventory.money = START_MONEY;
+    this.wasReloading = false;
     this.tps.reset();
     this.wave = 0;
     this.score = 0;
     this.waveTimer = 1;
     this.spawnQueue = [];
-    this.pushSnapshot();
+    this.pedestrians.clear();
+    this.pedestrians.enabled = this.mode === 'story';
+    if (this.mode === 'story') this.story = this.newStory();
+    this.pushProgress();
   }
 
   private clearEntities(): void {
@@ -138,6 +744,7 @@ export class GameEngine {
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h, this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -145,32 +752,158 @@ export class GameEngine {
   // ---------------------------------------------------------------- main loop
 
   private frame(time: number): void {
-    const dt = Math.min((time - this.lastTime) / 1000, CONFIG.maxFrameDelta);
+    const dt = THREE.MathUtils.clamp((time - this.lastTime) / 1000, 0, CONFIG.maxFrameDelta);
     this.lastTime = time;
 
-    if (this.currentStatus === 'playing') this.simulate(dt);
+    // The title screen, the prologue and the results cover the view: skip the render.
+    if (this.currentStatus === 'menu' || this.currentStatus === 'cutscene' || this.currentStatus === 'chapter-end') return;
+    if (this.currentStatus === 'playing') {
+      // Slow motion runs the whole street (Thomas too) at a fifth; the meter is measured in real time.
+      this.updateSlowMotion(dt);
+      this.simulate(dt * this.slowMo.timeScale);
+    } else if (this.currentStatus === 'intro') this.updateIntro(dt);
     else this.tps.update(dt, this.player.position, false, this.arena.colliders);
 
+    this.gunModels.equip(this.player.model, this.unarmed ? null : this.arsenal.current.spec.id);
     this.arena.update(dt, this.player.position);
     this.effects.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.updateAmbience(dt);
+    const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
+    this.post.slowmo = THREE.MathUtils.damp(this.post.slowmo, slowLook, 8, dt);
+    this.post.render(dt);
+  }
+
+  /**
+   * The street's sound (spec 0012): rain, the city and traffic under everything; the bar's murmur by the Last Call;
+   * the warehouse hum in the yard and the harbour past it; the el train going over; thunder now and then.
+   */
+  private updateAmbience(dt: number): void {
+    const s = this.sounds;
+    const cam = this.camera.position;
+    const right = tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    s.setListener({ x: cam.x, z: cam.z, rightX: right.x, rightZ: right.z });
+    const status = this.currentStatus;
+    const on = status === 'playing' || status === 'intro' ? 1 : status === 'paused' || status === 'reading' || status === 'gameover' ? 0.35 : 0;
+    const p = this.player.position;
+    const ramp = (v: number, a: number, b: number) => THREE.MathUtils.clamp((v - a) / (b - a), 0, 1);
+    // Inside the office the street is muffled: rain on the window, the city far off (spec 0015).
+    const out = this.indoors ? 0 : 1;
+    const inside = this.room ? ROOM_SOUND[this.room] : null;
+    s.bed(BEDS.rain, (inside ? inside.rain : 0.3) * on);
+    s.bed(BEDS.city, (inside ? inside.city : 0.2) * on);
+    // Louder towards the avenue, where the cars are (spec 0018).
+    const avenue = 1 + 2.2 * (1 - ramp(p.x, AVENUE.x + 6, AVENUE.x + 45));
+    s.bed(BEDS.traffic, 0.09 * on * out * avenue * (1 - ramp(p.x, YARD_X - 4, YARD_X + 10) * 0.7));
+    const bar = STORY_SPOTS.lastCallDoor;
+    s.bed(BEDS.bar, (inside ? inside.bar : 0.45 * (1 - ramp(Math.hypot(p.x - bar.x, p.z - bar.z), 2, 16))) * on);
+    s.bed(BEDS.yard, 0.22 * on * out * ramp(p.x, YARD_X - 4, YARD_X + 6));
+    s.bed(BEDS.harbor, 0.3 * on * out * ramp(p.x, 74, 92));
+    if (!on) return;
+    // The el: one pass, one rumble, heard as it comes near.
+    const t = this.arena.trainCentre();
+    if (t.x < this.lastTrainX) this.trainHeard = false; // it went round again
+    this.lastTrainX = t.x;
+    if (!this.trainHeard && !this.indoors && Math.abs(t.x - cam.x) < 75) {
+      this.trainHeard = true;
+      s.playAt(pick(SFX.train), t.x, t.z, 0.55 * on, 140, 0.02);
+    }
+    this.thunderTimer -= dt;
+    if (this.thunderTimer <= 0) {
+      this.thunderTimer = 45 + Math.random() * 60;
+      s.play(SFX.thunder[0], 0.3 * on, Math.random() - 0.5, 0.1);
+    }
+  }
+
+  /** Footsteps, the jump and the landing, the dive (spec 0012). */
+  private updateFoley(dt: number): void {
+    const pl = this.player;
+    const p = pl.position;
+    const ground = pl.onGround;
+    const moved = Math.hypot(p.x - this.stepFrom.x, p.z - this.stepFrom.y);
+    this.stepFrom.set(p.x, p.z);
+    const speed = dt > 0 ? moved / dt : 0;
+    if (ground && pl.diving === null && speed > 0.6 && moved < 2) {
+      this.stepDistance += moved;
+      const stride = pl.crouching ? 0.6 : speed > 5 ? 1.05 : 0.8;
+      if (this.stepDistance >= stride) {
+        this.stepDistance = 0;
+        const vol = pl.crouching ? 0.08 : speed > 5 ? 0.3 : 0.2;
+        this.sounds.play(pick(SFX.step), vol, 0, 0.08);
+      }
+    }
+    if (!ground) this.airTime += dt;
+    if (this.wasOnGround && !ground && pl.diving === null) {
+      this.sounds.play(pick(SFX.jump), 0.3, 0, 0.06);
+      if (Math.random() < 0.4) this.sounds.play(pick(SFX.thomasEffort), 0.45, 0, 0.03, 'thomas-body');
+    }
+    if (!this.wasOnGround && ground) {
+      if (this.airTime > 0.25) this.sounds.play(pick(SFX.land), Math.min(0.5, 0.2 + this.airTime * 0.3), 0, 0.06);
+      this.airTime = 0;
+    }
+    const diving = pl.diving !== null;
+    if (diving && !this.wasDiving) {
+      this.sounds.play(pick(SFX.whoosh), 0.35, 0, 0.08);
+      this.sounds.play(pick(SFX.thomasEffort), 0.5, 0, 0.03, 'thomas-body');
+    }
+    if (!diving && this.wasDiving) this.sounds.play(pick(SFX.bodyFall), 0.3, 0, 0.08);
+    this.wasDiving = diving;
+    this.wasOnGround = ground;
+    this.painCooldown -= dt;
+  }
+
+  private updateIntro(dt: number): void {
+    this.input.consumeMouse(); // looking around waits for the player's view
+    this.player.model.animate?.(dt, { state: 'idle', speed: 0 });
+    // Space, Enter or a click skips it
+    const skip = this.input.consumeJump() || this.input.consumeSkip() || this.input.firing;
+    if (skip) this.intro.finish(this.camera);
+    if (skip || this.intro.update(dt, this.camera)) {
+      this.setStatus('playing');
+    }
   }
 
   private simulate(dt: number): void {
     const { dx, dy } = this.input.consumeMouse();
     this.tps.rotate(dx, dy);
-    const aiming = this.input.aiming;
+    // Bare-handed, he doesn't aim (spec 0023).
+    const aiming = this.input.aiming && !this.unarmed;
 
-    this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes);
+    this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
     this.tps.update(dt, this.player.position, aiming, this.arena.colliders);
+    this.updateTraffic(dt);
+    this.updatePedestrians(dt);
+    this.updateBoundary(dt);
+    this.updateFoley(dt);
 
-    this.weapon.update(dt);
-    if (this.input.consumeReload()) this.weapon.reload();
-    if (this.input.firing && this.weapon.tryFire()) this.fire();
+    this.updateGun(dt);
+    this.updateNoise(dt);
 
-    this.updateWaves(dt);
-    this.updateEnemies(dt);
+    const interact = this.input.consumeInteract();
+    const takedown = this.input.consumeTakedown();
+    if (this.input.consumeMedkit()) this.useMedkit();
+    if (this.input.consumeCaseFile()) {
+      // Tab: the case file, over the paused street.
+      this.pushSnapshot();
+      this.sink.event({ type: 'case-file' });
+      this.setStatus('paused');
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+      return;
+    }
+    if (this.story) {
+      if (takedown) this.story.takedown();
+      this.story.update(dt);
+      this.separateEnemies();
+      if (interact) {
+        // The story's things first; else whoever's passing in the street answers with a line (spec 0022).
+        if (this.story.prompt) this.story.interact();
+        else this.talkToPassersby();
+      }
+    } else {
+      this.updateWaves(dt);
+      this.updateEnemies(dt);
+    }
     this.updateProjectiles(dt);
+    this.physics?.step(dt);
     this.pushSnapshot();
 
     if (!this.player.alive) {
@@ -180,7 +913,7 @@ export class GameEngine {
   }
 
   private currentSpread(): number {
-    const s = CONFIG.weapon.spread;
+    const s = this.arsenal.current.spec.spread;
     const base = THREE.MathUtils.lerp(s.hip, s.aim, this.tps.aimBlend);
     return base + (this.player.moving ? s.movingBonus : 0);
   }
@@ -189,61 +922,286 @@ export class GameEngine {
     const remaining = this.enemies.filter((e) => e.alive).length + this.spawnQueue.length;
     this.sink.snapshot({
       health: Math.ceil(this.player.health),
-      ammo: this.weapon.ammo,
-      reloading: this.weapon.reloading,
+      weapon: this.unarmed ? 'fists' : this.arsenal.current.spec.id,
+      magazineSize: this.arsenal.current.spec.magazineSize,
+      ammo: this.arsenal.current.ammo,
+      reloading: this.arsenal.current.reloading,
       score: this.score,
       wave: this.wave,
       enemiesRemaining: remaining,
       spread: Math.round(this.currentSpread() * 1000) / 1000,
       aiming: this.input.aiming,
+      mode: this.mode,
+      prompt: this.story ? (this.story.prompt ?? (this.indoors ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
+      awareness: this.story?.guards.awareness() ?? 'hidden',
+      shadow: !!this.story && !this.indoors && !this.arena.lights.litAt(this.player.position.x, this.player.position.z),
+      maxHealth: this.player.maxHealth,
+      reserve: this.arsenal.current.reserve,
+      money: this.inventory.money,
+      medkits: this.inventory.medkits,
+      slowMotion: {
+        available: this.player.progress.has('slow_motion'),
+        active: this.slowMo.active,
+        energy: Math.round(this.slowMo.energy * 100) / 100,
+      },
     });
   }
 
   // ---------------------------------------------------------------- shooting
 
-  private fire(): void {
-    const spread = this.currentSpread();
-    const dir = this.tps.getForward(tmpA);
-    dir.x += (Math.random() * 2 - 1) * spread;
-    dir.y += (Math.random() * 2 - 1) * spread;
-    dir.z += (Math.random() * 2 - 1) * spread;
-    dir.normalize();
-
-    const targets: THREE.Object3D[] = [...this.arena.colliders];
-    for (const e of this.enemies) if (e.alive) targets.push(...e.model.hitMeshes);
-
-    // 1) Screen-centre ray → aim point. Ignore anything between camera and the player.
-    const camPos = this.camera.position;
-    this.raycaster.set(camPos, dir);
-    this.raycaster.near = camPos.distanceTo(this.player.position) * 0.9;
-    this.raycaster.far = CONFIG.weapon.range;
-    const aimHit = this.raycaster.intersectObjects(targets, false)[0];
-    const aimPoint = aimHit ? aimHit.point.clone() : camPos.clone().addScaledVector(dir, CONFIG.weapon.range);
-
-    // 2) Muzzle → aim point; first thing on that path takes the hit.
-    const muzzle = this.player.muzzle.getWorldPosition(tmpB);
-    const shotDir = tmpC.subVectors(aimPoint, muzzle);
-    const shotLen = shotDir.length();
-    shotDir.normalize();
-    this.raycaster.set(muzzle, shotDir);
-    this.raycaster.near = 0;
-    this.raycaster.far = shotLen + 0.05;
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
-    const end = hit ? hit.point : aimPoint;
-
-    this.effects.muzzleFlash(muzzle);
-    this.effects.tracer(muzzle, end);
-    this.tps.kick();
-
-    const enemy = hit?.object.userData['enemy'] as Enemy | undefined;
-    if (enemy) {
-      const killed = enemy.hit(CONFIG.weapon.damage);
-      this.effects.spark(end, 0xff6a5c);
-      if (killed) this.score += enemy.stats.score;
-      this.sink.event({ type: 'hit', kill: killed });
-    } else if (hit) {
-      this.effects.spark(end);
+  /** Switching (1–4 guns, 5 bare hands, wheel), reloading and the trigger, for the gun in hand (spec 0008). */
+  private updateGun(dt: number): void {
+    this.peaceSaid = Math.max(0, this.peaceSaid - dt);
+    const firing = this.input.firing;
+    const slot = this.input.consumeWeaponSelect();
+    const cycle = this.input.consumeWeaponCycle();
+    // The slots in wheel order: the four guns, then bare hands.
+    let want: number | null = slot;
+    if (want === null && cycle !== 0) {
+      const n = WEAPON_ORDER.length + 1;
+      const at = this.unarmed ? WEAPON_ORDER.length : WEAPON_ORDER.indexOf(this.arsenal.current.spec.id);
+      want = (((at + Math.sign(cycle)) % n) + n) % n;
     }
+    // The Last Call is a peaceful place (spec 0025): no gun, no fists.
+    if (this.room === 'bar') {
+      if ((want !== null && want !== WEAPON_ORDER.length) || (firing && !this.fistHeld)) this.keepThePeace();
+      this.fistHeld = firing;
+      return;
+    }
+    if (want === WEAPON_ORDER.length) {
+      if (!this.unarmed) this.holster();
+    } else if (want !== null) {
+      const changed = this.arsenal.select(WEAPON_ORDER[want], firing);
+      const drawn = this.unarmed;
+      if (drawn) {
+        this.unarmed = false;
+        if (!changed) this.arsenal.current.draw(firing);
+      }
+      if (changed || drawn) this.gunAudio.play(DRAW_SOUND, 0.45, 0.1);
+    }
+    if (this.unarmed) return this.updateFists(dt, firing);
+    const gun = this.arsenal.current;
+    gun.reloadScale = this.player.progress.reloadMult;
+    this.arsenal.update(dt);
+    if (this.input.consumeReload()) gun.reload();
+    if (gun.trigger(firing)) this.fire(gun.spec);
+    else if (gun.dry && this.input.consumeDryPull(firing)) this.sounds.play(SFX.empty[0], 0.5); // out of rounds: a click
+    if (gun.reloading && !this.wasReloading) this.gunAudio.play([gun.spec.reloadSound], 0.5, 0.02);
+    this.wasReloading = gun.reloading;
+  }
+
+  /** Puts the gun away: bare hands. */
+  private holster(): void {
+    this.unarmed = true;
+    this.arsenal.current.holster();
+    this.gunAudio.play(DRAW_SOUND, 0.35, 0.1);
+  }
+
+  /** In the Last Call he won't draw or swing (spec 0025); he says so, now and then. */
+  private keepThePeace(): void {
+    if (this.peaceSaid > 0) return;
+    this.peaceSaid = 8;
+    this.sink.event({ type: 'say', speaker: 'THOMAS', text: THOMAS.barNoGun, seconds: 3 });
+    this.sounds.play('audio/vo/thomas/barNoGun.ogg', 1, 0, 0, 'thomas');
+  }
+
+  /** Bare hands (spec 0023): a pull of the trigger throws a right cross; it lands a moment later, on whoever's there. */
+  private updateFists(dt: number, firing: boolean): void {
+    this.punchCooldown = Math.max(0, this.punchCooldown - dt);
+    if (firing && !this.fistHeld && this.punchCooldown <= 0) {
+      this.punchCooldown = PUNCH.cooldown;
+      this.punchLands = PUNCH.lands;
+      this.player.model.attack?.();
+      this.sounds.play(pick(SFX.whoosh), 0.25, 0, 0.12);
+    }
+    this.fistHeld = firing;
+    if (this.punchLands >= 0) {
+      this.punchLands -= dt;
+      if (this.punchLands < 0) this.landPunch();
+    }
+  }
+
+  private landPunch(): void {
+    const p = this.player.position;
+    const yaw = this.tps.yaw;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    let target: Enemy | null = null;
+    let best = PUNCH.reach;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const dx = e.position.x - p.x;
+      const dz = e.position.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < best && (dx * fx + dz * fz) / (d || 1) > 0.5) {
+        target = e;
+        best = d;
+      }
+    }
+    if (!target) {
+      // A passer-by in the way takes it, and the street sees.
+      if (this.story && this.pedestrians.punch(p, fx, fz)) {
+        this.sounds.playAt(pick(SFX.punch), p.x + fx, p.z + fz, 0.8, 30);
+        this.pedestrians.witness(p);
+        this.story.guards.hearNoise(p.x, p.z, PUNCH.heard, 'punch');
+      }
+      return;
+    }
+    // Harder on a man who didn't see it coming.
+    const unaware = this.story?.guards.find(target)?.unaware ?? false;
+    const dmg = PUNCH.damage * this.player.progress.damageMult * (unaware ? 2 : 1) * (this.inventory.knuckles ? KNUCKLES_MULT : 1);
+    const at = target.position;
+    this.sounds.playAt(pick(SFX.punch), at.x, at.z, 0.9, 30);
+    target.model.flinch?.();
+    // Knocked back a step.
+    at.x += fx * 0.35;
+    at.z += fz * 0.35;
+    const killed = target.hit(dmg);
+    if (killed) {
+      target.releaseCharacter();
+      this.score += target.stats.score;
+      this.addXp(this.killXp(target, false));
+    }
+    if (this.story) {
+      this.story.onEnemyHit(target, killed);
+      this.story.guards.hearNoise(at.x, at.z, PUNCH.heard, 'punch');
+      this.pedestrians.witness(at);
+    } else if (killed) {
+      setTimeout(() => this.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.7), 600);
+    }
+    this.sink.event({ type: 'hit', kill: killed, crit: false });
+  }
+
+  /** Thomas whistles (G), and runs (heard close by): the Eye's men come to look (spec 0023). */
+  private updateNoise(dt: number): void {
+    this.whistleCooldown = Math.max(0, this.whistleCooldown - dt);
+    const p = this.player.position;
+    if (this.input.consumeWhistle() && this.whistleCooldown <= 0 && !this.indoors) {
+      this.whistleCooldown = 3;
+      this.sounds.whistle();
+      this.story?.guards.hearNoise(p.x, p.z, WHISTLE_HEARD, 'whistle');
+    }
+    this.stepNoise -= dt;
+    if (this.story && this.player.running && !this.player.crouching && this.stepNoise <= 0) {
+      this.stepNoise = 0.6;
+      this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD, 'steps');
+    }
+  }
+
+  /** One shot: a bullet, or the shotgun's pellets, each spread inside the current cone. */
+  /**
+   * A bullet in a lamp (spec 0025): the glass bursts, the light dies, and the dark is his. The pop is heard close by
+   * (a guard comes to look), like a punch.
+   */
+  private shootLight(l: ShootableLight, at: THREE.Vector3): void {
+    this.effects.spark(at, 0xfff0c0);
+    if (!this.arena.lights.shoot(l)) return;
+    for (let i = 0; i < 3; i++) this.effects.spark(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, -Math.random() * 0.5, (Math.random() - 0.5) * 0.4)), 0xffe2a0);
+    this.sounds.playAt(pick(SFX.glass), at.x, at.z, 0.7, 40);
+    this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch');
+    this.story?.onLightOut();
+  }
+
+  private fire(spec: WeaponSpec): void {
+    const spread = this.currentSpread();
+    const forward = this.tps.getForward(tmpD);
+    tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    tmpUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+
+    const targets: THREE.Object3D[] = [...this.arena.colliders, ...this.looseMeshes];
+    for (const e of this.enemies) if (e.alive) targets.push(...e.model.hitMeshes);
+    const muzzle = this.player.muzzle.getWorldPosition(tmpB);
+    const camPos = this.camera.position;
+    const prog = this.player.progress;
+    let crits = 0;
+    const damage = new Map<Enemy, number>();
+    const silenced = spec.id === 'silenced';
+    this.story?.onShot(silenced);
+    if (!silenced) this.pedestrians.witness(this.player.position);
+    const impulse = CONFIG.physics.bulletImpulse / Math.sqrt(spec.pellets);
+
+    for (let i = 0; i < spec.pellets; i++) {
+      // Even spread over a disc of radius `spread` (radians) around the crosshair.
+      const r = spread * Math.sqrt(Math.random());
+      const a = Math.random() * Math.PI * 2;
+      const dir = tmpA
+        .copy(forward)
+        .addScaledVector(tmpRight, Math.cos(a) * r)
+        .addScaledVector(tmpUp, Math.sin(a) * r)
+        .normalize();
+
+      // 1) Screen-centre ray → aim point. Ignore anything between camera and the player.
+      this.raycaster.set(camPos, dir);
+      this.raycaster.near = camPos.distanceTo(this.player.position) * 0.9;
+      this.raycaster.far = spec.range;
+      const aimHit = this.raycaster.intersectObjects(targets, false)[0];
+      const aimPoint = aimHit ? aimHit.point.clone() : camPos.clone().addScaledVector(dir, spec.range);
+
+      // 2) Muzzle → aim point; first thing on that path takes the hit.
+      const shotDir = tmpC.subVectors(aimPoint, muzzle);
+      const shotLen = shotDir.length();
+      shotDir.normalize();
+      this.raycaster.set(muzzle, shotDir);
+      this.raycaster.near = 0;
+      this.raycaster.far = shotLen + 0.05;
+      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      const end = hit ? hit.point : aimPoint;
+      this.effects.tracer(muzzle, end);
+
+      const enemy = hit?.object.userData['enemy'] as Enemy | undefined;
+      if (enemy) {
+        // Marksmanship adds damage; Luck the odds of a critical (x1.5, as VESPER's).
+        const crit = Math.random() < prog.critChance;
+        if (crit) crits++;
+        const dmg = spec.damage * prog.damageMult * (crit ? 1.5 : 1) * (this.story?.damageScale(enemy, silenced) ?? 1);
+        damage.set(enemy, (damage.get(enemy) ?? 0) + dmg);
+        this.bleed(end, shotDir, spec.pellets > 1 ? 0.35 : crit ? 1 : 0.75);
+        if (i === 0) this.sounds.playAt(pick(SFX.flesh), end.x, end.z, 0.55, 40);
+      } else if (hit?.object.userData['light']) {
+        this.shootLight(hit.object.userData['light'] as ShootableLight, end);
+      } else if (hit) {
+        const prop = hit.object.userData['prop'] as THREE.Object3D | undefined;
+        if (prop) this.physics?.shove(prop, end, shotDir, impulse);
+        this.effects.spark(end);
+        // What the bullet hit: wood, metal, or brick and asphalt. One sound per shot, not per pellet.
+        if (i === 0) {
+          const kind = prop ? this.propKinds.get(prop) : undefined;
+          const set = kind === 'crate' ? SFX.hitWood : kind === 'drum' || kind === 'trashCan' ? SFX.hitMetal : SFX.impact;
+          this.sounds.playAt(pick(set), end.x, end.z, 0.4, 40);
+        }
+      }
+    }
+
+    this.effects.muzzleFlash(muzzle, spec.flash);
+    this.tps.kick(spec.kick);
+    this.player.model.recoil?.();
+    this.gunAudio.play(spec.sounds, spec.volume);
+    // The spent case rings on the pavement a moment later (the shotgun's on the pump).
+    setTimeout(() => this.sounds.play(pick(SFX.casing), 0.18, (Math.random() - 0.5) * 0.4, 0.1), 260 + Math.random() * 180);
+
+    // Pellets add up: one hit marker per shot.
+    let kill = false;
+    for (const [enemy, dmg] of damage) {
+      const killed = enemy.hit(dmg);
+      if (killed) {
+        kill = true;
+        enemy.releaseCharacter();
+        this.score += enemy.stats.score;
+        this.addXp(this.killXp(enemy, false));
+        const at = enemy.position.clone();
+        setTimeout(() => this.effects.bloodPool(at), 700); // he's on the street by then
+        if (this.story) this.pedestrians.witness(at); // a man shot dead, in front of people
+      }
+      if (this.story) {
+        this.story.onEnemyHit(enemy, killed);
+      } else {
+        // The arena's thugs: VESPER's shared pain and death takes.
+        const at = enemy.position;
+        this.sounds.playAt(pick(killed ? SFX.death : SFX.pain), at.x, at.z, 0.85, 45);
+        if (killed) setTimeout(() => this.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.7), 600);
+      }
+    }
+    if (damage.size) this.sink.event({ type: 'hit', kill, crit: crits > 0 });
   }
 
   // ---------------------------------------------------------------- waves & AI
@@ -254,7 +1212,9 @@ export class GameEngine {
       if (this.spawnTimer <= 0) {
         const kind = this.spawnQueue.shift() as EnemyKind;
         const p = pickSpawnPoint(this.player.position, this.arena.spawnPoints);
-        this.enemies.push(new Enemy(kind, this.scene, p.x, p.z));
+        const enemy = new Enemy(kind, this.scene, p.x, p.z, this.thugs.pick(kind));
+        enemy.character = this.physics?.addCharacter(enemy.stats.radius, enemy.stats.height, p.x, 0, p.z) ?? null;
+        this.enemies.push(enemy);
         this.spawnTimer = 0.45;
       }
       return;
@@ -277,7 +1237,7 @@ export class GameEngine {
 
     for (const e of this.enemies) {
       if (!e.alive) {
-        e.updateVisuals(dt, false);
+        e.updateVisuals(dt, 0);
         continue;
       }
       const toX = player.position.x - e.position.x;
@@ -316,11 +1276,19 @@ export class GameEngine {
       }
 
       const reach = e.kind === 'grunt' ? CONFIG.enemies.grunt.meleeRange + pr - 0.2 : 0;
-      const wantsMove = dist > reach;
+      const wantsMove = CONFIG.enemies.movementEnabled && dist > reach;
       const step = wantsMove ? e.stats.speed * dt : 0;
       const before = { x: e.position.x, z: e.position.z };
       const pos = { x: e.position.x + mx * step, z: e.position.z + mz * step };
-      resolveAgainstWorld(pos, e.stats.radius, this.arena.boxes, CONFIG.arenaHalfSize);
+      if (e.character) {
+        // Rapier: slide along cover, step kerbs, push loose props; a small downward move keeps feet on the ground.
+        const res = e.character.move({ x: mx * step, y: -0.05, z: mz * step });
+        pos.x = res.x;
+        pos.z = res.z;
+        e.position.y = res.y;
+      } else {
+        resolveAgainstWorld(pos, e.stats.radius, this.arena.boxes, CONFIG.arenaHalfSize);
+      }
       e.position.x = pos.x;
       e.position.z = pos.z;
 
@@ -339,22 +1307,27 @@ export class GameEngine {
       e.facing = Math.atan2(-nx, -nz);
 
       e.attackCooldown -= dt;
-      if (e.kind === 'grunt') {
+      const canAttack = CONFIG.enemies.attacksEnabled;
+      if (canAttack && e.kind === 'grunt') {
         const g = CONFIG.enemies.grunt;
         if (dist < g.meleeRange + pr && Math.abs(player.position.y - e.position.y) < 1.5 && e.attackCooldown <= 0) {
           e.attackCooldown = g.meleeCooldown;
+          e.attack();
           this.damagePlayer(g.meleeDamage);
         }
-      } else if (e.attackCooldown <= 0 && dist < 40) {
+      } else if (canAttack && e.kind === 'gunner' && e.attackCooldown <= 0 && dist < 40) {
         const eye = tmpA.set(e.position.x, e.position.y + 1.45, e.position.z);
         if (hasLineOfSight(eye, chest, this.arena.boxes)) {
           e.attackCooldown = CONFIG.enemies.gunner.fireCooldown;
-          this.spawnProjectile(eye, chest);
+          e.attack();
+          // From the gun's muzzle when the model has one (and it is clear of cover), else from the eyes.
+          const from = e.model.muzzle ? e.model.muzzle.getWorldPosition(tmpB) : eye;
+          this.spawnProjectile(from === eye || hasLineOfSight(from, chest, this.arena.boxes) ? from : eye, chest);
         } else {
           e.attackCooldown = 0.3;
         }
       }
-      e.updateVisuals(dt, moved > 0.001);
+      e.updateVisuals(dt, dt > 0 ? moved / dt : 0);
     }
 
     this.separateEnemies();
@@ -365,7 +1338,12 @@ export class GameEngine {
     });
   }
 
+  /** Box-collision fallback only: with physics the capsules already keep characters apart. */
   private separateEnemies(): void {
+    if (this.physics) {
+      for (const e of this.enemies) if (e.alive) e.model.root.position.copy(e.position);
+      return;
+    }
     const alive = this.enemies.filter((e) => e.alive);
     const minD = CONFIG.enemies.separation;
     const pr = CONFIG.player.radius;
@@ -441,5 +1419,12 @@ export class GameEngine {
     if (!this.player.alive) return;
     this.player.damage(amount);
     this.sink.event({ type: 'damaged', amount });
+    // Thomas's own voice: a grunt when hit (not on every pellet), and his last breath.
+    if (!this.player.alive) {
+      this.sounds.play(SFX.thomasDeath[0], 0.8, 0, 0, 'thomas-body');
+    } else if (this.painCooldown <= 0) {
+      this.painCooldown = 0.7;
+      this.sounds.play(pick(SFX.thomasPain), 0.65, 0, 0.03, 'thomas-body');
+    }
   }
 }

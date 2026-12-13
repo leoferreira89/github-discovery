@@ -28,8 +28,9 @@ export class ThirdPersonCamera {
     this.pitch = clamp(this.pitch - dy * sens, -C.maxPitch, C.maxPitch);
   }
 
-  kick(): void {
-    this.recoil = Math.min(this.recoil + C.recoilKick, 0.08);
+  /** `amount` × the base kick (per gun; spec 0008). */
+  kick(amount = 1): void {
+    this.recoil = Math.min(this.recoil + C.recoilKick * amount, 0.08);
   }
 
   reset(): void {
