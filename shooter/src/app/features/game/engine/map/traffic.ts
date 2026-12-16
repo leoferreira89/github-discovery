@@ -485,7 +485,10 @@ export class Traffic {
     return null;
   }
 
-  /** Thomas inside a car's outline: which way out (sideways), and how fast it was going. */
+  /**
+   * Thomas inside a car's outline: the shortest way out (a solid box: walk into the bonnet and he stops at it, he is
+   * not slid round the side), and how fast it was going.
+   */
   private shove(car: Car, p: Pt, speed: number): { push: Pt; speed: number } | null {
     const fx = Math.sin(car.heading);
     const fz = Math.cos(car.heading);
@@ -495,7 +498,13 @@ export class Traffic {
     const side = dx * fz - dz * fx;
     const r = 0.35;
     if (Math.abs(along) > HALF_L + r || Math.abs(side) > HALF_W + r) return null;
-    const out = (HALF_W + r + 0.05 - Math.abs(side)) * (side < 0 ? -1 : 1);
+    const outSide = HALF_W + r - Math.abs(side);
+    const outEnd = HALF_L + r - Math.abs(along);
+    if (outEnd < outSide) {
+      const out = outEnd * (along < 0 ? -1 : 1);
+      return { push: { x: fx * out, z: fz * out }, speed };
+    }
+    const out = outSide * (side < 0 ? -1 : 1);
     return { push: { x: fz * out, z: -fx * out }, speed };
   }
 
