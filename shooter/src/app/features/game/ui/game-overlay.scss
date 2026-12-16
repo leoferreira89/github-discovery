@@ -25,6 +25,16 @@ $red: rgb(184 20 20);
   }
 }
 
+// Taken alive: the street goes black first, then the words come up.
+.backdrop.captured {
+  background: rgb(0 0 0 / 94%);
+  animation: appear 1.6s ease-in;
+
+  .panel {
+    animation: appear 0.8s ease-out 1.4s both;
+  }
+}
+
 .resume {
   position: absolute;
   inset: 0;

@@ -61,8 +61,8 @@ becomes the turning point, and it changes about 30 lines and 6 small pieces of l
 
 ### Places
 - **Delancey Street**, x -90 to 88 (`map/layout.ts`):
-  - north row: the tailor, Morelli, Pierce & Hart, the lot (the poster), the Tenement, the Riverside, the drugstore, books, the barber, the cafe;
-  - south row: the laundry, Sal's, the pawn shop, the diner (the vagrant), the jazz club, the Last Call, the side street, the Odeon, Saint Lucan Clinic.
+  - north row: the tailor, Morelli, Pierce & Hart, the lot (the poster), the Tenement, the pawn shop, the drugstore, books, the barber, the cafe;
+  - south row: the laundry, Sal's, the Riverside (across from the agency, spec 0032), the diner (the vagrant), the jazz club, the Last Call, the side street, the Odeon, Saint Lucan Clinic.
 - **Rooms** (`map/rooms/index.ts`): the office, Hart's room, the bar, the back room, the tunnel, the hotel lobby, the third floor with 305 and 309, flats 2A and 2B, the shaft and the hall.
 - **Outside**: the yard and the river road.
 
@@ -85,7 +85,7 @@ becomes the turning point, and it changes about 30 lines and 6 small pieces of l
 6. **The watch log against the ambush.** The log says "PIERCE. LET HIM LOOK. HE GOES TO THE DOCK LIKE HART DID." (chapter1.ts:198). Then a car of four tries to kill him on the way to the dock ("Somebody saw me take that manifest", thomas-lines.ts:32). Either they are letting him come or they are killing him. As written, it's both.
 7. **The Riverside's key.** The clerk says the hook "has been empty since the cousins went up" (chapter1.ts:1185). His Charisma line says the 305 key turned up in his day coat *last week* (chapter1.ts:1191). And the cousins kicked the door in (`h_door`), so they had no key.
 8. **Hart's drink.** The singer says "Bourbon, no ice" (pedestrians.ts:249); the barman says "He drinks rye" (chapter1.ts:1496).
-9. **The fire escape is not "out back".** The bellhop says she went down "the fire escape out back" (chapter1.ts:1230). 305's window lets Thomas down onto Delancey itself (`HOTEL_FIRE_ESCAPE`, rooms/index.ts:19).
+9. **The fire escape is not "out back".** The bellhop says she went down "the fire escape out back" (chapter1.ts:1230). 305's window lets Thomas down onto Delancey itself (`HOTEL_FIRE_ESCAPE`, rooms/index.ts:19), since spec 0032 on the south sidewalk at x -53.25, facing the agency.
 10. **Frost too early.** The back room crate and the tunnel trolley have "frost" (chapter1.ts:277, 302). LEVELS.md:75 keeps frost for Dock Seven's reveal: on Delancey the crate is "cold and wet but has no frost".
 11. **The phones are out of order.** 309's telephone is "the same army set as in the tunnel" (chapter1.ts:261, thomas-lines.ts:134). On the main path, 309 comes before the tunnel.
 12. **Hart's door has two texts.** The sight `hartsDoor` says "HART HAS THE ONLY KEY" (chapter1.ts:266-270), while `hartsLock` says a spare is with the barman. `hartsDoor` is never shown, so it is dead text.
@@ -138,7 +138,7 @@ becomes the turning point, and it changes about 30 lines and 6 small pieces of l
 | 9 | The alley door, then the back room | Moves the lookout (Charisma, the whistle, or a fight that breaks the peace). Listens at the door. Inside: two men, three bulbs to shoot. | Voices: "moved by morning. Dock Seven." The ledger: twelve crates a night, every line "COLLECTED". The cork board now gives **the timetable**: "YARD · TRUCK 1:30 · D7 BEFORE THE TONE." | Built; cork board rewritten | Stealth or fight |
 | 10 | The tunnel | Under the street, from pier to pier, five bulbs. | How the crates leave without crossing the street. The tally: "D7 →". | Built | Stealth or fight (a Thompson man: his drum is the first Thompson Thomas can pick up) |
 | 11 | The yard | Arrives by the hatch, behind the guards, or by the front gate with its one warning. Takes the gate guard down or searches his body. | **Hart's matchbook** on one of the Eye's men: "Hart never gave a light away in his life. Somebody took it off him." Hart came through here *as a prisoner*. Then the manifest: twelve crates, consigned to a red eye. | Built; matchbook thought new | Stealth or fight |
-| 12 | **Climax: the black car** | Reading the manifest brings the car. Survive 40 s, or put all four down. | They want him **alive**: "Alive, he said! Take him alive!" On the pistol man, a **collection slip**: "D7 · BEFORE THE TONE. HART, J." (struck through) "PIERCE, T." | Built; new barks and a carried clue | Forced fight |
+| 12 | **Climax: the black car** | Reading the manifest brings the car. Survive 40 s, or put all four down. | They want him **alive**: "Alive, he said! Take him alive!" On the pistol man, a **collection slip**: "D7 · BEFORE THE TONE. HART, J." (struck through) "PIERCE, T." | Built; new barks and a carried clue | Forced fight: they come with saps and shoot at his legs, and each man goes for the kill only after about 30 s. If they bring him down, he is **taken alive**: his last thought ("…So this is how Hart went."), a fade to black, then the **Taken Alive** game over ("…By the tone he'll be a crate at Dock Seven."), and Try again. Being taken is a failure, not a story branch: mission 2 needs Thomas at Dock Seven free, arriving under his own steam. |
 | 13 | Resolution: the river road | Takes the river road. | The outro (kept): "…the tyre tracks… towards the docks. Dock Seven." | Built | End |
 
 **The hook into mission 2 (Dock Seven, built in VESPER).** The slip says Hart was shipped and that Thomas is booked on the same load. Dock Seven's frost-lined crate (no body), the wristband and the Enforcer's "Go home, Pierce. It's late." then answer "the Eye is somebody we know" on its surface level, as the canon wants.

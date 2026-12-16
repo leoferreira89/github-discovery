@@ -45,6 +45,8 @@ export interface Humanoid {
   pistolMount?: THREE.Object3D;
   /** Switches the arms between the long-gun hold and the two-handed pistol hold. */
   setGrip?: (grip: Grip) => void;
+  /** The grip last set with setGrip. */
+  grip?: Grip;
   materials: THREE.MeshStandardMaterial[];
   /** Meshes to raycast against for hits. */
   hitMeshes: THREE.Mesh[];

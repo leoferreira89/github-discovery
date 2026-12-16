@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import type { GameMode } from '../engine/game-events';
 import { ControlsList } from './controls-list';
+import { GraphicsSettings } from './graphics-settings';
 import { MenuAudio } from './menu-audio';
 
 interface MenuItem {
@@ -31,7 +32,7 @@ const LEAVE_SECONDS = 0.6;
   selector: 'app-title-screen',
   templateUrl: './title-screen.html',
   styleUrl: './title-screen.scss',
-  imports: [ControlsList],
+  imports: [ControlsList, GraphicsSettings],
   host: { '(keydown)': 'onKey($event)' },
 })
 export class TitleScreen {

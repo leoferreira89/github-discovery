@@ -1,4 +1,20 @@
-import { inRoute, outRoute, PARKING, Path, throughRoute } from './traffic';
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CAR_MODELS } from './cars';
+import {
+  type Blocker,
+  HORN_CD,
+  HORN_FIRST,
+  hornFor,
+  type HornState,
+  inRoute,
+  type MovingCar,
+  outRoute,
+  PARKING,
+  Path,
+  throughRoute,
+  Traffic,
+} from './traffic';
 
 describe('traffic routes (spec 0018)', () => {
   const at = (p: Path, s: number) => {
@@ -56,5 +72,90 @@ describe('across town (spec 0019)', () => {
     expect(o.z).toBeGreaterThan(200);
     west.at(west.length, o);
     expect(o.z).toBeLessThan(-100);
+  });
+});
+
+describe('the horn (spec 0033): only at someone in the way', () => {
+  const fresh = (v = 0): HornState => ({ v, waited: 0, honked: false, leaned: false, hornCd: 0 });
+  /** Runs `seconds` of frames against `blocker`, and lists what the horn did. */
+  const run = (car: HornState, blocker: Blocker, seconds: number, dt = 1 / 60): string[] => {
+    const out: string[] = [];
+    for (let t = 0; t < seconds; t += dt) {
+      const h = hornFor(car, blocker, dt);
+      if (h) out.push(h);
+    }
+    return out;
+  };
+
+  it('never on a clear road, and never at another car', () => {
+    const car = fresh();
+    expect(run(car, null, 60)).toEqual([]);
+    expect(run(car, 'car', 60)).toEqual([]);
+  });
+
+  it('honks once at someone who stays in front, leans on it once, then keeps quiet', () => {
+    const car = fresh();
+    expect(run(car, 'person', HORN_FIRST - 0.1)).toEqual([]);
+    expect(run(car, 'person', 0.2)).toEqual(['horn']);
+    expect(run(car, 'person', 30)).toEqual(['hornLong']);
+  });
+
+  it('honks at once if it had to brake hard for him', () => {
+    expect(run(fresh(9), 'person', 0.05)).toEqual(['horn']);
+  });
+
+  it('does not spam when he steps in and out of its way', () => {
+    const car = fresh();
+    const heard: string[] = [];
+    for (let i = 0; i < 10; i++) heard.push(...run(car, 'person', 1), ...run(car, null, 0.5));
+    // 15 s of in-and-out: a honk, then one more each time the cool-down (HORN_CD) has run out.
+    expect(heard.every((h) => h === 'horn')).toBe(true);
+    expect(heard.length).toBeLessThanOrEqual(Math.ceil(15 / HORN_CD));
+    expect(heard.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('the cars honk at Thomas standing in the road, not otherwise (spec 0033)', () => {
+  const ctx2d = { createRadialGradient: () => ({ addColorStop: () => undefined }), fillRect: () => undefined, fillStyle: '' };
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx2d as unknown as CanvasRenderingContext2D);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const street = async () => {
+    const models = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2, 1.4, 5));
+    body.name = CAR_MODELS[0];
+    models.add(body);
+    const traffic = new Traffic(new THREE.Scene(), Promise.resolve(models));
+    await Promise.resolve();
+    await Promise.resolve();
+    const events: { kind: string; x: number; z: number }[] = [];
+    traffic.onEvent = (kind, x, z) => events.push({ kind, x, z });
+    return { traffic, events };
+  };
+  const far = { x: 500, z: 500 };
+
+  it('a clear road: cars come and go for two minutes without a honk', async () => {
+    const { traffic, events } = await street();
+    for (let t = 0; t < 120; t += 1 / 30) traffic.update(1 / 30, far, [far]);
+    expect(events.filter((e) => e.kind !== 'brake')).toEqual([]);
+  });
+
+  it('Thomas in front of a car: it stops, honks once, then leans on it', async () => {
+    const { traffic, events } = await street();
+    const cars: MovingCar[] = [];
+    expect(traffic.moving(cars)).toBeGreaterThan(0);
+    const a = { ...cars[0] };
+    traffic.update(0.1, far, [far]);
+    traffic.moving(cars);
+    const b = cars.find((c) => c.id === a.id);
+    if (!b) throw new Error('the car went');
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    // 12 m ahead of it, in its lane.
+    const thomas = { x: b.x + ((b.x - a.x) / d) * 12, z: b.z + ((b.z - a.z) / d) * 12 };
+    for (let t = 0; t < 10; t += 1 / 30) traffic.update(1 / 30, thomas, [thomas]);
+    const atHim = events.filter((e) => e.kind !== 'brake' && Math.hypot(e.x - thomas.x, e.z - thomas.z) < 14);
+    expect(atHim.map((e) => e.kind)).toEqual(['horn', 'hornLong']);
   });
 });

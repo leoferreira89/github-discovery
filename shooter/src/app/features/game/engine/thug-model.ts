@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { characterView, cullSkinned } from './character-lod';
 import { Humanoid, Motion, MotionState } from './humanoid';
 import { EnemyKind } from './waves';
 
@@ -129,7 +130,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     if (o instanceof THREE.Mesh) {
       o.castShadow = true;
       o.receiveShadow = true;
-      o.frustumCulled = false; // skinned bounds don't follow the bones
+      // Culled on a sphere that holds every pose (character-lod.ts), set once the model is on its root.
       const swap = (m: THREE.Material): THREE.Material => {
         let c = own.get(m);
         if (!c) {
@@ -144,6 +145,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   });
   for (const child of h.root.children) child.visible = false;
   h.root.add(model);
+  cullSkinned(model);
   h.sway = undefined;
   const muzzle = model.getObjectByName('muzzle');
   if (muzzle) h.muzzle = muzzle;
@@ -202,6 +204,8 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       : undefined;
 
   let current: THREE.AnimationAction | undefined;
+  /** Time the mixer skipped while far off or out of view (spec 0035 #4): run on the next frame it animates. */
+  let pending = 0;
   let state: MotionState | undefined;
   let playingCalm = false;
   const strideOf = (clip: string, s: 'walk' | 'run') => thug.strides[clip] ?? thug.stride[s];
@@ -235,7 +239,10 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     } else if (current) {
       current.timeScale = 1;
     }
-    mixer.update(dt);
+    pending += dt;
+    if (!characterView.animates(model, model.id) && m.state !== 'death') return;
+    mixer.update(pending);
+    pending = 0;
   };
   h.attack = overlay(thug.clips.has('punch') ? 'punch' : 'shoot');
   h.flinch = overlay('hit');

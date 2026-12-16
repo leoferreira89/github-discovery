@@ -60,6 +60,10 @@ import { GameStore } from '../state/game-store';
       font-family: 'Courier New', Courier, monospace;
       color: rgb(236 228 210);
     }
+    /* Mounted over the talk, the pockets and the counter: with no room or clue open, clicks go through to them. */
+    :host(:not(:has(> *))) {
+      pointer-events: none;
+    }
     .room {
       position: absolute;
       inset: 0;

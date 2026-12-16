@@ -8,10 +8,14 @@
 } @else if (status === 'paused' && resumePrompt()) {
   <button type="button" class="resume" (click)="playRequested.emit()">Click to resume</button>
 } @else if (status === 'paused' || status === 'gameover') {
-  <div class="backdrop">
+  <div class="backdrop" [class.captured]="status === 'gameover' && store.captured()">
     <div class="panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
       @if (status === 'paused') {
         <h1 id="overlay-title">Paused</h1>
+      } @else if (store.mode() === 'story' && store.captured()) {
+        <h1 id="overlay-title">Taken Alive</h1>
+        <div class="rule" aria-hidden="true"></div>
+        <p class="result" aria-live="assertive">The black car took Thomas Pierce off Delancey Street, the way it took Hart. By the tone he'll be a crate at Dock Seven.</p>
       } @else if (store.mode() === 'story') {
         <h1 id="overlay-title">Lights Out</h1>
         <div class="rule" aria-hidden="true"></div>
@@ -60,6 +64,7 @@
       }
       @if (status === 'paused') {
         <section class="controls" aria-label="Controls">
+          <app-graphics-settings />
           <app-controls-list />
         </section>
       }

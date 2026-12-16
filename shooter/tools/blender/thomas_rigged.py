@@ -35,22 +35,22 @@ CLIPS = [
     ("idle_free", "thomas/Walk forward no gun", "still:arms"),  # arms from the walk, the rest standing (Pistol Idle)
     ("run", "thomas/Run Forward big gun", "loop"),
     ("run_back", "thomas/Run Backwards big gun", "loop"),
-    ("walk", "thomas/Run Forward big gun", "loop"),
+    ("walk", "thomas/Walk With Rifle", "loop"),
     ("walk_back", "thomas/Run Backwards big gun", "loop"),
     ("strafe_r", "thomas/Strafe right big gun", "loop"),
     ("strafe_l", "thomas/Strafe left big gun", "loop"),
     ("run_pistol", "thomas/Run forward pistol", "loop"),
     ("run_back_pistol", "thomas/Pistol Run backwards", "loop"),
-    ("walk_pistol", "thomas/Run forward pistol", "loop"),
+    ("walk_pistol", "thomas/Pistol Walk", "loop"),
     ("walk_back_pistol", "thomas/Pistol Run backwards", "loop"),
     ("strafe_r_pistol", "thomas/Pistol Strafe Right", "loop"),
     ("strafe_l_pistol", "thomas/Pistol Strafe Left", "loop"),
-    ("run_free", "thomas/Walk forward no gun", "loop"),
+    ("run_free", "thomas/Running", "loop"),
     ("run_back_free", "thomas/Walk backwards no gun", "loop"),
     ("walk_free", "thomas/Walk forward no gun", "loop"),
     ("walk_back_free", "thomas/Walk backwards no gun", "loop"),
-    ("strafe_r_free", "thomas/Right Strafe no gun", "loop"),
-    ("strafe_l_free", "thomas/Left Strafe no gun", "loop"),
+    ("strafe_r_free", "thomas/Right Strafe Walking", "loop"),
+    ("strafe_l_free", "thomas/Left Strafe Walking", "loop"),
     ("crouch", "thomas/Idle Crouching big gun", "loop"),
     ("crouch_walk", "thomas/Walk Crouching Backward big gun", "reverse"),
     ("crouch_walk_back", "thomas/Walk Crouching Backward big gun", "loop"),
@@ -169,6 +169,208 @@ def linear(act):
             kp.interpolation = "LINEAR"
 
 
+# =========================================================================== retargeting (other Mixamo uploads)
+# Some files come from a different upload of Thomas to Mixamo (a T-pose rest, other bone lengths): their actions are
+# local rotations from THAT rest, so copied as they are the arms go wrong. Those are found by comparing the rests and
+# retargeted: each bone is turned to point where the source's points in the world (keeping our rig's own roll about
+# it), frame by frame, and the hips move as the source's do, scaled by the legs' length ratio. Files from the base
+# upload are copied as before.
+RETARGET_DEG = 2.0  # a rest direction off by more than this, on any bone, means another upload
+
+
+def rest_mismatch(arm):
+    worst, bone = 0.0, ""
+    for b in rig.data.bones:
+        sb = arm.data.bones.get(b.name)
+        if not sb:
+            continue
+        a = b.matrix_local.to_3x3().col[1].normalized()
+        s = sb.matrix_local.to_3x3().col[1].normalized()
+        d = math.degrees(a.angle(s, 0.0))
+        if d > worst:
+            worst, bone = d, b.name
+    return worst, bone
+
+
+def topo(bones):
+    out = []
+
+    def walk(b):
+        out.append(b)
+        for c in b.children:
+            walk(c)
+
+    for b in bones:
+        if b.parent is None:
+            walk(b)
+    return out
+
+
+def wquat(m):
+    return m.to_3x3().normalized().to_quaternion()
+
+
+def retarget(arm, src_act, label):
+    """A new action on our rig that follows `arm` (playing src_act) in world space."""
+    arm.animation_data.action = src_act
+    if hasattr(arm.animation_data, "action_slot") and src_act.slots:
+        arm.animation_data.action_slot = src_act.slots[0]
+
+    def rest_w(o, n):
+        return o.matrix_world @ o.data.bones[n].head_local
+
+    # Face +Y like the rig (the same rule as the rig's).
+    r_ = rest_w(arm, "mixamorig:RightUpLeg") - rest_w(arm, "mixamorig:LeftUpLeg")
+    f_ = Vector((0, 0, 1)).cross(r_)
+    t_ = round(math.atan2(f_.x, f_.y) / (math.pi / 2)) * (math.pi / 2)
+    arm.matrix_world = Matrix.Rotation(t_, 4, "Z") @ arm.matrix_world
+    bpy.context.view_layer.update()
+
+    def leg(o):
+        return (rest_w(o, "mixamorig:LeftUpLeg") - rest_w(o, "mixamorig:LeftLeg")).length + (
+            rest_w(o, "mixamorig:LeftLeg") - rest_w(o, "mixamorig:LeftFoot")).length
+
+    ratio = leg(rig) / leg(arm)
+    q_rig = wquat(rig.matrix_world)
+    order = topo(rig.data.bones)
+    q_rest = {b.name: b.matrix_local.to_3x3().normalized().to_quaternion() for b in order}
+    off = {}
+    for b in order:
+        sb = arm.data.bones.get(b.name)
+        if not sb:
+            continue
+        qt = wquat(rig.matrix_world @ b.matrix_local)
+        qs = wquat(arm.matrix_world @ sb.matrix_local)
+        align = (qt @ Vector((0, 1, 0))).rotation_difference(qs @ Vector((0, 1, 0)))
+        off[b.name] = qs.inverted() @ align @ qt
+    hips_t0 = rest_w(rig, HIPS)
+    hips_s0 = rest_w(arm, HIPS)
+    hb_ = rig.data.bones[HIPS]
+
+    act = bpy.data.actions.new(label)
+    act.use_fake_user = True
+    rig.animation_data.action = None
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+    use(act)
+    f0, f1 = (int(round(v)) for v in src_act.frame_range)
+    # The limbs for the IK pass below: (upper, lower, end, end placed from the hips), their lengths, the arms' ratio.
+    IK_CHAINS = []
+    for s_ in ("Left", "Right"):
+        IK_CHAINS.append((f"mixamorig:{s_}Arm", f"mixamorig:{s_}ForeArm", f"mixamorig:{s_}Hand", False))
+        IK_CHAINS.append((f"mixamorig:{s_}UpLeg", f"mixamorig:{s_}Leg", f"mixamorig:{s_}Foot", True))
+    ik_len, ik_ratio = {}, {}
+    for top, mid, end, _ in IK_CHAINS:
+        ik_len[top] = (rest_w(rig, mid) - rest_w(rig, top)).length
+        ik_len[mid] = (rest_w(rig, end) - rest_w(rig, mid)).length
+        ik_ratio[end] = (ik_len[top] + ik_len[mid]) / ((rest_w(arm, mid) - rest_w(arm, top)).length + (rest_w(arm, end) - rest_w(arm, mid)).length)
+    prev = {}
+    for f in range(f0, f1 + 1):
+        scene.frame_set(f)
+        arm_q = {}  # armature-space rotation of each of our bones this frame
+        for b in order:
+            n = b.name
+            sp = arm.pose.bones.get(n)
+            if sp is not None and n in off:
+                a = q_rig.inverted() @ (wquat(arm.matrix_world @ sp.matrix) @ off[n])
+            elif b.parent is not None:
+                a = arm_q[b.parent.name] @ (q_rest[b.parent.name].inverted() @ q_rest[n])
+            else:
+                a = q_rest[n]
+            arm_q[n] = a
+            pb = rig.pose.bones[n]
+            if b.parent is None:
+                p_w = hips_t0 + (arm.matrix_world @ arm.pose.bones[n].head - hips_s0) * ratio if n == HIPS else rig.matrix_world @ b.head_local
+                p_a = rig.matrix_world.inverted() @ p_w
+                basis = b.matrix_local.inverted() @ (Matrix.Translation(p_a) @ a.to_matrix().to_4x4())
+                q = basis.to_quaternion()
+                pb.location = basis.translation
+                pb.keyframe_insert("location", frame=f)
+            else:
+                ql = q_rest[b.parent.name].inverted() @ q_rest[n]
+                q = ql.inverted() @ arm_q[b.parent.name].inverted() @ a
+            if n in prev:
+                q.make_compatible(prev[n])
+            prev[n] = q.copy()
+            pb.rotation_quaternion = q
+            pb.keyframe_insert("rotation_quaternion", frame=f)
+        # The limbs are not in the same proportions (the other upload's elbows and knees sit elsewhere), so with the
+        # directions alone the hands and feet land off. Each limb is bent (two-bone IK, in the source's own bend plane)
+        # so its end is where the source's is: a hand from its shoulder, scaled by the arms' length ratio (both hands on
+        # the rifle); a foot where the hips' mapping puts it (planted as the hips move). The hand and foot keep the
+        # source's orientation.
+        bpy.context.view_layer.update()
+        for top, mid, end, from_hips in IK_CHAINS:
+            s_top = arm.matrix_world @ arm.pose.bones[top].head
+            s_mid = arm.matrix_world @ arm.pose.bones[mid].head
+            s_end = arm.matrix_world @ arm.pose.bones[end].head
+            o = bone_w(top)
+            goal = hips_t0 + (s_end - hips_s0) * ratio if from_hips else o + (s_end - s_top) * ik_ratio[end]
+            l1, l2 = ik_len[top], ik_len[mid]
+            v = goal - o
+            d = min(max(v.length, abs(l1 - l2) + 1e-4), l1 + l2 - 1e-4)
+            u = v.normalized()
+            bend = (s_mid - s_top) - (s_end - s_top).normalized() * (s_mid - s_top).dot((s_end - s_top).normalized())
+            if bend.length < 1e-6:
+                continue
+            bend.normalize()
+            a_ = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+            elbow = o + u * a_ + bend * math.sqrt(max(l1 * l1 - a_ * a_, 0.0))
+            tip = o + u * d
+            for n, want in ((top, elbow - o), (mid, tip - elbow)):
+                wq = q_rig @ arm_q[n]
+                have = wq @ Vector((0, 1, 0))
+                arm_q[n] = q_rig.inverted() @ (have.rotation_difference(want.normalized()) @ wq)
+            for n in (top, mid, end):
+                b = rig.data.bones[n]
+                ql = q_rest[b.parent.name].inverted() @ q_rest[n]
+                q = ql.inverted() @ arm_q[b.parent.name].inverted() @ arm_q[n]
+                q.make_compatible(prev[n])
+                prev[n] = q.copy()
+                pb = rig.pose.bones[n]
+                pb.rotation_quaternion = q
+                pb.keyframe_insert("rotation_quaternion", frame=f)
+            bpy.context.view_layer.update()
+
+    # How close it came, frame by frame: each joint against the source's, from the hips (the source scaled by the legs'
+    # ratio), and from the joint its limb hangs from (scaled by that limb's own length ratio: the two uploads' arms and
+    # spines are not in proportion); and the bone directions.
+    def chain_len(o, names):
+        return sum((rest_w(o, names[i]) - rest_w(o, names[i + 1])).length for i in range(len(names) - 1))
+
+    limbs = {}
+    for s_ in ("Left", "Right"):
+        limbs[f"mixamorig:{s_}Hand"] = [f"mixamorig:{s_}Arm", f"mixamorig:{s_}ForeArm", f"mixamorig:{s_}Hand"]
+        limbs[f"mixamorig:{s_}Foot"] = [f"mixamorig:{s_}UpLeg", f"mixamorig:{s_}Leg", f"mixamorig:{s_}Foot"]
+    limbs["mixamorig:Head"] = [HIPS, "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck", "mixamorig:Head"]
+    lr = {j: chain_len(rig, c) / chain_len(arm, c) for j, c in limbs.items()}
+    bent = {n for c in IK_CHAINS for n in c[:2]}  # the IK pass turns these off the source's directions on purpose
+    dirs = [b.name for b in order if b.name in off and arm.pose.bones.get(b.name) is not None and b.name not in bent]
+    errs = {j: [] for j in limbs}
+    lerr = {j: [] for j in limbs}
+    angs = []
+    for f in range(f0, f1 + 1):
+        scene.frame_set(f)
+        hs = arm.matrix_world @ arm.pose.bones[HIPS].head
+        ht = bone_w(HIPS)
+        for j, c in limbs.items():
+            pj = arm.matrix_world @ arm.pose.bones[j].head
+            errs[j].append(((bone_w(j) - ht) - (pj - hs) * ratio).length)
+            ps = arm.matrix_world @ arm.pose.bones[c[0]].head
+            lerr[j].append(((bone_w(j) - bone_w(c[0])) - (pj - ps) * lr[j]).length)
+        for j in dirs:
+            ys = wquat(arm.matrix_world @ arm.pose.bones[j].matrix) @ Vector((0, 1, 0))
+            yt = wquat(rig.matrix_world @ rig.pose.bones[j].matrix) @ Vector((0, 1, 0))
+            angs.append(math.degrees(ys.angle(yt, 0.0)))
+    short = lambda j: j.split(":")[-1]
+    print(f"RETARGET {label}: {f1 - f0} frames, legs x{ratio:.3f}, {len(dirs)} other bones max {max(angs):.3f} deg off")
+    for j in limbs:
+        print(f"    {short(j):10s} from hips mean {100 * sum(errs[j]) / len(errs[j]):5.1f} max {100 * max(errs[j]):5.1f} cm"
+              f" | from {short(limbs[j][0]):9s} (x{lr[j]:.3f}) mean {100 * sum(lerr[j]) / len(lerr[j]):4.2f} max {100 * max(lerr[j]):4.2f} cm")
+    rig.animation_data.action = None
+    return act
+
+
 loaded = {}  # file -> its imported action (copied per clip)
 STRIDE = {}
 CLIP_ACTS = []
@@ -181,6 +383,10 @@ for name, fn, kind in CLIPS:
         arm, new = import_fbx(path)
         src = arm.animation_data.action
         src.use_fake_user = True
+        worst, wb = rest_mismatch(arm)
+        if worst > RETARGET_DEG:
+            print(f"REST {fn}: {wb} off by {worst:.1f} deg: another upload, retargeted")
+            src = retarget(arm, src, fn.split("/")[-1])
         for o in new["objects"]:
             bpy.data.objects.remove(o, do_unlink=True)
         for c in ("meshes", "materials", "images", "armatures"):

@@ -3,6 +3,10 @@ import type { Aabb } from '../../collision';
 import { ResourceBag } from '../kit';
 import type { ShootableLight } from '../lights';
 import { canvas, glassTexture, nightTexture, rainOnGlassTexture, tex } from '../office-textures';
+import { mergeStatic } from '../static-batch';
+
+/** In the rooms, things smaller than this (bounding radius, m) cast no shadow (spec 0035 #3). */
+export const ROOM_SHADOW_MIN = 0.4;
 
 /**
  * Building blocks for the rooms off Delancey Street (spec 0025): the Last Call, the Eye's back room, the tenement flat.
@@ -45,6 +49,8 @@ export class RoomKit {
   readonly ball: THREE.SphereGeometry;
   private readonly mats = new Map<string, THREE.MeshStandardMaterial>();
   private readonly updaters: ((dt: number, t: number) => void)[] = [];
+  /** Never merged into the room's static batches: changed from outside (a model swapped in, a pile taken). */
+  private readonly kept = new Set<THREE.Object3D>();
   private time = 0;
 
   constructor(
@@ -82,6 +88,11 @@ export class RoomKit {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(repeatX, repeatY);
     return this.bag.track(new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, ...extra }));
+  }
+
+  /** Things (and their subtrees) the room changes from outside its updaters: never merged (spec 0035 #6). */
+  keep(...objects: THREE.Object3D[]): void {
+    for (const o of objects) this.kept.add(o);
   }
 
   /** Something that changes each frame while the room is shown. */
@@ -300,9 +311,9 @@ export class RoomKit {
   /**
    * A window on a wall: the night outside (painted), rain on the glass, a frame. `y0`..`y1` high, `from`..`to` along
    * the wall (room coordinates). The opening itself must be cut in the wall. `glass: false` leaves the pane out (a
-   * smashed window): the rain then falls past outside, beyond the reveal.
+   * smashed window): the rain then falls past outside, beyond the reveal. `rain`: how thick the rain on the glass is.
    */
-  window(side: Side, from: number, to: number, y0: number, y1: number, frame: THREE.Material, opts: { view?: THREE.Texture | null; mullions?: number; transom?: boolean; glass?: boolean } = {}): THREE.Group {
+  window(side: Side, from: number, to: number, y0: number, y1: number, frame: THREE.Material, opts: { view?: THREE.Texture | null; mullions?: number; transom?: boolean; glass?: boolean; rain?: number } = {}): THREE.Group {
     const mid = (from + to) / 2;
     const g = this.onWall(side, mid);
     const ww = Math.abs(to - from);
@@ -319,7 +330,7 @@ export class RoomKit {
     const paned = opts.glass !== false;
     const glass = new THREE.Mesh(
       this.bag.track(new THREE.PlaneGeometry(paned ? ww : ww * 1.6, paned ? wh : wh * 1.3)),
-      this.bag.track(new THREE.MeshBasicMaterial({ map: rain, transparent: true, opacity: 0.5, depthWrite: false, fog: false })),
+      this.bag.track(new THREE.MeshBasicMaterial({ map: rain, transparent: true, opacity: opts.rain ?? 0.5, depthWrite: false, fog: false })),
     );
     glass.position.set(0, (y0 + y1) / 2, paned ? -0.12 : -0.6);
     g.add(glass);
@@ -378,8 +389,28 @@ export class RoomKit {
     return l;
   }
 
-  /** The finished room: proxies built from the boxes (and the floor). */
+  /**
+   * Merges the room's static meshes by material (spec 0035 #6). Left alone: what `keep` names, the bulbs' glass, and
+   * whatever the room's own updaters move or change, found by running them a few times on a dry run and comparing.
+   */
+  private batch(): void {
+    const keep = new Set(this.kept);
+    for (const s of this.shootable) {
+      for (const g of s.light.glows) keep.add(g);
+      if (s.light.pool) keep.add(s.light.pool);
+    }
+    const before = new Map<THREE.Object3D, string>();
+    this.group.traverse((o) => before.set(o, pose(o)));
+    for (let i = 0; i < 4; i++) for (const fn of this.updaters) fn(0.37, 1.3 + i * 0.91);
+    this.group.traverse((o) => {
+      if (before.get(o) !== pose(o)) keep.add(o);
+    });
+    mergeStatic(this.group, { keep, shadowMinRadius: ROOM_SHADOW_MIN, bag: this.bag });
+  }
+
+  /** The finished room: proxies built from the boxes (and the floor); its static meshes merged. */
   finish(): Room {
+    this.batch();
     const proxyMat = this.bag.track(new THREE.MeshBasicMaterial());
     const colliders: THREE.Object3D[] = [];
     const o = this.origin;
@@ -409,6 +440,21 @@ export class RoomKit {
       },
     };
   }
+}
+
+/** Everything about an object an updater might change: where it is, whether it shows, what it is drawn with. */
+function pose(o: THREE.Object3D): string {
+  const m = o as THREE.Mesh;
+  const geo = m.isMesh ? m.geometry : undefined;
+  const pos = geo?.getAttribute('position') as THREE.BufferAttribute | undefined;
+  return [
+    o.position.toArray().join(),
+    o.quaternion.toArray().join(),
+    o.scale.toArray().join(),
+    o.visible,
+    m.isMesh ? `${geo?.id}/${pos?.version ?? 0}/${[m.material].flat().map((x) => x.id).join()}` : '',
+    o.children.length,
+  ].join('|');
 }
 
 /** The rectangles of x0..x1 × y0..y1 left after cutting `holes` out (holes span y0..y1 within it). */

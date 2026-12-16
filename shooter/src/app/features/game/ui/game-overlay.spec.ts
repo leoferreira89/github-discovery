@@ -55,4 +55,17 @@ describe('GameOverlay', () => {
     await fixture.whenStable();
     expect(el.querySelector('.notes summary')?.textContent).toContain('WANTED POSTER');
   });
+
+  it('tells a capture apart from a death (spec 0031 #11)', async () => {
+    const store = TestBed.inject(GameStore);
+    const fixture = TestBed.createComponent(GameOverlay);
+    store.mode.set('story');
+    store.event({ type: 'captured' });
+    store.status('gameover');
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('h1')?.textContent).toContain('Taken Alive');
+    store.status('playing');
+    expect(store.captured()).toBe(false);
+  });
 });

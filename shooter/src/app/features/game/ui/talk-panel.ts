@@ -1,5 +1,6 @@
 import { Component, computed, DestroyRef, effect, inject, output, signal } from '@angular/core';
 import { GameStore } from '../state/game-store';
+import { choiceKey, NO_CHOICE } from './choice-cursor';
 
 /** Characters a second as a line types out. */
 const TYPE_SPEED = 55;
@@ -7,8 +8,9 @@ const TYPE_SPEED = 55;
 /**
  * A conversation (spec 0017), after VESPER's `show_choices` and dialog box: the street darkens; who Thomas is
  * talking to in red, what he sees under it, and what he can say (1–9 or a click; "[CHARISMA n]" lines he hasn't the
- * voice for are greyed but can still be tried). The answer types out line by line: E, Space or a click to go on.
- * Esc walks off.
+ * voice for are greyed but can still be tried). The street lets the pointer go while he talks; the mouse and the
+ * arrows share one highlight (hover or ↑/↓ moves it, a click or Enter says it). The answer types out line by line: E,
+ * Space or a click to go on. Esc walks off.
  */
 @Component({
   selector: 'app-talk-panel',
@@ -25,16 +27,25 @@ const TYPE_SPEED = 55;
             <span class="hint">{{ typing() ? '' : 'E · click — go on' }}</span>
           </div>
         } @else if (talk.choices) {
-          <ol class="choices">
+          <ol class="choices" (mouseleave)="selected.set(-1)">
             @for (c of talk.choices; track $index; let i = $index) {
               <li>
-                <button type="button" [class.locked]="c.locked" (click)="choose.emit(i)">
+                <!-- Not focused by the mouse: Enter then goes through onKey only, never twice. -->
+                <button
+                  type="button"
+                  [class.locked]="c.locked"
+                  [class.selected]="selected() === i"
+                  [attr.aria-current]="selected() === i ? 'true' : null"
+                  (mouseenter)="selected.set(i)"
+                  (mousedown)="$event.preventDefault()"
+                  (click)="say(i, $event)"
+                >
                   <kbd>{{ i + 1 }}</kbd>{{ c.label }}
                 </button>
               </li>
             }
           </ol>
-          <span class="hint">1–{{ talk.choices.length }} · click to say it &nbsp;·&nbsp; Tab walk away</span>
+          <span class="hint">↑↓ · 1–{{ talk.choices.length }} · click to say it &nbsp;·&nbsp; Tab walk away</span>
         }
       </section>
     }
@@ -110,7 +121,7 @@ const TYPE_SPEED = 55;
       text-align: left;
       cursor: pointer;
     }
-    .choices button:hover,
+    .choices button.selected,
     .choices button:focus-visible {
       border-color: rgb(217 51 51 / 0.8);
       color: rgb(255 240 220);
@@ -177,12 +188,19 @@ export class TalkPanel {
   /** The rest, laid out but hidden, so the box doesn't grow as it types. */
   protected readonly rest = computed(() => this.text().slice(this.shown()));
   protected readonly typing = computed(() => this.shown() < this.text().length);
+  /** The highlighted choice, shared by hover and the arrows (NO_CHOICE: none). */
+  protected readonly selected = signal(NO_CHOICE);
 
   constructor() {
     // Each new line types out from the start.
     effect(() => {
       this.text();
       this.shown.set(0);
+    });
+    // Back to the choices (or a new talk): nothing highlighted, so Enter mashed through an answer says nothing.
+    effect(() => {
+      void this.store.talk()?.choices;
+      this.selected.set(NO_CHOICE);
     });
     const timer = setInterval(() => {
       if (this.typing()) this.shown.update((n) => n + 1);
@@ -196,6 +214,13 @@ export class TalkPanel {
     else this.next.emit();
   }
 
+  /** A click on a choice: said once, and the click goes no further (never a shot when the street comes back). */
+  protected say(i: number, e: MouseEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    this.choose.emit(i);
+  }
+
   protected onKey(e: KeyboardEvent): void {
     const talk = this.store.talk();
     if (this.store.gameStatus() !== 'reading' || !talk || e.repeat) return;
@@ -206,12 +231,12 @@ export class TalkPanel {
     } else if (talk.line && ['KeyE', 'Enter', 'Space'].includes(e.code)) {
       e.preventDefault();
       this.advance();
-    } else if (talk.choices && /^(Digit|Numpad)[1-9]$/.test(e.code)) {
-      const i = Number(e.code.slice(-1)) - 1;
-      if (i < talk.choices.length) {
-        e.preventDefault();
-        this.choose.emit(i);
-      }
+    } else if (talk.choices) {
+      const r = choiceKey(e.code, this.selected(), talk.choices.length);
+      if (!r) return;
+      e.preventDefault();
+      this.selected.set(r.selected);
+      if (r.pick !== null) this.choose.emit(r.pick);
     }
   }
 }

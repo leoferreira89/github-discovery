@@ -56,15 +56,16 @@ const NoirShader = {
       col.b = texture2D(tDiffuse, vUv - shift).b;
       vec3 src = col;
       // A touch more exposure: the curve below eats the shadows.
-      col = 1.0 - exp(-col * 1.45);
-      col /= 1.0 - exp(-1.45);
+      col = 1.0 - exp(-col * 1.6);
+      col /= 1.0 - exp(-1.6);
 
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
       vec3 hsv = rgb2hsv(col);
-      // Reds keep their colour, warm lamp light keeps some; everything else goes silver.
+      // Reds keep their colour, warm light keeps half (down into the shadows, so a sodium glint stays yellow: spec 0034);
+      // everything else goes silver.
       float red = smoothstep(0.08, 0.0, min(hsv.x, 1.0 - hsv.x)) * smoothstep(0.25, 0.55, hsv.y);
-      float warm = smoothstep(0.03, 0.12, hsv.x) * smoothstep(0.17, 0.1, hsv.x) * smoothstep(0.45, 0.9, luma);
-      float keep = clamp(0.12 + red * 0.75 + warm * 0.3, 0.0, 1.0);
+      float warm = smoothstep(0.03, 0.12, hsv.x) * smoothstep(0.17, 0.1, hsv.x) * smoothstep(0.25, 0.85, luma);
+      float keep = clamp(0.2 + red * 0.75 + warm * 0.55, 0.0, 1.0);
       col = mix(vec3(luma), col, keep);
 
       // Split tone: cool shadows, sepia highlights.
@@ -73,16 +74,16 @@ const NoirShader = {
       col *= mix(shadowTint, highTint, smoothstep(0.15, 0.75, luma));
 
       // Contrast curve around mid grey, with blacks lifted slightly (old print stock).
-      col = clamp((col - 0.5) * 1.12 + 0.5, 0.0, 1.0);
+      col = clamp((col - 0.5) * 1.05 + 0.5, 0.0, 1.0);
       col = col * col * (3.0 - 2.0 * col) * 0.35 + col * 0.65;
-      col = col * 0.96 + vec3(0.018, 0.02, 0.028);
+      col = col * 0.96 + vec3(0.035, 0.038, 0.048);
 
       // Exposure flicker of an old projector.
       col *= 1.0 + flicker;
 
       // Vignette.
-      float vig = smoothstep(0.85, 0.25, length(c * vec2(1.0, 0.85)));
-      col *= mix(0.55, 1.0, vig);
+      float vig = smoothstep(0.95, 0.25, length(c * vec2(1.0, 0.85)));
+      col *= mix(0.72, 1.0, vig);
 
       // Slow motion: colder, and the edges sink further (VESPER's slow_motion.gd shader).
       float gs = dot(col, vec3(0.3, 0.59, 0.11));
@@ -92,7 +93,7 @@ const NoirShader = {
       // Grain: finer and stronger in the shadows.
       vec2 px = floor(vUv * resolution / 1.5);
       float g = hash(px + fract(time * 13.7) * 97.0) - 0.5;
-      col += g * mix(0.085, 0.035, luma);
+      col += g * mix(0.05, 0.025, luma);
 
       // Dust specks and the odd vertical scratch.
       float frame = floor(time * 24.0);
@@ -125,7 +126,7 @@ export class NoirPost {
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
     // Halation: half resolution, only the brightest things (lamps, neon, muzzle flashes).
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.82);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.5, 0.85);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(NoirShader);
@@ -140,7 +141,9 @@ export class NoirPost {
   }
 
   render(dt: number): void {
-    this.time += dt;
+    // One NaN step (a frame stepped with no time) would poison the grain hash for good, and the whole grade goes black.
+    // Wrapped, too, so the hash keeps its precision on a long night.
+    if (Number.isFinite(dt)) this.time = (this.time + dt) % 3600;
     // A slow random walk, pulled back to zero: the light breathes a little, like a projector lamp.
     this.flicker = THREE.MathUtils.clamp(this.flicker * 0.9 + (Math.random() - 0.5) * 0.012, -0.03, 0.03);
     this.grade.uniforms['time'].value = this.time;

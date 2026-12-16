@@ -60,7 +60,7 @@ export interface PedSpot {
 export const PED_SPOTS: readonly PedSpot[] = [
   { x: 9.2, z: FRONT - 0.55, yaw: 0.35, name: 'cabbie', role: 'smoker' }, // by the Last Call
   { x: -9.5, z: FRONT - 0.5, yaw: -0.3, name: 'singer', role: 'smoker' }, // the jazz club's side door
-  { x: -33.5, z: FRONT - 0.42, yaw: 0, name: 'vagrant', role: 'sitter' }, // the diner's doorway
+  { x: -30.5, z: FRONT - 0.42, yaw: 0, name: 'vagrant', role: 'sitter' }, // the diner's doorway
 ];
 
 /** How far a walker may stray either side of its route (m), per stretch. */
@@ -258,6 +258,10 @@ export const PED_LINES: Readonly<Record<string, PedLines>> = {
 const FAR = 75;
 const NEAR = 32;
 const SHADOW_NEAR = 22;
+/** Walkers' footsteps are heard (and sent to onStep) only this close to the camera (spec 0033). */
+const STEP_HEARD = 10;
+/** Whose steps are lighter (not pitched down). */
+const LIGHT_STEPS = new Set(['secretary', 'singer', 'lady', 'maid']);
 
 interface Prepared {
   gltf: GLTF;
@@ -295,6 +299,8 @@ interface Ped {
   pending: number;
   /** Smokers: where in the smoke loop they were last frame, to breathe out once a drag. */
   smokeT: number;
+  /** Walkers: metres since the last footstep (spec 0033). */
+  stepDist: number;
   head?: THREE.Object3D;
   gone: boolean;
 }
@@ -324,6 +330,10 @@ export class Pedestrians {
   armed = false;
   /** Someone in the street says something: the engine plays it from where they are (and subtitles it). */
   onSay?: (said: { speaker: string; text: string; voice: string; x: number; z: number }, subtitle: boolean) => void;
+  /** A walker's footstep within STEP_HEARD of the camera (spec 0033); `heavy`: a man's. */
+  onStep?: (x: number, z: number, heavy: boolean) => void;
+  /** The camera, as of this frame's update (for the footsteps). */
+  private readonly camAt = new THREE.Vector3();
   private readonly puffs: { sprite: THREE.Sprite; life: number; vx: number; vz: number }[] = [];
   enabled = false;
 
@@ -381,6 +391,19 @@ export class Pedestrians {
     for (const p of this.peds) if (!p.gone) out.push(p.pos);
   }
 
+  /** The umbrellas out walking, into `out` (its objects reused, grown as needed); returns how many (spec 0033). */
+  umbrellas(out: { x: number; z: number }[]): number {
+    let n = 0;
+    for (const p of this.peds) {
+      if (p.gone || !p.route || p.spec.role !== 'umbrella') continue;
+      const u = out[n] ?? (out[n] = { x: 0, z: 0 });
+      u.x = p.pos.x;
+      u.z = p.pos.z;
+      n++;
+    }
+    return n;
+  }
+
   /** People in the road, for the cars to stop for. */
   positions(out: { x: number; z: number }[]): void {
     for (const p of this.peds) if (!p.gone && Math.abs(p.pos.z) < CURB + 0.5) out.push(p.pos);
@@ -408,6 +431,7 @@ export class Pedestrians {
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
     const cam = camera.position;
+    this.camAt.copy(cam);
     for (const p of this.peds) {
       if (p.gone) continue;
       p.afraid = Math.max(0, p.afraid - dt);
@@ -528,7 +552,11 @@ export class Pedestrians {
   /** The [E] prompt for the nearest person Thomas could speak to, if any. */
   talkPrompt(from: { x: number; y: number; z: number }): string | null {
     const p = this.listener(from);
-    return p ? `[E] TALK TO ${PED_LINES[p.spec.name].who}` : null;
+    if (!p) return null;
+    const name = p.spec.name;
+    let prompt = talkPrompts.get(name);
+    if (!prompt) talkPrompts.set(name, (prompt = `[E] TALK TO ${PED_LINES[name].who}`));
+    return prompt;
   }
 
   /** Thomas speaks to them: a line back (never the same twice running), and they carry on. */
@@ -693,6 +721,7 @@ export class Pedestrians {
       yaw: 0,
       pending: 0,
       smokeT: 0,
+      stepDist: 0,
       head: root.getObjectByName('head') ?? root.getObjectByName('mixamorigHead'),
       gone: false,
     };
@@ -777,6 +806,20 @@ export class Pedestrians {
     p.pos.z = tz;
     p.pos.y = subwayFloorY(tx, tz);
     if (mx * mx + mz * mz > 1e-8) p.yaw = turnToward(p.yaw, Math.atan2(-mx, -mz), dt * 8);
+    if (this.onStep) this.step(p, Math.hypot(mx, mz));
+  }
+
+  /** A footstep every half stride (the clip's stride is a left and a right), told only when it's close enough to hear. */
+  private step(p: Ped, moved: number): void {
+    const stride = this.ready.get(key(p.spec))?.stride;
+    if (!stride || moved > 1) return;
+    p.stepDist += moved;
+    const half = (p.mode === 'run' ? stride.run : stride.walk) / 2;
+    if (p.stepDist < half) return;
+    p.stepDist -= half;
+    const dx = p.pos.x - this.camAt.x;
+    const dz = p.pos.z - this.camAt.z;
+    if (dx * dx + dz * dz < STEP_HEARD * STEP_HEARD) this.onStep?.(p.pos.x, p.pos.z, !LIGHT_STEPS.has(p.spec.name));
   }
 
   private blocked(x: number, z: number, self: Ped, from: Vec2, people: readonly Vec2[]): boolean {
@@ -910,6 +953,8 @@ export function streetVoice(name: string, text: string): string {
 }
 
 const PUFF_LIFE = 2.6;
+/** Each passer-by's prompt, made once (it is asked for every frame). */
+const talkPrompts = new Map<string, string>();
 let sharedPuff: THREE.Texture | null = null;
 
 /** A soft grey blot for smoke, drawn once. */

@@ -124,7 +124,9 @@ export type GameEvent =
   /** A conversation (spec 0017), or null when it's over. */
   | { type: 'talk'; talk: TalkView | null }
   /** A comic-book cutscene (public/cutscenes/<id>/comic.json), or null when it's over. */
-  | { type: 'comic'; comic: string | null };
+  | { type: 'comic'; comic: string | null }
+  /** The black car's men brought Thomas down alive (spec 0031 #11): the game over that follows is a capture, not a death. */
+  | { type: 'captured' };
 
 export interface GameSink {
   status(status: GameStatus): void;

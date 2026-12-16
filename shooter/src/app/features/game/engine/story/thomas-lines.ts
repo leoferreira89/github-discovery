@@ -36,6 +36,7 @@ export const THOMAS = {
   ambushDownHotel: 'Four of them, sent to bring me in breathing. Before I go where they want me, the Riverside. Hart went there first.',
   ambushGone: "They're gone. So is the way back to quiet. The river road, then.",
   ambushGoneHotel: "They're gone. So is the way back to quiet. The river can wait. Hart went to the Riverside first.",
+  takenAlive: 'The wet street against my face. Hands in my pockets. A trunk lid, and the dark. So this is how Hart went.',
   lightOut: 'Better. In the dark a man is a rumour, not a target.',
   backroomIn: "The bolt's off. Two voices, and the light of a card game. Stay out of the light.",
   cash: "Forty dollars of the Eye's. Call it a retainer.",
@@ -74,7 +75,7 @@ export const THOMAS = {
 export const THOMAS_READS: Record<string, string> = {
   message:
     "The landlord, about the rent. A client who breathes and hangs up. Then Hart, three nights ago, rain behind him. Tom. The girl from the Riverside, I think she's in real trouble. I'm going to take a look. Don't wait up. End of messages.",
-  map: "Hart's map of the city. He pins up every place a case takes him. Only two pins left, and both are new. The Riverside, up the street. And the docks.",
+  map: "Hart's map of the city. He pins up every place a case takes him. Only two pins left, and both are new. The Riverside, across the street. And the docks.",
   poster: 'Wanted. The Eye. Reward, five hundred dollars. Somebody has painted a red eye over the face.',
   alley: "Muffled voices behind the door. The Eye wants it moved by morning. Dock Seven. Footsteps. Then nothing.",
   matchbook:

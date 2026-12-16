@@ -50,6 +50,11 @@ import { addStoryDressing } from './map/story-dressing';
 import { addStreetDogs, type StreetDogs } from './map/street-dogs';
 import { FireLadder } from './map/fire-ladder';
 import { asphaltTexture, chainLinkTexture, sidewalkTexture } from './map/textures';
+import { LightPool } from './map/light-pool';
+import { mergeStatic } from './map/static-batch';
+import type { GraphicsPreset } from './graphics';
+import { MOON, MOON_DIR, snapToTexel } from './map/moon-shadow';
+import { createNightSky, SKY_HORIZON } from './map/night-sky';
 
 export interface Arena {
   group: THREE.Group;
@@ -81,10 +86,26 @@ export interface Arena {
   lights: LightSet;
   /** The two dogs by the diner's doorway: the engine moves them, with everyone on foot to keep clear of. */
   dogs: StreetDogs;
-  /** Per-frame ambience: rain follows `focus`, a lamp flickers, the train runs. */
-  update(dt: number, focus: THREE.Vector3): void;
+  /**
+   * Per-frame ambience: rain follows `focus`, a lamp flickers, the train runs; the moon's shadow and the street's real
+   * lights follow the view (spec 0035).
+   */
+  update(dt: number, focus: THREE.Vector3, camera?: THREE.Camera, frustum?: THREE.Frustum | null): void;
+  /** The colliders where Thomas is now: the street's, or the room's (bullets and the camera skip the rest). */
+  readonly activeColliders: readonly THREE.Object3D[];
+  /** The Graphics setting (spec 0035 #6): the moon's shadow, and how many real lights the street gets. */
+  setQuality(preset: GraphicsPreset): void;
+  /** What is drawn in a room (or on the street, null), for compiling its shaders ahead (spec 0035 #7). */
+  warmupRoots(room: RoomId | null): THREE.Object3D[];
+  /** The ids of every room, for the warm-up. */
+  readonly roomIds: readonly RoomId[];
   dispose(): void;
 }
+
+/** Street meshes smaller than this (bounding radius, m) cast no shadow; in the rooms, smaller than ROOM_SHADOW_MIN. */
+export const STREET_SHADOW_MIN = 1.5;
+/** Merge cell (m): the street's static meshes are merged per material within each cell, so far cells still cull. */
+const STREET_CELL = 60;
 
 const STREET_LEN = HALF_LEN * 2 + 20;
 const TRAIN = { cars: 4, carLength: 13, gap: 0.8, speed: 16, span: 170 };
@@ -96,29 +117,33 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   let disposed = false;
 
   // ---------------------------------------------------------------- sky, fog, light
-  scene.background = new THREE.Color(0x070a12);
-  scene.fog = new THREE.FogExp2(0x0a0f1a, 0.016);
+  // The street's fog is the sky's horizon colour, so its far ends go into the city's glow; indoors the old cold one.
+  const ROOM_FOG = new THREE.Color(0x0a0f1a);
+  scene.background = SKY_HORIZON.clone();
+  scene.fog = new THREE.FogExp2(SKY_HORIZON.getHex(), 0.016);
 
   const hemi = new THREE.HemisphereLight(0x6a7ca8, 0x1e1812, 1.25);
   const moonLight = new THREE.DirectionalLight(0x9fb2ff, 1.25);
-  moonLight.position.set(-60, 120, -80);
+  moonLight.position.copy(MOON_DIR).multiplyScalar(MOON.distance);
   moonLight.castShadow = true;
-  moonLight.shadow.mapSize.set(4096, 4096);
+  moonLight.shadow.mapSize.set(MOON.map, MOON.map);
   const sc = moonLight.shadow.camera;
-  sc.left = sc.bottom = -110;
-  sc.right = sc.top = 110;
+  sc.left = sc.bottom = -MOON.half;
+  sc.right = sc.top = MOON.half;
   sc.near = 1;
   sc.far = 320;
+  sc.updateProjectionMatrix();
+  // The same world-space bias as the old 4096² over ±110 m (a texel is now 4.4 cm, it was 5.4).
   moonLight.shadow.bias = -0.0006;
   moonLight.shadow.normalBias = 0.03;
-  group.add(hemi, moonLight);
+  group.add(hemi, moonLight, moonLight.target);
+  const moonTexel = (MOON.half * 2) / MOON.map;
+  const moonCentre = new THREE.Vector3();
+  const moonAhead = new THREE.Vector3();
 
-  const moon = new THREE.Mesh(
-    bag.track(new THREE.SphereGeometry(3.6, 24, 16)),
-    bag.track(new THREE.MeshBasicMaterial({ color: 0xc9d3e8, fog: false })),
-  );
-  moon.position.set(-70, 85, -150);
-  group.add(moon);
+  // The overcast night sky, the moon a smudge behind it where its light comes from (map/night-sky.ts).
+  const sky = createNightSky(bag, MOON_DIR, (scene.fog as THREE.FogExp2).color);
+  group.add(sky.mesh);
 
   // ---------------------------------------------------------------- ground, sidewalks, river
   const asphalt = bag.track(asphaltTexture());
@@ -162,6 +187,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   // ---------------------------------------------------------------- buildings, fences, lamps, props
   const placeholders = createBuildings(group, bag);
+  // The Blender buildings, merged by material once the last has loaded (spec 0035 #6).
+  const models = new THREE.Group();
+  group.add(models);
   loadBuildingModels([...placeholders]);
 
   const metal = bag.track(new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.55, metalness: 0.7 }));
@@ -206,13 +234,23 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   });
   const looseProps: Arena['looseProps'] = [];
   const cars: { root: THREE.Group; variant: number }[] = [];
+  // The parked cars, in their own group: their models come in later, and are merged by material then.
+  const parked = new THREE.Group();
+  group.add(parked);
   for (const p of PROPS) {
-    const root = factory.build(group, p);
-    if (LOOSE_PROPS.has(p.kind)) looseProps.push({ kind: p.kind, root });
+    const root = factory.build(p.kind === 'car' ? parked : group, p);
+    if (LOOSE_PROPS.has(p.kind)) {
+      looseProps.push({ kind: p.kind, root });
+      // One mesh per material, moving with its root; a trash can, a drum, a crate: no shadow (spec 0035 #3, #6).
+      mergeStatic(root, { shadowMinRadius: STREET_SHADOW_MIN, bag });
+    }
     if (p.kind === 'car') cars.push({ root, variant: p.variant ?? 0 });
   }
   // 90s cars (spec 0010) replace the procedural placeholders once loaded.
   const carModels = loadCarModels(cars, envMap, bag, () => disposed);
+  void carModels.then((scene) => {
+    if (scene && !disposed) mergeStatic(parked, { cell: STREET_CELL, ignoreNames: true, bag });
+  });
 
   // ---------------------------------------------------------------- elevated railway + train (spec 0004 D-5)
   const stone = bag.track(new THREE.MeshStandardMaterial({ color: 0x4a4540, roughness: 0.95 }));
@@ -276,6 +314,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
   const boxes = [...collisionBoxes(), ...office.boxes, ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
   const proxyMat = bag.track(new THREE.MeshBasicMaterial());
+  const streetProxies: THREE.Object3D[] = [];
   const colliders: THREE.Object3D[] = [ground, ...office.colliders, ...lightHitboxes, ...roomList.flatMap((r) => r.colliders)];
   for (const b of collisionBoxes()) {
     const proxy = new THREE.Mesh(unit, proxyMat);
@@ -285,6 +324,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     proxy.updateMatrixWorld();
     group.add(proxy);
     colliders.push(proxy);
+    streetProxies.push(proxy);
   }
 
   const rain = new Rain();
@@ -297,6 +337,46 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const flickerMat = bag.track((flicker.lantern.material as THREE.MeshStandardMaterial).clone());
   flicker.lantern.material = flickerMat; // own material so only this lantern flickers
   let flickerTimer = 0;
+
+  // ---------------------------------------------------------------- the light pool (spec 0035 #2, #3)
+  // The street's point lights (lamps, the subway's) are stood in for by a few real ones near the view; the rooms keep
+  // their own. Their glass, glow and pools stay as they are.
+  const indoorRoots = new Set<THREE.Object3D>([office.group, hatch.group, ...roomList.map((r) => r.group)]);
+  const streetLights: THREE.PointLight[] = [];
+  const collectLights = (o: THREE.Object3D): void => {
+    if (indoorRoots.has(o)) return;
+    if (o instanceof THREE.PointLight && !o.castShadow) streetLights.push(o);
+    for (const c of o.children) collectLights(c);
+  };
+  collectLights(group);
+  const pool = new LightPool(streetLights, 8);
+  group.add(pool.group);
+
+  // ---------------------------------------------------------------- static batching (spec 0035 #6)
+  // Everything that moves, hides, is swapped or is looked up stays a mesh of its own.
+  const keep = new Set<THREE.Object3D>([
+    ...indoorRoots,
+    train,
+    fireLadder.group,
+    rain.mesh,
+    parked,
+    models,
+    pool.group,
+    moonLight.target,
+    ...placeholders.values(),
+    ...looseProps.map((p) => p.root),
+    ...lamps.flatMap((l) => [l.lantern, l.pool]),
+    ...colliders,
+  ]);
+  mergeStatic(group, { keep, cell: STREET_CELL, shadowMinRadius: STREET_SHADOW_MIN, bag });
+
+  let inRoom: RoomId | null = null;
+  const streetColliders: THREE.Object3D[] = [ground, ...lightHitboxes, ...streetProxies];
+  const roomColliders = new Map<RoomId, THREE.Object3D[]>([
+    ['office', office.colliders],
+    ...Object.entries(rooms).map(([id, r]) => [id as RoomId, r.colliders] as [RoomId, THREE.Object3D[]]),
+  ]);
+  let activeColliders: readonly THREE.Object3D[] = streetColliders;
 
   /**
    * Swaps each procedural placeholder for its Blender glTF once loaded; keeps the placeholder if loading fails.
@@ -314,14 +394,19 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       if (--pending === 0) {
         draco.dispose();
         ktx2.dispose();
+        // All in: one mesh per material per cell, small parts no shadow (spec 0035 #3, #6).
+        if (!disposed) mergeStatic(models, { cell: STREET_CELL, ignoreNames: true, shadowMinRadius: STREET_SHADOW_MIN, bag });
       }
     };
     for (const [def, placeholder] of list) {
       loader.load(
         `models/${def.model}.glb`,
         (gltf) => {
-          settle();
-          addBuildingModel(def, placeholder, gltf.scene);
+          try {
+            addBuildingModel(def, placeholder, gltf.scene);
+          } finally {
+            settle(); // after it is in: the last one in starts the merge
+          }
         },
         undefined,
         (err) => {
@@ -354,7 +439,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const north = def.maxZ <= 0;
     model.position.set((def.minX + def.maxX) / 2, 0, north ? def.maxZ : def.minZ);
     model.rotation.y = north ? 0 : Math.PI;
-    group.add(model);
+    models.add(model);
     placeholder.removeFromParent();
   }
 
@@ -379,10 +464,48 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       moonLight.intensity = on ? 0 : 1.25;
       rain.mesh.visible = !on;
       (scene.fog as THREE.FogExp2).density = on ? 0.03 : 0.016;
+      (scene.fog as THREE.FogExp2).color.copy(on ? ROOM_FOG : SKY_HORIZON);
+      (scene.background as THREE.Color).copy(on ? ROOM_FOG : SKY_HORIZON);
+      sky.mesh.visible = !on;
       office.setLit(room === 'office');
       for (const [id, r] of Object.entries(rooms)) r.setLit(id === room);
+      inRoom = room;
+      activeColliders = room ? (roomColliders.get(room) ?? streetColliders) : streetColliders;
+      // Indoors the street's lights are off, and the moon's shadow keeps its last map (its light is at 0): no pass, and
+      // no shader change (spec 0035 #3).
+      pool.enabled = !on;
+      moonLight.shadow.autoUpdate = !on;
     },
-    update: (dt, focus) => {
+    get activeColliders() {
+      return activeColliders;
+    },
+    roomIds: ['office', ...(Object.keys(rooms) as RoomId[])],
+    warmupRoots: (room) => {
+      if (room === 'office') return [office.group];
+      if (room) return [rooms[room].group];
+      return group.children.filter((c) => !indoorRoots.has(c) || c === hatch.group);
+    },
+    setQuality: (preset) => {
+      moonLight.castShadow = preset.moonShadow;
+      sky.setDetail(preset.skyDrift);
+      if (pool.size !== preset.lightPool) pool.resize(preset.lightPool);
+      pool.enabled = inRoom === null;
+    },
+    update: (dt, focus, camera, frustum) => {
+      if (!inRoom) {
+        // The moon's shadow box, a little ahead of where he looks, in whole texels.
+        moonAhead.set(0, 0, 0);
+        if (camera) {
+          camera.getWorldDirection(moonAhead);
+          moonAhead.y = 0;
+          if (moonAhead.lengthSq() > 1e-6) moonAhead.normalize().multiplyScalar(MOON.ahead);
+        }
+        snapToTexel(moonCentre.copy(focus).add(moonAhead).setY(0), moonTexel, moonLight.target.position);
+        moonLight.position.copy(moonLight.target.position).addScaledVector(MOON_DIR, MOON.distance);
+        moonLight.target.updateMatrixWorld();
+        pool.update(dt, moonCentre.copy(focus).add(moonAhead.multiplyScalar(0.5)).setY(2), frustum ?? null);
+      }
+      if (!inRoom) sky.update(dt);
       rain.update(dt, focus);
       office.update(dt);
       fireLadder.update(dt);
@@ -402,6 +525,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       disposed = true;
       scene.remove(group);
       rain.dispose();
+      pool.dispose();
       bag.dispose();
     },
   };

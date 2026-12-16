@@ -3,6 +3,7 @@ import { ResourceBag } from '../kit';
 import { propPlacer } from '../office';
 import { plasterTexture, planksTexture } from '../office-textures';
 import { Room, RoomKit } from './room-kit';
+import { tagInteractable } from '../../interact-highlight';
 
 /**
  * Hart's room (2026-12-15), behind the door marked M. HART, PRIVATE in the office: unlocked with the spare key the
@@ -78,6 +79,13 @@ export function buildHartsRoom(bag: ResourceBag): Room {
   // ------------------------------------------------------------ the desk, the chair, the lamp: the office's props
   const { prop, load } = propPlacer(k, bag);
   prop('desk', E - 0.48, -0.35, -Math.PI / 2);
+  // The drawer's brass pull on the desk's front, toward the chair (spec 0034 §4): light on the dark wood.
+  {
+    const front = k.piece(E - 0.48, -0.35, -Math.PI / 2);
+    const pull = k.block(front, k.std(0xa8844a, 0.35, 0.8), 0.14, 0.025, 0.02, 0, 0.62, 0.46);
+    pull.castShadow = false;
+    tagInteractable('hartsDrawer', pull);
+  }
   prop('chair', E - 1.35, -0.35, Math.PI / 2);
   prop('lamp', E - 0.3, -0.85, -Math.PI / 2, 0.78, false);
   prop('cabinet', Wst + 0.37, N + 0.5, Math.PI / 2);

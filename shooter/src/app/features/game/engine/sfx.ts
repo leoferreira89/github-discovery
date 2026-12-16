@@ -81,6 +81,63 @@ export const BEDS = {
   barTalk: 'audio/amb/bar_talk.ogg',
   yard: 'audio/amb/amb_warehouse.ogg',
   harbor: 'audio/amb/amb_harbor.ogg',
+  /** Outdoors (spec 0033): close rain on the pavement over `rain`, and a far city hum under `city`. */
+  streetRain: 'audio/amb/street_rain_pavement.ogg',
+  cityHum: 'audio/amb/street_city_hum.ogg',
+} as const;
+
+/** The street's one-shots (spec 0033 §2c, tools/audio/gen_bar_sfx.py --street): one take each. */
+export const STREET = {
+  wetStep: set('street_wet_step', 4),
+  splash: set('street_splash', 2),
+  tyreSplash: set('street_tyre_splash', 1),
+  horn: set('street_horn', 1),
+  brakes: set('street_brakes', 1),
+  drip: set('street_drip', 1),
+  foghorn: set('street_foghorn', 1),
+  /** VESPER's siren, to be converted from its 4 MB wav. */
+  siren: ['audio/sfx/siren.ogg'],
+} as const;
+
+/** The street's positional loops (spec 0033 §2b). */
+export const STREET_LOOPS = {
+  gutter: 'audio/amb/street_gutter.ogg',
+  neon: 'audio/amb/street_neon_buzz.ogg',
+  sizzle: 'audio/amb/street_sizzle.ogg',
+  subway: 'audio/amb/street_subway_rumble.ogg',
+  umbrella: 'audio/amb/street_umbrella_rain.ogg',
+  carHiss: 'audio/amb/street_car_hiss.ogg',
+} as const;
+
+/** The jukebox's five songs (public/audio/music): the jazz club and the radio play them too. */
+export const JUKE_SONGS: readonly string[] = ['eleven_forty_seven', 'delancey_shuffle', 'last_train', 'neon_and_rain', 'before_the_tone'].map(
+  (id) => `audio/music/juke_${id}.ogg`,
+);
+
+/** Volumes before distance, and ranges in metres (spec 0033 §2). */
+export const STREET_LEVEL = {
+  streetRain: 0.24,
+  rain: 0.24,
+  cityHum: 0.16,
+  city: 0.12,
+  jazz: { volume: 0.38, range: 24 },
+  bar: { volume: 0.45, range: 16 },
+  neon: { volume: 0.12, range: 6 },
+  sizzle: { volume: 0.3, range: 10 },
+  subway: { volume: 0.3, range: 18 },
+  gutter: { volume: 0.32, range: 7 },
+  radio: { volume: 0.16, range: 14 },
+  umbrella: { volume: 0.18, range: 5 },
+  carHiss: { volume: 0.38, range: 35 },
+  horn: { volume: 0.4, range: 60 },
+  brakes: { volume: 0.3, range: 30 },
+  tyreSplash: { volume: 0.32, range: 20 },
+  wetStep: { walk: 0.22, run: 0.32, crouch: 0.08 },
+  splash: 0.25,
+  walkerStep: { volume: 0.12, range: 10 },
+  drip: { volume: 0.25, range: 6 },
+  siren: { volume: 0.12, range: 400 },
+  foghorn: { volume: 0.18, east: 0.3, range: 400 },
 } as const;
 
 export const pick = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];

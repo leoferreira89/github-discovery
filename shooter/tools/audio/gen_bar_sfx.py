@@ -1,14 +1,31 @@
-"""The bar's small sounds (2026-12-16), made with the local EzAudio model (~/ai_audio/EzAudio, s3_xl).
+"""The bar's small sounds (2026-12-16) and the street's (spec 0033), made with the local EzAudio model
+(~/ai_audio/EzAudio, s3_xl).
 
-Each sound gets a few takes; CLAP (laion/larger_clap_general) scores each take against its prompt and the best is kept.
-One-shots are trimmed to their sound, faded and normalised; loops are cross-faded end to start.
-Writes public/audio/sfx/bar_<name>_<n>.ogg and public/audio/amb/bar_<name>.ogg.
+Each sound gets a few takes; CLAP (laion/larger_clap_general) scores each take against its prompt and the best are kept.
+One-shots are trimmed to their sound, faded and peak-normalised. Loops are cross-faded tail into head (equal power) and
+loudness-normalised to an RMS level matched to the existing beds (see LOOP_RMS_DB).
+
+Output names (out_path):
+  bar sounds      sfx/bar_<name>_<n>.ogg          loops amb/bar_<name>.ogg
+  dog_* sounds    sfx/<name>_<n>.ogg
+  street_* sounds sfx/<name>_<n>.ogg              loops amb/<name>.ogg
+A loop that keeps more than one take gets _<n> too, so takes never overwrite each other.
 
 usage (from ~/ai_audio/EzAudio):
   HF_HOME=../hf ../venv_sfx/Scripts/python.exe <path>/gen_bar_sfx.py <shooter dir> [name ...]
+      [--street] [--keep N] [--first N] [--takes N] [--extend S] [--flatten] [--redo]
+  --street    only the street_* sounds (spec 0033)
+  --keep N    keep N takes per sound (overrides the table)
+  --first N   number the kept takes from N (e.g. --first 2 --keep 3 adds _2.._4 beside an existing _1)
+  --takes N   takes generated per sound (default 4)
+  --extend S  loops: outpaint S more seconds past the 10 s the model makes, so the loop is longer (default 0)
+  --flatten   loops: even out the loudness envelope (no swells), keeping the loop seamless
+  --redo      remake sounds whose files already exist (otherwise they are skipped, so a run can be resumed)
 """
+import argparse
 import os
 import sys
+import tempfile
 
 import numpy as np
 import soundfile as sf
@@ -17,8 +34,24 @@ import torch
 sys.path.insert(0, os.getcwd())
 from api.ezaudio import EzAudio  # noqa: E402
 
-OUT = sys.argv[1]
-ONLY = set(sys.argv[2:])
+ap = argparse.ArgumentParser()
+ap.add_argument("out")
+ap.add_argument("names", nargs="*")
+ap.add_argument("--street", action="store_true")
+ap.add_argument("--keep", type=int, default=0)
+ap.add_argument("--first", type=int, default=1)
+ap.add_argument("--flatten", action="store_true")
+ap.add_argument("--takes", type=int, default=4)
+ap.add_argument("--extend", type=float, default=0.0)
+ap.add_argument("--redo", action="store_true")
+ARGS = ap.parse_args()
+OUT = ARGS.out
+ONLY = set(ARGS.names)
+# Loops' loudness (RMS, dBFS). The existing outdoor beds sit at about -28 (amb_city -28.0, rain_loop -29.2): the
+# street's beds match them, so the engine's bed volumes mean the same. Point sources (a gutter, a griddle, a sign) are
+# made a little hotter, as they are heard up close at their spot over the rain bed.
+LOOP_RMS_DB = {"street_rain_pavement": -29.0, "street_city_hum": -28.0}
+LOOP_RMS_DEFAULT = -22.0
 # name: (prompt, seconds, kept, loop)
 SOUNDS = {
     "clink": ("a beer glass set down on a wooden bar counter, a single soft clink, quiet room", 2, 3, False),
@@ -33,8 +66,34 @@ SOUNDS = {
     # The street dogs (2026-12-16): one bark each, a few takes so a run of barks varies. Written as dog_<name>_<n>.ogg.
     "dog_jack_bark": ("a small jack russell terrier dog barks once, a sharp high pitched yap, outdoors", 0.7, 3, False),
     "dog_podengo_bark": ("a medium sized hunting dog barks once, a loud bark, outdoors at night", 0.8, 3, False),
+    # The street (spec 0033 §4). Best take only. Loops first (they must loop seamlessly), then one-shots.
+    "street_rain_pavement": ("steady heavy rain falling on a wet city street and pavement at night, no thunder, no traffic, no music", 10, 1, True),
+    "street_city_hum": ("a distant 1940s city at night, low rumble of far away traffic, no car horns, no music, no voices", 10, 1, True),
+    "street_gutter": ("rainwater pouring from a metal drainpipe and gurgling into a street gutter drain, close up", 10, 1, True),
+    "street_neon_buzz": ("the electric buzz and hum of a neon sign, steady buzzing with soft crackles, close up, no rain", 10, 1, True),
+    "street_sizzle": ("sausages sizzling on a hot griddle at a street food cart, steady sizzle and crackle, no voices", 10, 1, True),
+    "street_subway_rumble": ("low rumble and hum of an underground subway station heard from the top of the stairs, distant train, echo", 10, 1, True),
+    "street_umbrella_rain": ("rain drumming on an open fabric umbrella, close up, steady", 10, 1, True),
+    "street_car_hiss": ("an old car driving slowly on a wet road, tires hissing on water, low engine hum, steady", 10, 1, True),
+    "street_wet_step": ("a single footstep of a leather shoe on wet pavement, a soft wet slap", 0.5, 1, False),
+    "street_splash": ("a foot stepping into a shallow puddle, a small water splash", 0.7, 1, False),
+    "street_tyre_splash": ("a car drives through a puddle on a wet street, a whoosh of spraying water", 2.5, 1, False),
+    "street_horn": ("an old 1940s car horn honks once, short, on a city street", 1.2, 1, False),
+    "street_brakes": ("a short squeal of car brakes, tires screeching to a stop", 1.5, 1, False),
+    "street_drip": ("big water drops dripping from a gutter onto a metal trash can lid", 2, 1, False),
+    "street_foghorn": ("a distant ship foghorn blows once, long and low, across a river at night", 6, 1, False),
 }
-TAKES = 4
+TAKES = ARGS.takes
+
+
+def out_path(name, i, is_loop, kept):
+    """Where take `i` (0-based, offset by --first) of `name` goes. Never `bar_` for anything but the bar's own sounds."""
+    own = name.startswith(("dog_", "street_"))
+    stem = name if own else f"bar_{name}"
+    if is_loop:
+        suffix = f"_{i + ARGS.first}" if kept > 1 or ARGS.first > 1 else ""
+        return os.path.join(OUT, "public", "audio", "amb", f"{stem}{suffix}.ogg")
+    return os.path.join(OUT, "public", "audio", "sfx", f"{stem}_{i + ARGS.first}.ogg")
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 ez = EzAudio(model_name="s3_xl", device=dev)
@@ -81,11 +140,13 @@ def trim(audio, sr):
     return audio
 
 
-def loop(audio, sr):
-    x = int(sr * 1.0)
+def loop(audio, sr, xfade=1.0):
+    """Seamless: the last `xfade` s are cross-faded (equal power, for noisy uncorrelated beds) into the head, and the head
+    is dropped, so the end runs straight on into the start."""
+    x = int(sr * xfade)
     head, body = audio[:x], audio[x:].copy()
-    fade = np.linspace(0, 1, x)
-    body[-x:] = body[-x:] * (1 - fade) + head * fade
+    t = np.linspace(0, np.pi / 2, x)
+    body[-x:] = body[-x:] * np.cos(t) + head * np.sin(t)
     return body
 
 
@@ -93,8 +154,60 @@ def norm(audio, peak=0.7):
     return audio * (peak / max(1e-6, np.abs(audio).max()))
 
 
+def norm_rms(audio, db, ceiling=0.95):
+    """To `db` dBFS RMS, but never past `ceiling` peak (then it comes out quieter: reported)."""
+    audio = audio - audio.mean()
+    rms = np.sqrt(np.mean(audio**2)) + 1e-9
+    g = min(10 ** (db / 20) / rms, ceiling / max(1e-6, np.abs(audio).max()))
+    return audio * g
+
+
+def extend(audio, sr, prompt, secs):
+    """Outpaints `secs` more seconds past the clip's end (EzAudio's editing mode), joined back on with a short blend."""
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "gt.wav")
+        sf.write(src, audio, sr)
+        n = len(audio)
+        sr2, out = ez.editing_audio(prompt, boundary=2, gt_file=src, mask_start=n / sr, mask_length=secs, randomize_seed=True)
+    out = np.asarray(out, dtype=np.float32).reshape(-1)
+    orig = audio / (np.max(np.abs(audio)) + 1e-9)  # editing_audio peak-normalises what it is given
+    a = max(0, n - int(sr * 2))  # where its regenerated chunk starts
+    m = min(int(sr * 1.0), n - a)
+    f = np.linspace(0, 1, m)
+    out[a : a + m] = orig[a : a + m] * (1 - f) + out[a : a + m] * f
+    return out
+
+
+def flatten(audio, sr, win=1.5, depth=0.85):
+    """Evens out slow swells: divides by a smoothed RMS envelope (taken round the loop, so the seam stays seamless).
+    `depth` 1 = fully flat; a little less keeps some life in it."""
+    w = int(sr * win)
+    p = np.concatenate([audio[-w:], audio, audio[:w]]) ** 2
+    env = np.sqrt(np.convolve(p, np.ones(w) / w, mode="same")[w:-w]) + 1e-6
+    env = env / np.sqrt(np.mean(audio**2) + 1e-12)
+    return audio / env**depth
+
+
+def impulsive(audio, sr):
+    """A hit, not a hiss: its loudest 25 ms is well over its median level."""
+    w = max(1, int(sr * 0.025))
+    r = np.array([np.sqrt(np.mean(audio[i : i + w] ** 2)) + 1e-9 for i in range(0, len(audio) - w + 1, w)])
+    return len(r) < 3 or 20 * np.log10(r.max() / np.median(r)) > 10
+
+
+def lufs_ish(audio):
+    return 20 * np.log10(np.sqrt(np.mean(audio**2)) + 1e-9)
+
+
 for name, (prompt, secs, kept, is_loop) in SOUNDS.items():
     if ONLY and name not in ONLY:
+        continue
+    if ARGS.street and not name.startswith("street_"):
+        continue
+    if ARGS.keep:
+        kept = ARGS.keep
+    if not ARGS.redo and all(os.path.exists(out_path(name, i, is_loop, kept)) for i in range(kept)):
+        print(f"fx  {name:<22} exists, skipped", flush=True)
         continue
     takes = []
     for t in range(TAKES):
@@ -103,17 +216,27 @@ for name, (prompt, secs, kept, is_loop) in SOUNDS.items():
         audio = np.asarray(audio, dtype=np.float32).reshape(-1)
         if not is_loop:
             audio = window(audio, sr, secs)
-        takes.append((score(audio, sr, prompt), audio))
+        sc = score(audio, sr, prompt)
+        if not is_loop and secs <= 1 and not impulsive(trim(audio.copy(), sr), sr):
+            sc -= 1  # a short one-shot that is steady noise (EzAudio does this for steps and splashes): last resort only
+        takes.append((sc, audio))
     takes.sort(key=lambda s: -s[0])
-    print(f"fx  {name:<10} clap " + ", ".join(f"{s:.2f}" for s, _ in takes), flush=True)
+    print(f"fx  {name:<22} clap " + ", ".join(f"{s:.2f}" for s, _ in takes), flush=True)
     for i, (_, audio) in enumerate(takes[:kept]):
+        path = out_path(name, i, is_loop, kept)
         if is_loop:
-            path = os.path.join(OUT, "public", "audio", "amb", f"bar_{name}.ogg")
-            audio = norm(loop(audio, sr), 0.5)
+            audio = audio[int(sr * 0.25) :]  # the model's first moments are often a fade-in
+            if ARGS.extend > 0:
+                audio = extend(audio, sr, prompt, ARGS.extend)
+            audio = loop(audio, sr, 1.5 if name.startswith("street_") else 1.0)
+            if ARGS.flatten:
+                audio = flatten(audio, sr)
+            if name.startswith("street_"):
+                audio = norm_rms(audio, LOOP_RMS_DB.get(name, LOOP_RMS_DEFAULT))
+            else:
+                audio = norm(audio, 0.5)
         else:
-            stem = name if name.startswith("dog_") else f"bar_{name}"
-            path = os.path.join(OUT, "public", "audio", "sfx", f"{stem}_{i + 1}.ogg")
             audio = norm(trim(audio, sr))
         sf.write(path, audio, sr, format="OGG", subtype="VORBIS")
-        print("   ", os.path.basename(path), f"{len(audio) / sr:.2f}s", flush=True)
+        print("   ", os.path.basename(path), f"{len(audio) / sr:.2f}s rms {lufs_ish(audio):.1f} dB peak {np.abs(audio).max():.2f}", flush=True)
 print("done")

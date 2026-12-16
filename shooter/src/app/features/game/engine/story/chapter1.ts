@@ -30,6 +30,7 @@ import { XP } from '../progression';
 import type { WeaponId } from '../weapon';
 import { pick, SFX } from '../sfx';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
+import { subdueOutcome } from './perception';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
 
 type ThomasLine = keyof typeof THOMAS;
@@ -121,11 +122,13 @@ interface Interactable {
   /** What [E] does here now, or null when nothing. */
   prompt(): string | null;
   use(): void;
+  /** The meshes the highlight rims (spec 0034); else the props tagged with this id (interact-highlight.ts). */
+  meshes?: THREE.Object3D[];
 }
 
 const VO = 'audio/vo/';
 /** Where the man in the doorway sits (spec 0020): the prompt is a step out from the wall. */
-const VAGRANT_SPOT = ((s) => ({ x: s.x, z: s.z - 0.9 }))(PED_SPOTS.find((s) => s.name === 'vagrant') ?? { x: -33.5, z: 10.6 });
+const VAGRANT_SPOT = ((s) => ({ x: s.x, z: s.z - 0.9 }))(PED_SPOTS.find((s) => s.name === 'vagrant') ?? { x: -30.5, z: 10.6 });
 const GUNSHOTS = SFX.gunshot;
 const TOMMY = SFX.tommy;
 const PUNCHES = SFX.punch;
@@ -149,7 +152,7 @@ const CLUES: Record<string, ClueView> = {
   map: {
     title: "HART'S CITY MAP",
     picture: 'clues/city_map.webp',
-    text: "HART'S MAP OF THE CITY. HE PINS UP EVERY PLACE A CASE TAKES HIM. ONLY TWO PINS LEFT, AND BOTH ARE NEW: THE RIVERSIDE, UP THE STREET, AND THE DOCKS.",
+    text: "HART'S MAP OF THE CITY. HE PINS UP EVERY PLACE A CASE TAKES HIM. ONLY TWO PINS LEFT, AND BOTH ARE NEW: THE RIVERSIDE, ACROSS THE STREET, AND THE DOCKS.",
     isClue: true,
   },
   poster: {
@@ -469,15 +472,15 @@ const LOOKOUTS: GuardSpec[] = [
   {
     id: 'hotel',
     role: 'lookout',
-    x: 5,
-    z: -8.8,
-    facing: Math.PI,
+    x: -42,
+    z: 8.8,
+    facing: 0,
     kind: 'gunner',
     voice: 2,
     lines: ['Rooms are all taken tonight, detective.', "The Riverside's no place for you, Pierce.", 'Keep walking.'],
     patrol: [
-      { x: 1.5, z: -9 },
-      { x: 9.5, z: -9 },
+      { x: -46, z: 8.6 },
+      { x: -38, z: 8.6 },
     ],
   },
   {
@@ -498,15 +501,15 @@ const LOOKOUTS: GuardSpec[] = [
   {
     id: 'pawn',
     role: 'lookout',
-    x: -41,
-    z: 8.8,
-    facing: 0,
+    x: 2.5,
+    z: -8.8,
+    facing: Math.PI,
     kind: 'gunner',
     voice: 4,
     lines: ["Pawn's closed. Everything's closed.", "You're a long way from your desk, Pierce.", 'Nothing down there but the river.'],
     patrol: [
-      { x: -47, z: 8.5 },
-      { x: -36.5, z: 8.5 },
+      { x: 0.5, z: -9 },
+      { x: 6, z: -9 },
     ],
   },
 ];
@@ -597,7 +600,7 @@ export class Chapter1 {
   private readonly seen = new Set<string>();
   /** What happens once the comic playing now is over. */
   private afterComic: (() => void) | null = null;
-  private readonly interactables: Interactable[] = [];
+  readonly interactables: Interactable[] = [];
   private readonly notes: CaseNote[] = [];
   private objective = '';
   private time = 0;
@@ -643,6 +646,7 @@ export class Chapter1 {
       bark: (g, text) => this.guardSays(g, text, false),
       shoot: (g, from, to, hit) => this.guardShoots(g, from, to, hit),
       damagePlayer: (n) => host.damagePlayer(n),
+      subduePlayer: (n) => this.subdued(n),
       addEnemy: (e) => host.addEnemy(e),
       removeEnemy: (e) => host.removeEnemy(e),
       spotted: () => {
@@ -1589,7 +1593,7 @@ export class Chapter1 {
           when: () => this.host.cash() >= 2,
           reply: [
             he('On Hart, then. He drinks rye.'),
-            he("Something else. The girl from the hotel up the street, she was in here once with him. Scared. She kept her coat on the whole time."),
+            he("Something else. The girl from the hotel across from your office, she was in here once with him. Scared. She kept her coat on the whole time."),
             me('The girl from the Riverside. So Hart met her.'),
           ],
           then: () => {
@@ -1971,6 +1975,20 @@ export class Chapter1 {
   }
 
   // ---------------------------------------------------------------- the black car
+
+  /**
+   * The car's men want him breathing (spec 0031 #11): a sap or a round in the legs hurts, and the one that would
+   * finish him only brings him down. Then he is taken: the street fades to black on a capture, not a death.
+   */
+  private subdued(amount: number): void {
+    const p = this.host.player;
+    if (this.ended || !p.alive) return;
+    if (subdueOutcome(p.health, amount) === 'hurt') return this.host.damagePlayer(amount);
+    this.ended = true;
+    this.thought('takenAlive'); // his last words before the dark, over the fade
+    this.host.emit({ type: 'captured' });
+    this.host.damagePlayer(p.health);
+  }
 
   private startAmbush(): void {
     if (this.ambush) return;

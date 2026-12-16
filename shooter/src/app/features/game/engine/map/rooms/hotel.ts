@@ -3,6 +3,7 @@ import { ResourceBag } from '../kit';
 import type { ShootableLight } from '../lights';
 import type { RoomPerson } from './bar';
 import { grime, letters, paint, Room, RoomKit } from './room-kit';
+import { OUTLOOKS } from './outlook';
 import { buildStreetView } from './street-view';
 
 /**
@@ -25,6 +26,7 @@ import { buildStreetView } from './street-view';
  * the elevator (its operator beside the gate) and the stairs are at the back. Two chandeliers, a slow fan.
  */
 
+// Interior east = world west (spec 0032): the building stands on the south row and faces north.
 export const HOTEL_ORIGIN = { x: -30, z: -470 } as const;
 const W = 16;
 const D = 13;
@@ -293,7 +295,7 @@ export function buildHotel(bag: ResourceBag): Hotel {
   }
   k.window('n', WIN_W.from, WIN_W.to, WIN_W.y0, WIN_W.y1, darkWood, { mullions: 2, view: null });
   k.window('n', WIN_E.from, WIN_E.to, WIN_E.y0, WIN_E.y1, darkWood, { mullions: 2, view: null });
-  buildStreetView(k, bag, N - 0.12, WIN_W.from, WIN_E.to, { neon: false }); // the river street, through the glass
+  buildStreetView(k, bag, N - 0.12, WIN_W.from, WIN_E.to, { neon: false, across: OUTLOOKS.hotelLobby }); // the agency across
   // Velvet drapes tied back at each window, and a pelmet.
   const velvet = k.std(0x4a0f14, 0.95);
   for (const win of [WIN_W, WIN_E]) {
@@ -693,6 +695,7 @@ export function buildHotel(bag: ResourceBag): Hotel {
     const lift = bag.track(letters('ELEVATOR', 256, 64, '#d8c28a', '#1a140c', 'bold 34px Georgia, serif'));
     k.plane(eg, k.std(0xffffff, 0.4, 0.3, { map: lift }), 0.6, 0.15, 0, 3.05, 0.02);
     elevatorNeedle = needle;
+    k.keep(needle); // it turns when the car moves
   }
   // The mail chute: a glass-fronted brass channel down the wall from the floors above to a box at hand height.
   {

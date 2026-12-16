@@ -22,6 +22,7 @@ export class Rain {
   }
 
   update(dt: number, focus: THREE.Vector3): void {
+    if (!this.mesh.visible) return; // indoors (spec 0035 #9)
     const p = this.positions;
     const dy = SPEED * dt;
     const dx = dy * 0.08; // slight wind slant
@@ -46,6 +47,12 @@ export class Rain {
     const o = i * 6;
     const x = cx + (Math.random() * 2 - 1) * RADIUS;
     const z = cz + (Math.random() * 2 - 1) * RADIUS;
-    this.positions.set([x, y, z, x - LENGTH * 0.08, y + LENGTH, z], o);
+    const p = this.positions;
+    p[o] = x;
+    p[o + 1] = y;
+    p[o + 2] = z;
+    p[o + 3] = x - LENGTH * 0.08;
+    p[o + 4] = y + LENGTH;
+    p[o + 5] = z;
   }
 }

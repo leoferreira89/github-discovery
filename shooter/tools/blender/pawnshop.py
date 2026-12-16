@@ -1,8 +1,9 @@
 """
-The Pawn Shop (spec 0004 D-10): a 6-storey dark-brick walk-up on the south side of Delancey Street with a pawnbroker
-on the ground floor. Barred display windows onto the cluttered shop, green neon PAWN / LOANS, the three gold balls on
-an iron bracket, a gate housing over the shopfront, the apartments' own door to the side, a fire escape and a water
-tower. The diner (3 storeys) abuts the east wall; the west wall faces an alley.
+The Pawn Shop (spec 0004 D-10): a 6-storey dark-brick walk-up on the north side of Delancey Street (spec 0032)
+with a pawnbroker on the ground floor. Barred display windows onto the cluttered shop, green neon PAWN / LOANS, the
+three gold balls on an iron bracket, a gate housing over the shopfront, the apartments' own door to the side, a fire
+escape and a water tower. The Tenement abuts the west wall; the east wall faces an alley. The fire escape is on the
+east side, over the apartments' door, well clear of the Tenement's working ladder and the subway stairs.
 
     blender -b --factory-startup -P tools/blender/pawnshop.py -- out.glb [preview_dir] [--raw]
 """
@@ -129,7 +130,7 @@ upper_floors(BAYS, cycle_states("dark", "lit", "drawn_dark", "red_curtain", "dim
                                 "cream_curtain", seed=11), room="apts_low", head="lintel", string_course=False)
 for f in (1, 3, 5):
     box(-HX - 0.02, HX + 0.02, -0.07, WALL_T, floor_z(f) - 0.06, floor_z(f) + 0.06, "stone")
-fire_escape(-5.7, width=4.6)
+fire_escape(5.7, width=4.6)
 cornice(tablet="1902", depth=0.5)
 downpipe(HX - 0.15)
 base_grime()

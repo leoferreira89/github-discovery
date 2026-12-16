@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Aabb, Vec2 } from '../collision';
+import { characterView, cullSkinned } from '../character-lod';
 import type { ResourceBag } from './kit';
 import { collisionBoxes, CURB, FRONT } from './layout';
 import { STORY_SPOTS } from './story-dressing';
@@ -108,8 +109,36 @@ interface Dog {
   barkIn: number;
   heard: Vec2;
   kick: number;
+  /** Time its mixer skipped (far off or out of view, spec 0035 #4). */
+  pending: number;
   neck?: THREE.Object3D;
   head?: THREE.Object3D;
+  /** The neck and head bones' clip pose, kept clean of the bends added on top of it. */
+  pose: PoseOffsets;
+}
+
+/**
+ * Bends added on top of the clips (the eating dip, the bark's head jerk) without piling up. The mixer only writes a
+ * bone when its mixed value changed since the last frame, so a held key (the Podengo's Husky eating clip holds the
+ * head down) would leave last frame's bend in place for the next to add to: the head spun. So the clip's own pose
+ * is put back before the mixer runs and kept after it, and each frame's bend goes on top of that.
+ */
+export class PoseOffsets {
+  private readonly base = new Map<THREE.Object3D, THREE.Quaternion>();
+
+  constructor(bones: readonly (THREE.Object3D | undefined)[]) {
+    for (const b of bones) if (b && !this.base.has(b)) this.base.set(b, b.quaternion.clone());
+  }
+
+  /** Before the mixer: the bones back to the clip's pose, last frame's bends gone. */
+  restore(): void {
+    for (const [b, q] of this.base) b.quaternion.copy(q);
+  }
+
+  /** After the mixer: this frame's clip pose, before any bend. */
+  capture(): void {
+    for (const [b, q] of this.base) q.copy(b.quaternion);
+  }
 }
 
 export interface StreetDogs {
@@ -508,14 +537,21 @@ export function addStreetDogs(group: THREE.Group, bag: ResourceBag, sidewalkY: n
       step(d, dt, people);
       d.root.position.set(d.pos.x, sidewalkY, d.pos.z);
       d.root.rotation.y = d.yaw;
-      d.mixer.update(dt);
+      // Far off or out of view, the pose holds and the time is saved for the next frame it animates (spec 0035 #4).
+      d.pending += dt;
+      if (!characterView.animates(d.root, d.root.id, 1)) continue;
+      const adt = d.pending;
+      d.pending = 0;
+      d.pose.restore();
+      d.mixer.update(adt);
+      d.pose.capture();
       // The neck bends a little further while it eats (as much as the eating clip is faded in).
       const eat = d.actions.get('Eating');
       const w = eat?.isRunning() ? eat.getEffectiveWeight() : 0;
       if (w > 0) for (const b of d.dips) b.bone.rotateX(b.angle * w);
       // Each bark jerks the head up, the muzzle lifting.
       if (d.kick > 0) {
-        d.kick = Math.max(0, d.kick - dt * 6);
+        d.kick = Math.max(0, d.kick - adt * 6);
         const k = Math.sin(d.kick * Math.PI);
         d.neck?.rotateX(0.25 * k);
         d.head?.rotateX(-0.3 * k);
@@ -563,13 +599,12 @@ export function addStreetDogs(group: THREE.Group, bag: ResourceBag, sidewalkY: n
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
           m.castShadow = m.receiveShadow = true;
-          // Skinned: its bounds are the rest pose's, so don't let a stride cull it.
-          m.frustumCulled = false;
           bag.track(m.geometry);
           for (const mat of Array.isArray(m.material) ? m.material : [m.material]) bag.track(mat);
         });
         gltf.scene.name = `dog_${s.name}`;
         group.add(gltf.scene);
+        cullSkinned(gltf.scene); // its sphere holds every pose (character-lod.ts)
         const mixer = new THREE.AnimationMixer(gltf.scene);
         const actions = new Map(gltf.animations.map((c) => [c.name, mixer.clipAction(c)] as const));
         const d: Dog = {
@@ -597,9 +632,12 @@ export function addStreetDogs(group: THREE.Group, bag: ResourceBag, sidewalkY: n
           barkIn: 0,
           heard: { x: 0, z: 0 },
           kick: 0,
+          pending: 0,
           neck: gltf.scene.getObjectByName('Neck1'),
           head: gltf.scene.getObjectByName('Head'),
+          pose: new PoseOffsets([]),
         };
+        d.pose = new PoseOffsets([...d.dips.map((b) => b.bone), d.neck, d.head]);
         live.push(d);
         idle(d, rand(LOITER));
         // Each dog starts at a different point of its breath.

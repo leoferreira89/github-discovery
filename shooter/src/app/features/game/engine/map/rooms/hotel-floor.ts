@@ -3,7 +3,9 @@ import { ResourceBag } from '../kit';
 import type { ShootableLight } from '../lights';
 import type { RoomPerson } from './bar';
 import { grime, letters, paint, Room, RoomKit } from './room-kit';
-import { buildStreetView } from './street-view';
+import { OUTLOOKS } from './outlook';
+import { buildAlleyView, buildStreetView } from './street-view';
+import { tagInteractable } from '../../interact-highlight';
 
 /**
  * The Riverside's third floor (spec 0026): the corridor, and room 305, searched and smashed.
@@ -25,6 +27,7 @@ import { buildStreetView } from './street-view';
  * fire escape, rain blowing in, and bare wet footprints go to it from the bed.
  */
 
+// Interior east = world west (spec 0032): the building stands on the south row and faces north. 309 is its west corner.
 export const HOTEL_FLOOR_ORIGIN = { x: 10, z: -540 } as const;
 const W = 24;
 const D = 8;
@@ -235,13 +238,15 @@ export function buildHotelFloor(bag: ResourceBag): Room {
     k.block(wg, frame, 0.04, 0.34, 0.02, 0, 2.3, 0.075);
     const plate = bag.track(letters(String(num), 128, 64, '#d8c28a', '#1a140c', 'bold 44px Georgia, serif'));
     k.plane(wg, k.std(0xffffff, 0.4, 0.4, { map: plate }), 0.16, 0.08, 0, 1.62, 0.1);
-    k.sphere(wg, brass, 0.035, 0.36, 1.0, 0.13).castShadow = false;
-    k.block(wg, oldBrass, 0.06, 0.16, 0.01, 0.36, 0.92, 0.1);
+    const knob = k.sphere(wg, brass, 0.035, 0.36, 1.0, 0.13);
+    knob.castShadow = false;
+    const knobPlate = k.block(wg, oldBrass, 0.06, 0.16, 0.01, 0.36, 0.92, 0.1);
     if (opts.dnd) {
       const tag = bag.track(letters('PLEASE\nDO NOT\nDISTURB', 128, 160, '#7a1212', '#e8dcc0', 'bold 22px Georgia, serif'));
       const t = k.plane(wg, k.std(0xffffff, 0.8, 0, { map: tag, side: THREE.DoubleSide }), 0.1, 0.13, 0.36, 0.86, 0.15);
       t.rotation.z = 0.06;
     }
+    return [knob, knobPlate];
   };
   // North side: 302 to 310.
   const NORTH = [
@@ -265,8 +270,10 @@ export function buildHotelFloor(bag: ResourceBag): Room {
     [-5.0, 303, true],
     [7.4, 307, false],
     [10.4, 309, true],
-  ] as const)
-    roomDoor(southDoor(x), num, { transomLit: lit });
+  ] as const) {
+    const handle = roomDoor(southDoor(x), num, { transomLit: lit });
+    if (num === 309) tagInteractable('door309', ...handle);
+  }
   // 305: the frame splintered at the lock, the door hanging off its top hinge, swung in.
   {
     const sg = southDoor(DOOR305);
@@ -291,7 +298,9 @@ export function buildHotelFloor(bag: ResourceBag): Room {
     // The eye on the door, small, the same red as the wall.
     const eyeSmall = bag.track(eyeTexture(256));
     k.plane(hinge, k.std(0xffffff, 0.8, 0, { map: eyeSmall, transparent: true }), 0.3, 0.3, 0.45, 1.55, -0.04, Math.PI);
-    k.solid(DOOR305 - 0.5, DOOR305 + 0.3, CZ + 0.05, CZ + 0.95, 0, 2.1);
+    // Its collision box where the slab really is: swung -1.9 rad from the hinge, it runs back along the doorway's west
+    // jamb (x 1.65..1.94). The old box stood across the doorway's back and left Thomas (radius 0.45) no way in.
+    k.solid(DOOR305 - 0.8, DOOR305 - 0.44, CZ + 0.05, CZ + 0.95, 0, 2.1);
   }
 
   // ------------------------------------------------------------ the corridor's ends
@@ -346,9 +355,10 @@ export function buildHotelFloor(bag: ResourceBag): Room {
   }
   // East: the window on the fire escape, the rain on it, a radiator, the sign.
   k.window('e', CWIN.from, CWIN.to, CWIN.y0, CWIN.y1, darkWood, { mullions: 0, view: null });
-  // Out of the third floor: the side street below the corridor's end, the back street below the rooms.
-  buildStreetView(k, bag, E + 0.12, CWIN.from, CWIN.to, { side: 'e', below: 8.4, road: 9, neon: false });
-  buildStreetView(k, bag, S + 0.12, WIN.from, WIN309.to, { side: 's', below: 8.4, road: 7, neon: false });
+  // Out of the third floor (spec 0032): the corridor's end looks down into the alley by Sal's (the building line, the
+  // fence and the Eye's wire to the right); 305 to 309 look across Delancey at Pierce & Hart.
+  buildAlleyView(k, bag, 'e', E + 0.12, CWIN.from, CWIN.to, OUTLOOKS.hotel3.below, S - CC);
+  buildStreetView(k, bag, S + 0.12, WIN.from, WIN309.to, { side: 's', below: OUTLOOKS.hotel3.below, neon: false, across: OUTLOOKS.hotel3 });
   {
     const rg = k.onWall('e', CC, 0.12);
     for (let i = 0; i < 10; i++) k.block(rg, k.std(0x5a564e, 0.6, 0.4), 0.07, 0.62, 0.16, -0.4 + i * 0.09, 0.12, 0);
@@ -763,7 +773,7 @@ export function buildHotelFloor(bag: ResourceBag): Room {
   }
   // A weak cold light through the corridor's window, and what the walls give back.
   k.addLight(new THREE.PointLight(0x6a7c9a, 2.0, 5, 1.5), E - 0.6, 1.8, CC);
-  k.addLight(new THREE.PointLight(0x5a6a88, 2.5, 4, 1.5), (WIN.from + WIN.to) / 2, 1.8, S - 0.5);
+  k.addLight(new THREE.PointLight(0x7a8aa8, 4, 4, 1.5), (WIN.from + WIN.to) / 2, 1.8, S - 0.5); // spec 0034
 
   k.every((dt, t) => {
     // The sconce by 307 is on its way out.
@@ -821,13 +831,25 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
   floor.receiveShadow = true;
   // The bare bulb, shootable: the only light.
   k.bulb(cx + 0.2, 1.4, 0.55, 0xffd8a0, 8, 6, true);
+  // Spec 0034 §5: the street is the key on the sill, and a cold fill through the window. Neither is the bulb's, so with the
+  // bulb shot out the binoculars, the camera and the telephone still read. No shadows.
+  {
+    const midX = (WIN309.from + WIN309.to) / 2;
+    const key = k.addLight(new THREE.SpotLight(0xd8c8a0, 5, 3.5, 0.6, 0.5, 1.5), midX, WIN309.y1 + 0.3, S + 0.5);
+    key.target.position.set(midX, WIN309.y0, S - 0.25);
+    g.add(key.target);
+    k.addLight(new THREE.PointLight(0x7a8aa8, 4, 4, 1.5), midX, 1.8, S - 0.5);
+  }
   // The door from the inside, shut, the chain off, a chair jammed under the knob gone: a spy hole drilled in it.
   {
     const dg = new THREE.Group();
     dg.position.set(DOOR309, 0, CZ + 0.07);
     g.add(dg);
     k.block(dg, m.darkWood, 0.9, 2.1, 0.05, 0, 0, 0.02);
-    k.rod(dg, m.brass, 0.03, 0.05, 0.36, 1.0, 0.07);
+    // A brass plate behind the knob (spec 0034 §4): the door reads as one to use.
+    const plate = k.block(dg, k.std(0x8a6a3a, 0.35, 0.8), 0.07, 0.2, 0.008, 0.36, 0.9, 0.05);
+    const knob = k.rod(dg, m.brass, 0.03, 0.05, 0.36, 1.0, 0.07);
+    tagInteractable('exit309', plate, knob);
     k.rod(dg, k.std(0x050505, 0.9), 0.012, 0.01, 0, 1.55, 0.05);
     const chair = k.piece(DOOR309 - 0.7, CZ + 0.6, Math.PI * 0.8);
     chairAt(k, chair, m.walnut);
@@ -838,8 +860,10 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
     k.block(t, k.std(0x24402a, 0.85), 0.8, 0.02, 0.8, 0, 0.72, 0);
     for (const [x, z] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) k.block(t, m.darkWood, 0.03, 0.72, 0.03, x, 0, z);
     const log = bag.track(logTexture());
-    k.plane(t, k.std(0xffffff, 0.8, 0, { map: log }), 0.32, 0.22, 0.02, 0.745, 0.05).rotation.x = -Math.PI / 2;
+    const logPage = k.plane(t, k.std(0xffffff, 0.8, 0, { map: log }), 0.32, 0.22, 0.02, 0.745, 0.05);
+    logPage.rotation.x = -Math.PI / 2;
     k.rod(t, k.std(0x1a1a1a, 0.3, 0.6), 0.008, 0.14, 0.2, 0.745, 0.08).rotation.z = Math.PI / 2;
+    tagInteractable('watchLog', logPage);
     k.rod(t, k.std(0x111111, 0.4, 0.5), 0.07, 0.015, -0.25, 0.74, -0.2, 0.06);
     for (let i = 0; i < 9; i++) k.rod(t, m.cream, 0.006, 0.05, -0.25 + Math.sin(i * 2.4) * 0.04, 0.755, -0.2 + Math.cos(i * 2.4) * 0.04).rotation.z = 1.5;
     k.rod(t, k.std(0x3a4a3a, 0.4, 0.5), 0.045, 0.26, 0.28, 0.74, -0.25);
@@ -868,16 +892,36 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
   k.window('s', WIN309.from, WIN309.to, WIN309.y0, WIN309.y1, m.darkWood, { mullions: 0, transom: false, view: null });
   {
     const sill = k.onWall('s', (WIN309.from + WIN309.to) / 2, 0.12);
-    const bino = k.std(0x101010, 0.4, 0.5);
-    for (const s of [-0.04, 0.04]) k.rod(sill, bino, 0.025, 0.13, s, WIN309.y0 + 0.02, 0.02).rotation.x = Math.PI / 2;
+    // Spec 0034 §4: lighter than the sill was, chrome rings on the eyepieces, a pale sill board under them.
+    const bino = k.std(0x3a3632, 0.4, 0.5);
+    const ringMat = k.std(0x8a8a86, 0.3, 0.8);
+    const board = k.block(sill, k.std(0x6a5a48, 0.8), 0.62, 0.012, 0.2, 0.12, WIN309.y0, 0.0);
+    board.receiveShadow = true;
+    const lit: THREE.Object3D[] = [];
+    // Both aim at the agency's west shop window across the street (spec 0032; its centre world x -53.05, 2.1 m up):
+    // ~9.5° to the viewer's right (world east is the room's -x; in the sill's frame, the s wall turned π, a negative
+    // yaw) and ~17° down from the 3rd floor. The camera, flat on the sill, is only tipped a little.
+    const AIM = -0.17;
+    const DOWN = 0.3;
+    for (const s of [-0.04, 0.04]) {
+      // A pivot at the tube's middle; its +y end (the eyepiece) tips toward the room.
+      const p = new THREE.Group();
+      p.position.set(s, WIN309.y0 + 0.04 + 0.065, 0.02);
+      p.rotation.set(Math.PI / 2 - DOWN, AIM, 0, 'YXZ');
+      sill.add(p);
+      k.rod(p, bino, 0.025, 0.13, 0, -0.065, 0);
+      k.rod(p, ringMat, 0.028, 0.02, 0, 0.05, 0).castShadow = false;
+      lit.push(p);
+    }
     // Beside them a press camera with a long lens (spec 0031 #5), on the sill frame, aimed out across the street. In the
     // camera's frame: origin at the body's foot, -z down the lens (out of the window; the glass is 0.09 past its tip).
     {
       const cam = new THREE.Group();
-      cam.position.set(0.28, WIN309.y0 + 0.01, -0.03);
-      cam.rotation.y = 0.08;
+      cam.position.set(0.28, WIN309.y0 + 0.012, -0.03);
+      cam.rotation.set(-0.1, AIM, 0, 'YXZ');
       sill.add(cam);
-      const body = k.std(0x141210, 0.75);
+      lit.push(cam);
+      const body = k.std(0x2e2a26, 0.75);
       const chrome = k.std(0x8a8a86, 0.3, 0.8);
       k.block(cam, body, 0.14, 0.1, 0.08, 0, 0, 0);
       k.block(cam, body, 0.09, 0.08, 0.03, 0, 0.01, -0.055); // the lens board
@@ -888,16 +932,20 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
       tube(0.028, 0.12, -0.13, bino); // barrel
       tube(0.031, 0.012, -0.08, chrome); // focus ring
       // The hood, an open tube (so the glass shows down it), and the glass a few mm inside its rim.
-      const hood = new THREE.Mesh(bag.track(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 14, 1, true)), k.std(0x101010, 0.4, 0.5, { side: THREE.DoubleSide }));
+      const hood = new THREE.Mesh(bag.track(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 14, 1, true)), k.std(0x3a3632, 0.4, 0.5, { side: THREE.DoubleSide }));
       hood.position.set(0, 0.05, -0.205);
       hood.rotation.x = Math.PI / 2;
       hood.castShadow = true;
       cam.add(hood);
       tube(0.03, 0.003, -0.2165, k.std(0x0a1418, 0.05, 0.9)); // the glass
     }
+    tagInteractable('binoculars', ...lit);
     const ph = k.piece(R9 + 0.3, 2.9, -Math.PI / 2);
     k.block(ph, m.walnut, 0.5, 0.75, 0.4, 0, 0, 0);
-    k.block(ph, k.std(0x2a3020, 0.6, 0.3), 0.28, 0.16, 0.2, 0, 0.75, 0);
+    // Olive, with a chalk number on it (spec 0034 §4): it reads on the dark stand.
+    const phCase = k.block(ph, k.std(0x5a5a3a, 0.6, 0.3), 0.28, 0.16, 0.2, 0, 0.75, 0);
+    k.plane(ph, k.std(0xd8d0b8, 0.9), 0.12, 0.05, 0, 0.83, 0.101);
+    tagInteractable('phone309', phCase);
     k.rod(ph, k.std(0x111111, 0.4), 0.025, 0.2, 0.06, 0.93, 0).rotation.z = Math.PI / 2;
     k.solidAt(R9 + 0.3, 2.9, 0.42, 0.52, 0.8);
     const wire = new THREE.Mesh(bag.track(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(R9 + 0.35, 0.9, 2.9), new THREE.Vector3(R9 + 0.7, 0.05, 3.4), new THREE.Vector3(WIN309.from + 0.1, 0.4, S - 0.2), new THREE.Vector3(WIN309.from + 0.15, WIN309.y0 + 0.02, S - 0.05)]), 16, 0.008, 4)), k.std(0x111111, 0.6));
@@ -908,11 +956,17 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
     const hook = k.onWall('e', 3.3, 0.04);
     const coat = k.std(0x2a2620, 0.9);
     k.block(hook, coat, 0.45, 1.0, 0.12, 0, 0.75, 0.06);
-    k.block(hook, k.std(0xd8cfb8, 0.8), 0.14, 0.09, 0.01, 0.1, 1.38, 0.13).rotation.z = 0.15;
+    const env = k.block(hook, k.std(0xd8cfb8, 0.8), 0.14, 0.09, 0.01, 0.1, 1.38, 0.13);
+    env.rotation.z = 0.15;
+    tagInteractable('envelope', env);
   }
   // A waste bin by the table, ash in it, the edges of burnt paper.
-  k.rod(g, k.std(0x3a3a36, 0.5, 0.6), 0.14, 0.32, 9.1, 0, 1.9, 0.12);
+  const bin = k.rod(g, k.std(0x3a3a36, 0.5, 0.6), 0.14, 0.32, 9.1, 0, 1.9, 0.12);
   k.rod(g, k.std(0x0c0b0a, 1), 0.12, 0.01, 9.1, 0.3, 1.9);
+  // Cream edges of the burnt pages over the ash (spec 0034 §4), so the bin reads when the log is gone.
+  const scrap = k.std(0xd8ccb0, 0.9);
+  for (let i = 0; i < 4; i++) k.block(g, scrap, 0.07, 0.004, 0.05, 9.1 + Math.cos(i * 1.7) * 0.06, 0.312, 1.9 + Math.sin(i * 1.7) * 0.06, i * 0.9);
+  tagInteractable('watchLog', bin);
 }
 
 function chairAt(k: RoomKit, c: THREE.Group, wood: THREE.Material): void {

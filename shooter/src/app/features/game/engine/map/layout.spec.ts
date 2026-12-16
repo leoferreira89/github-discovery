@@ -37,8 +37,8 @@ describe('Delancey Street layout (spec 0004)', () => {
       ['MORELLI & SONS', 'gunsmith'],
       ['PIERCE & HART', 'pierce_hart'],
       ['THE TENEMENT', 'tenement'],
-      ['RIVERSIDE HOTEL', 'hotel'],
       ['THE PAWN SHOP', 'pawnshop'],
+      ['RIVERSIDE HOTEL', 'hotel'],
       ['THE LAST CALL', 'lastcall'],
     ]);
   });

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import { grime, paint, Room, RoomKit } from './room-kit';
+import { tagInteractable } from '../../interact-highlight';
 
 /**
  * The Eye's back room (spec 0025): behind the alley door, a freight storeroom the Eye's men have made their own.
@@ -172,10 +173,13 @@ export function buildBackroom(bag: ResourceBag): Backroom {
     k.block(rack, steel, 0.65, 0.03, 3.0, 0, y, 0);
     for (let z = -1.2; z < 1.3; z += 0.5 + Math.random() * 0.2) {
       if (Math.random() < 0.25) continue;
+      if (y < 0.5 && Math.abs(z - 0.9) < 0.5) continue; // the pale crate behind the trench gun goes here
       const bw = 0.35 + Math.random() * 0.2;
       k.block(rack, Math.random() < 0.6 ? k.std(0x8a7a5a, 0.9) : pine, bw, 0.3 + Math.random() * 0.25, 0.4, (Math.random() - 0.5) * 0.1, y + 0.03, z);
     }
   }
+  // A pale crate on the bottom shelf behind the trench gun (spec 0034 §4): the gun reads dark on light.
+  k.block(rack, k.std(0xa8987a, 0.9), 0.5, 0.55, 0.5, 0, 0.13, 0.9);
   k.solid(-4.25, -3.55, N, N + 3.0, 0, 2.45);
   // The trench gun (spec 0031), a 1920s pump gun stood against the rack's door side, its muzzle at the edge of the second
   // shelf. Built up its own y from the butt, +z the underside; hidden by name when picked up.
@@ -185,8 +189,10 @@ export function buildBackroom(bag: ResourceBag): Backroom {
     gun.position.set(-0.56, 0, 0.9);
     gun.rotation.z = -0.25;
     rack.add(gun);
-    const wood = k.std(0x5a3a22, 0.6);
-    const blued = k.std(0x1e2224, 0.35, 0.8);
+    tagInteractable('gunRack', gun);
+    // Lighter than a real one (spec 0034 §4), so it reads in the back room's dark.
+    const wood = k.std(0x8a5a32, 0.6);
+    const blued = k.std(0x3a4044, 0.35, 0.8);
     const shield = k.std(0x141616, 0.6, 0.5);
     k.block(gun, wood, 0.04, 0.28, 0.1, 0, 0, 0.025); // buttstock
     k.block(gun, blued, 0.042, 0.01, 0.105, 0, 0, 0.025); // butt plate
@@ -339,6 +345,7 @@ export function buildBackroom(bag: ResourceBag): Backroom {
   }
   cashPile.position.set(ct.x + 0.3, 0.775, ct.z + 0.15);
   g.add(cashPile);
+  tagInteractable('cash', cashPile);
   const glass = k.std(0xcfe0e8, 0.05, 0.1, { transparent: true, opacity: 0.35 });
   k.rod(g, k.std(0x5a2a08, 0.1, 0, { transparent: true, opacity: 0.8 }), 0.045, 0.28, ct.x - 0.35, 0.775, ct.z - 0.2);
   k.rod(g, glass, 0.035, 0.09, ct.x - 0.15, 0.775, ct.z - 0.25);
@@ -415,7 +422,7 @@ export function buildBackroom(bag: ResourceBag): Backroom {
       c.fill();
     }
   });
-  k.plane(cork, k.std(0xffffff, 0.9, 0, { map: bag.track(boardTex) }), 1.4, 0.92, 0, 1.85, 0.035);
+  tagInteractable('board', k.plane(cork, k.std(0xffffff, 0.9, 0, { map: bag.track(boardTex) }), 1.4, 0.92, 0, 1.85, 0.035));
 
   // ------------------------------------------------------------ the far corner: the stove and the cot
   const stove = k.piece(3.7, S - 0.8);

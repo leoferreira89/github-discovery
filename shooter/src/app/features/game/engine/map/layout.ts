@@ -50,8 +50,8 @@ export const STREET_LANE = 2.4;
 export const SIDE_STREET = { x: 42, half: 3.8, lane: 1.9, walk: 1.6, southZ: 210 } as const;
 
 /**
- * Delancey Street station's entrance (spec 0021): an open stairwell in the north sidewalk, in front of the hotel. The
- * opening is x0..x1 × z0..z1; its east end is open and the stairs go down west from it, to a passage under the
+ * Delancey Street station's entrance (spec 0021): an open stairwell in the north sidewalk, in front of the pawn shop.
+ * The opening is x0..x1 × z0..z1; its east end is open and the stairs go down west from it, to a passage under the
  * sidewalk that runs on to the gate at passageX. Railings close the other three sides; Thomas can't go down.
  */
 export const SUBWAY = { x0: -12.8, x1: -7.6, z0: -9.3, z1: -7.5, depth: 3.2, passageX: -17.5, steps: 16 } as const;
@@ -212,8 +212,9 @@ const NORTH: readonly Slot[] = [
   bld(-56, -42, 5, 'stone', ['PIERCE & HART', '#ffd36b'], { model: 'pierce_hart' }),
   { x0: -42, x1: -30, kind: 'lot' },
   bld(-30, -12, 7, 'brownBrick', ['THE TENEMENT', '#7fb7ff'], { model: 'tenement' }),
-  bld(-12, 10, 9, 'stone', ['RIVERSIDE HOTEL', '#ff5a4f'], { tower: true, model: 'hotel' }),
-  alley(10, 13),
+  // The pawn shop and the Riverside traded places (spec 0032): the hotel now faces the agency.
+  bld(-12, 7, 6, 'darkBrick', ['THE PAWN SHOP', '#9dff7a'], { tower: true, model: 'pawnshop' }),
+  alley(7, 13),
   bld(13, 30, 5, 'redBrick', ['DRUGSTORE', '#7fb7ff'], { model: 'drugstore' }),
   bld(30, 46, 6, 'darkBrick', ['BOOKS', '#d7b8ff'], { tower: true, model: 'books' }),
   alley(46, 49),
@@ -226,9 +227,9 @@ const SOUTH: readonly Slot[] = [
   bld(-96, -78, 5, 'redBrick', ['LAUNDRY', '#8affd2'], { model: 'laundry' }),
   bld(-78, -62, 4, 'brownBrick', ["SAL'S HOT DOGS", '#ff9a3c'], { model: 'sals' }),
   alley(-62, -59),
-  bld(-59, -40, 6, 'darkBrick', ['THE PAWN SHOP', '#9dff7a'], { tower: true, model: 'pawnshop' }),
-  bld(-40, -20, 3, 'stone', ['DINER', '#7ff0ff'], { model: 'diner' }),
-  alley(-20, -17),
+  // Across from Pierce & Hart (spec 0032): the revolving door at x -48, the agency's at -49. 309 is its west corner.
+  bld(-59, -37, 9, 'stone', ['RIVERSIDE HOTEL', '#ff5a4f'], { tower: true, model: 'hotel' }),
+  bld(-37, -17, 3, 'stone', ['DINER', '#7ff0ff'], { model: 'diner' }), // 3 m east, into the old alley (spec 0032)
   bld(-17, 5, 7, 'redBrick', ['JAZZ CLUB', '#ffcf5a'], { tower: true, model: 'jazz' }),
   bld(5, 24, 4, 'brownBrick', ['THE LAST CALL', '#ff4f6a'], { model: 'lastcall' }),
   alley(24, 27),
@@ -306,6 +307,43 @@ export const BUILDINGS: readonly BuildingDef[] = [
   ...AVENUE_BUILDINGS,
 ];
 
+/** How deep the back rows are: from just behind Delancey's rows to just short of the El's deck (north). */
+const BACK_ROW_DEPTH = 6.6;
+const BACK_STYLES: readonly FacadeStyle[] = ['brownBrick', 'darkBrick', 'redBrick', 'brownBrick', 'stone', 'darkBrick'];
+
+/** A row of tenement backs behind one side of the street, x0 → x1: 9–17 m blocks, 3–6 floors, some water towers. */
+function backRow(side: -1 | 1, x0: number, x1: number, seed: number): BuildingDef[] {
+  const rnd = mulberry32(seed);
+  const out: BuildingDef[] = [];
+  const z0 = side * (BACK + 0.4);
+  const z1 = side * (BACK + 0.4 + BACK_ROW_DEPTH);
+  for (let x = x0, i = 0; x < x1 - 0.5; i++) {
+    const w = Math.min(9 + Math.floor(rnd() * 9), x1 - x);
+    out.push({
+      minX: x,
+      maxX: x + w,
+      minZ: Math.min(z0, z1),
+      maxZ: Math.max(z0, z1),
+      floors: 3 + Math.floor(rnd() * 4),
+      style: BACK_STYLES[(i + Math.floor(rnd() * 2)) % BACK_STYLES.length],
+      waterTower: rnd() < 0.35,
+    });
+    x += w;
+  }
+  return out;
+}
+
+/**
+ * Scenery behind Delancey's two rows (the backs of the next streets' tenements): what the lot by the agency and the
+ * alleys look through to, and what shows over the low roofs, instead of the river and the sky. Never reachable (the
+ * fences close every gap), so no collision; built without shadows (map/buildings.ts). North: under the El, clear of its
+ * deck (RAILWAY, z -32.5 on). South: from the avenue's corner to the side street's first block.
+ */
+export const BACKDROP_BUILDINGS: readonly BuildingDef[] = [
+  ...backRow(-1, AE, END + 8, 1941),
+  ...backRow(1, AE, SW - 18, 1946),
+];
+
 /** A chain-link fence closing an alley or the lot at the building line (spec 0004 D-2). */
 export interface FenceDef {
   x0: number;
@@ -347,7 +385,7 @@ export const PROPS: readonly PropDef[] = [
   { kind: 'car', x: -36, z: -5.6, turn: 1, variant: 2 },
   { kind: 'car', x: 24, z: -5.6, turn: 1, variant: 3 },
   { kind: 'car', x: 66, z: -5.6, turn: 1, variant: 1 },
-  { kind: 'car', x: -56, z: 5.6, turn: 3, variant: 4 },
+  { kind: 'car', x: -40, z: 5.6, turn: 3, variant: 4 }, // by the diner, clear of the hotel's door and fire escape (spec 0032)
   { kind: 'car', x: -6, z: 5.6, turn: 3, variant: 0 },
   { kind: 'car', x: 30, z: 5.6, turn: 3, variant: 2 }, // clear of the side street (spec 0019)
   { kind: 'car', x: 14, z: 0, turn: 1, variant: 5 }, // abandoned mid-road, wheels stolen (WRECK_VARIANT)
@@ -378,7 +416,7 @@ export const PROPS: readonly PropDef[] = [
   { kind: 'bench', x: -26, z: -10.5, turn: 2 },
   { kind: 'bench', x: 56, z: 10.5 },
   { kind: 'mailbox', x: -52, z: 7.7 },
-  { kind: 'newsStand', x: -2, z: -10.2, turn: 2 },
+  { kind: 'newsStand', x: 8.5, z: -10.2, turn: 2 }, // at the alley mouth, out of the pawn shop's door (spec 0032)
   { kind: 'phoneBooth', x: 52, z: -10, turn: 1 },
   { kind: 'clock', x: -14, z: 7.7 },
 ];

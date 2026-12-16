@@ -3,13 +3,14 @@ import type { Attribute, Skill } from '../engine/progression';
 import { GameStore } from '../state/game-store';
 import { CaseFile } from './case-file';
 import { ControlsList } from './controls-list';
+import { GraphicsSettings } from './graphics-settings';
 
 /** Pause and game-over screens (the title screen is `TitleScreen`). Emits when the user wants to play or go to the menu. */
 @Component({
   selector: 'app-game-overlay',
   templateUrl: './game-overlay.html',
   styleUrl: './game-overlay.scss',
-  imports: [CaseFile, ControlsList],
+  imports: [CaseFile, ControlsList, GraphicsSettings],
   host: { '(document:keydown)': 'onKey($event)' },
 })
 export class GameOverlay {

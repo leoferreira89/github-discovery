@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BuildingDef, BUILDINGS, FacadeStyle, FLOOR_HEIGHT, isWalkable, mulberry32 } from './layout';
+import { BACKDROP_BUILDINGS, BuildingDef, BUILDINGS, FacadeStyle, FLOOR_HEIGHT, isWalkable, mulberry32 } from './layout';
 import { place, ResourceBag, worldBox } from './kit';
 import { FACADE_TILE, facadeTextures, signTexture, stripeTexture } from './textures';
 
@@ -103,7 +103,12 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<B
 
   let signIndex = 0;
 
-  for (const b of BUILDINGS) {
+  // The street's own buildings, then the backs behind its rows (after them, so the street's random draws stay as they were).
+  const backdrop = new Set<BuildingDef>(BACKDROP_BUILDINGS);
+  for (const b of [...BUILDINGS, ...BACKDROP_BUILDINGS]) {
+    // Backdrop: no shadows (big casters cost the moon's map), no shopfronts; fire escapes on the side the street sees.
+    const back = backdrop.has(b);
+    const sh = { shadow: !back };
     let group = root;
     if (b.model) {
       group = new THREE.Group();
@@ -117,14 +122,14 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<B
     const cz = (b.minZ + b.maxZ) / 2;
     const fm = facadeMat(b.style);
     const geo = bag.track(worldBox(w, h, d, FACADE_TILE, Math.floor(rnd() * 4) / 4));
-    place(group, geo, [fm, fm, roofMat, roofMat, fm, fm], cx, h / 2, cz);
+    place(group, geo, [fm, fm, roofMat, roofMat, fm, fm], cx, h / 2, cz, sh);
 
     // Cornice band and parapet cap.
     const trim = trimMat(TRIM[b.style]);
-    place(group, unit, trim, cx, h - 0.75, cz, { sx: w + 0.35, sy: 0.3, sz: d + 0.35 });
-    place(group, unit, trim, cx, h + 0.05, cz, { sx: w + 0.15, sy: 0.12, sz: d + 0.15 });
+    place(group, unit, trim, cx, h - 0.75, cz, { sx: w + 0.35, sy: 0.3, sz: d + 0.35, ...sh });
+    place(group, unit, trim, cx, h + 0.05, cz, { sx: w + 0.15, sy: 0.12, sz: d + 0.15, ...sh });
     // Ground-floor string course.
-    place(group, unit, trim, cx, FLOOR_HEIGHT * 0.98, cz, { sx: w + 0.12, sy: 0.18, sz: d + 0.12 });
+    place(group, unit, trim, cx, FLOOR_HEIGHT * 0.98, cz, { sx: w + 0.12, sy: 0.18, sz: d + 0.12, ...sh });
 
     if (b.waterTower) {
       const tx = cx + (rnd() - 0.5) * w * 0.4;
@@ -135,13 +140,24 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<B
         [-0.8, 0.8],
         [0.8, 0.8],
       ]) {
-        place(group, legGeo, shop.metal, tx + lx, h + 0.9, tz + lz);
+        place(group, legGeo, shop.metal, tx + lx, h + 0.9, tz + lz, sh);
       }
-      place(group, tankGeo, shop.tank, tx, h + 2.9, tz);
-      place(group, tankRoofGeo, shop.metal, tx, h + 4.45, tz);
+      place(group, tankGeo, shop.tank, tx, h + 2.9, tz, sh);
+      place(group, tankRoofGeo, shop.metal, tx, h + 4.45, tz, sh);
     }
 
     for (const face of facesOf(b)) {
+      if (back) {
+        // The face towards Delancey: about half get an iron fire escape, as tenement backs do.
+        if (face.nz === -Math.sign(cz) && rnd() < 0.55) {
+          const frame = new THREE.Group();
+          frame.position.set(face.cx, 0, face.cz);
+          frame.rotation.y = Math.atan2(face.nx, face.nz);
+          group.add(frame);
+          addFireEscape(frame, face.width, b.floors, false);
+        }
+        continue;
+      }
       if (!isWalkable(face.cx + face.nx * 1.5, face.cz + face.nz * 1.5)) continue;
       const frame = new THREE.Group();
       frame.position.set(face.cx, 0, face.cz);
@@ -186,13 +202,13 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<B
     });
   }
 
-  function addFireEscape(frame: THREE.Group, width: number, floors: number): void {
+  function addFireEscape(frame: THREE.Group, width: number, floors: number, shadow = true): void {
     const x = width * 0.28;
     for (let f = 1; f < floors; f++) {
       const y = f * FLOOR_HEIGHT;
-      place(frame, unit, shop.metal, x, y, 0.6, { sx: 2.8, sy: 0.08, sz: 1.1 });
-      place(frame, unit, shop.metal, x, y + 0.9, 1.12, { sx: 2.8, sy: 0.05, sz: 0.05 });
-      for (const px of [-1.35, 0, 1.35]) place(frame, unit, shop.metal, x + px, y + 0.45, 1.12, { sx: 0.04, sy: 0.9, sz: 0.04 });
+      place(frame, unit, shop.metal, x, y, 0.6, { sx: 2.8, sy: 0.08, sz: 1.1, shadow });
+      place(frame, unit, shop.metal, x, y + 0.9, 1.12, { sx: 2.8, sy: 0.05, sz: 0.05, shadow });
+      for (const px of [-1.35, 0, 1.35]) place(frame, unit, shop.metal, x + px, y + 0.45, 1.12, { sx: 0.04, sy: 0.9, sz: 0.04, shadow });
       if (f < floors - 1) {
         // Diagonal stair to the next landing.
         const rise = FLOOR_HEIGHT;
@@ -202,6 +218,7 @@ export function createBuildings(parent: THREE.Object3D, bag: ResourceBag): Map<B
           sy: 0.06,
           sz: 0.55,
           rz: Math.atan2(rise, run) * (f % 2 ? 1 : -1),
+          shadow,
         });
       }
     }

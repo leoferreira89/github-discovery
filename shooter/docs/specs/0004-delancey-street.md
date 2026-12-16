@@ -27,7 +27,8 @@ Gunsmith). Every other building stays procedural for now.
 - Length 180 m (walk speed 6 m/s → 30 s).
 - Heights up to 9 floors; **The Riverside Hotel** is the tallest (9).
 - Named shops are split between both rows: north has Morelli & Sons, Pierce & Hart Investigations, The Tenement,
-  The Riverside Hotel; south has The Pawn Shop, The Last Call, Sal's Hot Dogs and filler shops.
+  The Pawn Shop; south has The Riverside Hotel (across from the agency, spec 0032), The Last Call, Sal's Hot Dogs
+  and filler shops.
 - Alleys and the vacant lot are **closed** to the player by fences at the building line.
 - Only road and sidewalks are playable.
 

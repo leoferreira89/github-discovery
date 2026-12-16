@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Aabb } from '../../collision';
 import { ResourceBag } from '../kit';
 import { grime, paint, Room, RoomKit } from './room-kit';
+import { tagInteractable } from '../../interact-highlight';
 
 /**
  * The Eye's tunnel (spec 0025): from a trapdoor in the back room, under Delancey Street, to an iron hatch in the Eye's
@@ -190,7 +191,10 @@ export function buildTunnel(bag: ResourceBag): Room {
 
   // ------------------------------------------------------------ the telephone, south side
   const ph = k.onWall('s', 1.2);
-  k.block(ph, k.std(0x2a2e2a, 0.5, 0.4), 0.3, 0.42, 0.16, 0, 1.25, 0.08);
+  // Olive, with a cream label (spec 0034 §4), so it reads against the dark wall.
+  const phCase = k.block(ph, k.std(0x5a5a3a, 0.5, 0.4), 0.3, 0.42, 0.16, 0, 1.25, 0.08);
+  k.plane(ph, k.std(0xd8d0b8, 0.9), 0.16, 0.06, 0, 1.38, 0.161);
+  tagInteractable('tunnelPhone', phCase);
   k.block(ph, black, 0.24, 0.07, 0.06, 0, 1.68, 0.14); // the handset on its hook
   k.rod(ph, black, 0.012, 1.25, 0.12, 0, 0.04); // its wire, along the wall both ways
   const wire = k.rod(g, black, 0.01, W - 2, 0, H - 0.5 - (W - 2) / 2, S - 0.06);
@@ -283,7 +287,7 @@ export function buildTunnel(bag: ResourceBag): Room {
 
   // ------------------------------------------------------------ light: bulbs on the cable, and the dark between
   for (const x of [-19, -9.5 + 3.2, 1.2, 10 + 3.2, 20]) k.bulb(x, S - 0.55, 0.45, 0xffd29a, 9, 3.6, false);
-  k.addLight(new THREE.HemisphereLight(0x1a1c22, 0x060504, 0.5), 0, H, 0);
+  k.addLight(new THREE.HemisphereLight(0x1a1c22, 0x060504, 0.7), 0, H, 0);
   // Water dripping from the brick, a ring now and then on the drain.
   const rings = Array.from({ length: 3 }, (_, i) => {
     const m = new THREE.Mesh(

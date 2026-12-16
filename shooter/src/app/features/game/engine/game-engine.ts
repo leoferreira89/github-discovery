@@ -6,7 +6,10 @@ import { Effects } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
 import { ChapterResults, ClueView, GameMode, GameSink, GameStatus, RoomView } from './game-events';
 import { NoirPost } from './noir-post';
-import { BAR_SFX, BAR_SFX_LEVEL, BEDS, pick, SFX, DOG_BARK, DOG_BARK_LEVEL } from './sfx';
+import { InteractHighlight } from './interact-highlight';
+import { characterView } from './character-lod';
+import { graphicsPreset, onGraphicsChange, pixelRatio, setGpuName } from './graphics';
+import { BAR_SFX, BAR_SFX_LEVEL, BEDS, pick, SFX, DOG_BARK, DOG_BARK_LEVEL, STREET, STREET_LEVEL } from './sfx';
 import { SoundBank } from './sound-bank';
 import { RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
 import { LADDER_CLIMB } from './map/fire-ladder';
@@ -44,6 +47,7 @@ const SUBWAY_LINES = [
 import { Pedestrians, streetVoice } from './map/pedestrians';
 import { canBuy, KNUCKLES_MULT, MORELLI, SHOP_ITEMS, shopView, START_MONEY } from './shop';
 import { Traffic } from './map/traffic';
+import { StreetSoundscape } from './street-sound';
 import type { PropKind } from './map/layout';
 import { Chapter1 } from './story/chapter1';
 import { THOMAS, thomasSays } from './story/thomas-lines';
@@ -59,7 +63,7 @@ import { ThirdPersonCamera } from './third-person-camera';
 import { composeWave, EnemyKind, pickSpawnPoint } from './waves';
 import { GunAudio } from './gun-audio';
 import { GunModels } from './gun-models';
-import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponSpec } from './weapon';
+import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponId, WeaponSpec } from './weapon';
 import { Inventory, LootItem, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
 import type { TalkView } from './dialogue';
 
@@ -112,6 +116,7 @@ export class GameEngine {
   private enemies: Enemy[] = [];
   /** Cars on the avenue (spec 0018). */
   private readonly traffic: Traffic;
+  private readonly street: StreetSoundscape;
   private readonly trafficPeople: { x: number; z: number }[] = [];
   /** The street's people (spec 0020), story mode only. */
   readonly pedestrians: Pedestrians;
@@ -142,6 +147,11 @@ export class GameEngine {
   private readonly looseMeshes: THREE.Object3D[] = [];
   /** The nostalgic noir film look (spec 0011). */
   private readonly post: NoirPost;
+  /** What can be used reads at a glance: a sodium rim, a glint and a little fill (spec 0034). */
+  private readonly highlight: InteractHighlight;
+  private readonly offGraphics: () => void;
+  /** The HUD's list of guns, the same array while it doesn't change (no change detection for it, spec 0035 #7). */
+  private ownedIds: WeaponId[] = [];
   private readonly sounds = new SoundBank();
   /** 'story': Chapter 1 (spec 0011); 'arena': the waves. */
   private mode: GameMode = 'story';
@@ -176,6 +186,10 @@ export class GameEngine {
   private whistleCooldown = 0;
   /** A song on the Last Call's jukebox. */
   private songOn = false;
+  /** The jukebox's song while it plays (the jazz club plays another). */
+  private songUrl: string | null = null;
+  /** Seconds since Thomas last fired: the street stays down for a while after (spec 0033). */
+  private sinceShot = 99;
   /** Seconds before he'd say again that he won't draw in the bar. */
   private peaceSaid = 0;
   private stepNoise = 0;
@@ -184,13 +198,15 @@ export class GameEngine {
     private readonly canvas: HTMLCanvasElement,
     private readonly sink: GameSink,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // No MSAA: the scene is drawn into the composer's own target, so the canvas's would only smooth the last quad.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, graphicsPreset()));
+    setGpuName(gpuOf(this.renderer));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.3; // spec 0034
 
     this.arena = createArena(this.scene, this.renderer);
     this.arena.dogs.onBark = (dog, x, z) => {
@@ -198,15 +214,25 @@ export class GameEngine {
     };
     this.traffic = new Traffic(this.scene, this.arena.carModels);
     this.pedestrians = new Pedestrians(this.scene);
+    // The street's sound (spec 0033): the cars' horns and brakes, the walkers' steps.
+    this.street = new StreetSoundscape(this.sounds, {
+      moving: (out) => this.traffic.moving(out),
+      umbrellas: (out) => this.pedestrians.umbrellas(out),
+    });
+    this.traffic.onEvent = (kind, x, z) => this.street.carEvent(kind, x, z);
+    this.pedestrians.onStep = (x, z, heavy) => this.street.step(x, z, heavy);
     // What the street says out loud (spec 0023): from where they stand, subtitled when it's the one that matters.
     this.pedestrians.onSay = (said, subtitle) => {
       if (subtitle) {
         const seconds = Math.max(2.2, said.text.split(/\s+/).length * 0.36 + 0.9);
         this.sink.event({ type: 'say', speaker: said.speaker, text: said.text, seconds });
       }
-      this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0);
+      // Close by, on the voice bus: the street ducks under it (spec 0033).
+      const near = Math.hypot(said.x - this.camera.position.x, said.z - this.camera.position.z) < 8;
+      this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0, near ? 'voice' : 'sfx');
     };
     this.post = new NoirPost(this.renderer, this.scene, this.camera);
+    this.highlight = new InteractHighlight(this.scene);
     this.player = new Player(this.scene);
     void loadThomasModel(this.player.model, this.renderer);
     void this.thugs.load(this.renderer);
@@ -240,7 +266,39 @@ export class GameEngine {
     this.reset();
     this.sink.status('menu');
     this.lastTime = performance.now();
+    this.arena.setQuality(graphicsPreset());
+    this.offGraphics = onGraphicsChange(() => this.applyGraphics());
     this.renderer.setAnimationLoop((t: number) => this.frame(t));
+    this.warmUp();
+  }
+
+  /** The Graphics setting changed (spec 0035 #6): resolution, the moon's shadow, the light pool; then the shaders again. */
+  private applyGraphics(): void {
+    const preset = graphicsPreset();
+    this.renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, preset));
+    this.resize();
+    this.arena.setQuality(preset);
+    this.warmUp();
+  }
+
+  /**
+   * Compiles the shaders for the street and every room ahead (spec 0035 #7): each has its own lights, and three.js
+   * builds a program per light setup, so the first door used to hitch. Each setup is put up in turn and what is drawn
+   * there handed to the driver (compileAsync issues the work at once and only waits for it), then the real one is put
+   * back, all in this one call: no frame ever sees the wrong room.
+   */
+  private warmUp(): void {
+    const others = this.scene.children.filter((c) => c !== this.arena.group);
+    try {
+      for (const room of [null, ...this.arena.roomIds]) {
+        this.arena.setRoom(room);
+        for (const root of [...this.arena.warmupRoots(room), ...others]) {
+          void this.renderer.compileAsync(root, this.camera, this.scene).catch(() => undefined);
+        }
+      }
+    } finally {
+      this.arena.setRoom(this.room);
+    }
   }
 
   /** Loads Rapier (its own chunk, WASM inlined), then hands it the scenery, the loose props and the characters. */
@@ -282,6 +340,7 @@ export class GameEngine {
 
   /** The story's prologue: painted panels and narration, shown by the UI before the street (spec 0011). */
   startStory(): void {
+    this.warmUp(); // what has loaded since (the buildings, the people) is compiled behind the prologue
     this.mode = 'story';
     this.player.progress.reset();
     this.reset();
@@ -568,6 +627,8 @@ export class GameEngine {
     this.trafficPeople.push(p);
     for (const e of this.enemies) if (e.alive) this.trafficPeople.push(e.position);
     this.pedestrians.positions(this.trafficPeople);
+    // The dogs too: a car stops (and honks) for a dog in the road as for a man (spec 0033).
+    if (!this.indoors) this.arena.dogs.positions(this.trafficPeople);
     const hit = this.traffic.update(dt, p, this.trafficPeople);
     if (hit) this.player.shove(hit.push.x, hit.push.z);
   }
@@ -575,7 +636,7 @@ export class GameEngine {
   /** Blood where a bullet goes into a man: the spray, and a splatter on a wall just behind him (spec 0014). */
   private bleed(at: THREE.Vector3, dir: THREE.Vector3, amount: number): void {
     this.bloodRay.set(at, dir);
-    const hit = this.bloodRay.intersectObjects(this.arena.colliders, false)[0];
+    const hit = this.bloodRay.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
     const normal = hit?.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
     this.effects.blood(at, dir, hit && normal ? { point: hit.point, normal } : null, amount);
   }
@@ -647,7 +708,10 @@ export class GameEngine {
       carModels: this.arena.carModels,
       fireLadder: this.arena.fireLadder,
       physics: () => this.physics,
-      emit: (e) => this.sink.event(e),
+      emit: (e) => {
+        if (e.type === 'say') this.sounds.duck(e.seconds); // the street ducks under a line (spec 0033)
+        this.sink.event(e);
+      },
       show: (clue, room) => this.showModal(clue, room),
       damagePlayer: (n) => this.damagePlayer(n),
       heal: (n) => this.player.heal(n),
@@ -712,12 +776,14 @@ export class GameEngine {
     this.story = null;
     this.sounds.dispose();
     this.post.dispose();
+    this.highlight.dispose();
     this.player.setCharacter(null);
     this.physics?.dispose();
     this.physics = null;
     this.arena.dispose();
     this.projectileGeo.dispose();
     this.projectileMat.dispose();
+    this.offGraphics();
     this.renderer.dispose();
   }
 
@@ -757,7 +823,7 @@ export class GameEngine {
   /** Opening shot: the camera flies in and lands on the gameplay camera's first pose. */
   private startIntro(): void {
     this.introPending = false;
-    this.tps.update(0, this.player.position, false, this.arena.colliders); // where the flight must end
+    this.tps.update(0, this.player.position, false, this.arena.activeColliders); // where the flight must end
     this.intro.start(INTRO_SHOT, this.camera);
     const caption = this.mode === 'story' ? { title: 'CHAPTER ONE', subtitle: 'RAIN ON DELANCEY STREET' } : INTRO_SHOT;
     this.sink.event({ type: 'intro', title: caption.title, subtitle: caption.subtitle });
@@ -831,10 +897,11 @@ export class GameEngine {
       this.updateSlowMotion(dt);
       this.simulate(dt * this.slowMo.timeScale);
     } else if (this.currentStatus === 'intro') this.updateIntro(dt);
-    else this.tps.update(dt, this.player.position, false, this.arena.colliders);
+    else this.tps.update(dt, this.player.position, false, this.arena.activeColliders);
 
     this.gunModels.equip(this.player.model, this.unarmed ? null : this.arsenal.current.spec.id);
-    this.arena.update(dt, this.player.position);
+    characterView.update(this.camera);
+    this.arena.update(dt, this.player.position, this.camera, characterView.viewFrustum);
     this.effects.update(dt);
     this.updateAmbience(dt);
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
@@ -858,18 +925,33 @@ export class GameEngine {
     // Inside the office the street is muffled: rain on the window, the city far off (spec 0015).
     const out = this.indoors ? 0 : 1;
     const inside = this.room ? ROOM_SOUND[this.room] : null;
-    s.bed(BEDS.rain, (inside ? inside.rain : 0.3) * on);
-    s.bed(BEDS.city, (inside ? inside.city : 0.2) * on);
+    // Outdoors (spec 0033): close rain on the pavement over the old rain, a far hum under the city. Until the new
+    // files are there (or if they never come), the old two play at their old levels.
+    const L = STREET_LEVEL;
+    const layered = !inside && s.available(BEDS.streetRain) === true;
+    const hum = !inside && s.available(BEDS.cityHum) === true;
+    s.bed(BEDS.rain, (inside ? inside.rain : layered ? L.rain : 0.3) * on);
+    s.bed(BEDS.streetRain, layered ? L.streetRain * on : 0, 1.03);
+    s.bed(BEDS.city, (inside ? inside.city : hum ? L.city : 0.2) * on);
+    s.bed(BEDS.cityHum, hum ? L.cityHum * on : 0);
+    // The mix (spec 0033 §3): through the walls indoors; down in a fight, or for a while after a shot.
+    this.sinceShot += dt;
+    const combat = this.story?.guards.awareness() === 'combat' || this.sinceShot < 6;
+    s.setIndoor(this.indoors);
+    s.setCombat(combat);
+    s.setSlow(this.slowMo.active);
+    this.street.update(dt, { listener: cam, thomas: this.player.position, indoors: this.indoors, combat, on, barSong: this.songUrl });
     // Louder towards the avenue, where the cars are (spec 0018).
     const avenue = 1 + 2.2 * (1 - ramp(p.x, AVENUE.x + 6, AVENUE.x + 45));
     s.bed(BEDS.traffic, 0.09 * on * out * avenue * (1 - ramp(p.x, YARD_X - 4, YARD_X + 10) * 0.7));
     const bar = STORY_SPOTS.lastCallDoor;
     // While the jukebox plays, the room talks under it.
     const murmur = this.songOn ? 0.6 : 1;
-    s.bed(BEDS.bar, (inside ? inside.bar : 0.45 * (1 - ramp(Math.hypot(p.x - bar.x, p.z - bar.z), 2, 16))) * on * murmur);
+    // In the bar, its bed; out on the street the same talk is the street's emitter at the door (street-sound.ts).
+    s.bed(BEDS.bar, (inside ? inside.bar : 0) * on * murmur, 1, 'sfx'); // not through amb's walls: it's the room itself
     // The conversation nearest Thomas, close enough to hear voices, not words.
     const near = (this.roomPeople.get('bar')?.speakers() ?? []).reduce((d, t) => Math.min(d, Math.hypot(t.x - p.x, t.z - p.z)), Infinity);
-    s.bed(BEDS.barTalk, this.room === 'bar' ? 0.35 * (1 - ramp(near, 1, 7)) * on * murmur : 0);
+    s.bed(BEDS.barTalk, this.room === 'bar' ? 0.35 * (1 - ramp(near, 1, 7)) * on * murmur : 0, 1, 'sfx');
     if (this.songOn) {
       // In the bar: full, louder by the machine. On the street by the door: through the wall, low and muffled.
       if (this.room === 'bar') {
@@ -887,13 +969,18 @@ export class GameEngine {
     this.lastTrainX = t.x;
     if (!this.trainHeard && !this.indoors && Math.abs(t.x - cam.x) < 75) {
       this.trainHeard = true;
-      s.playAt(pick(SFX.train), t.x, t.z, 0.55 * on, 140, 0.02);
+      s.playAt(pick(SFX.train), t.x, t.z, 0.55 * on, 140, 0.02, 'amb');
     }
     this.thunderTimer -= dt;
     if (this.thunderTimer <= 0) {
       this.thunderTimer = 45 + Math.random() * 60;
-      s.play(SFX.thunder[0], 0.3 * on, Math.random() - 0.5, 0.1);
+      s.play(SFX.thunder[0], 0.3 * on, Math.random() - 0.5, 0.1, undefined, undefined, 'amb');
     }
+  }
+
+  /** Outdoors, with the wet steps loaded (spec 0033); else his old dry ones. */
+  private wetFeet(): boolean {
+    return !this.indoors && this.sounds.available(STREET.wetStep[0]) === true;
   }
 
   /** Footsteps, the jump and the landing, the dive (spec 0012). */
@@ -909,25 +996,37 @@ export class GameEngine {
       const stride = pl.crouching ? 0.6 : speed > 5 ? 1.05 : 0.8;
       if (this.stepDistance >= stride) {
         this.stepDistance = 0;
-        const vol = pl.crouching ? 0.08 : speed > 5 ? 0.3 : 0.2;
-        this.sounds.play(pick(SFX.step), vol, 0, 0.08);
+        const running = !pl.crouching && speed > 5;
+        if (this.wetFeet()) {
+          // Out in the rain (spec 0033): wet steps, ±15 % level, and now and then a puddle when he runs.
+          const W = STREET_LEVEL.wetStep;
+          const vol = (pl.crouching ? W.crouch : running ? W.run : W.walk) * (0.85 + Math.random() * 0.3);
+          this.sounds.play(pick(STREET.wetStep), vol, 0, 0.08, undefined, undefined, 'foley');
+          if (running && Math.random() < 1 / 6) this.sounds.play(pick(STREET.splash), STREET_LEVEL.splash, 0, 0.08, undefined, undefined, 'foley');
+        } else {
+          const vol = pl.crouching ? 0.08 : running ? 0.3 : 0.2;
+          this.sounds.play(pick(SFX.step), vol, 0, 0.08, undefined, undefined, 'foley');
+        }
       }
     }
     if (!ground) this.airTime += dt;
     if (this.wasOnGround && !ground && pl.diving === null) {
-      this.sounds.play(pick(SFX.jump), 0.3, 0, 0.06);
-      if (Math.random() < 0.4) this.sounds.play(pick(SFX.thomasEffort), 0.45, 0, 0.03, 'thomas-body');
+      this.sounds.play(pick(SFX.jump), 0.3, 0, 0.06, undefined, undefined, 'foley');
+      if (Math.random() < 0.4) this.sounds.play(pick(SFX.thomasEffort), 0.45, 0, 0.03, 'thomas-body', undefined, 'sfx');
     }
     if (!this.wasOnGround && ground) {
-      if (this.airTime > 0.25) this.sounds.play(pick(SFX.land), Math.min(0.5, 0.2 + this.airTime * 0.3), 0, 0.06);
+      if (this.airTime > 0.25) {
+        this.sounds.play(pick(SFX.land), Math.min(0.5, 0.2 + this.airTime * 0.3), 0, 0.06, undefined, undefined, 'foley');
+        if (this.wetFeet()) this.sounds.play(pick(STREET.splash), STREET_LEVEL.splash, 0, 0.08, undefined, undefined, 'foley'); // into a puddle
+      }
       this.airTime = 0;
     }
     const diving = pl.diving !== null;
     if (diving && !this.wasDiving) {
-      this.sounds.play(pick(SFX.whoosh), 0.35, 0, 0.08);
-      this.sounds.play(pick(SFX.thomasEffort), 0.5, 0, 0.03, 'thomas-body');
+      this.sounds.play(pick(SFX.whoosh), 0.35, 0, 0.08, undefined, undefined, 'foley');
+      this.sounds.play(pick(SFX.thomasEffort), 0.5, 0, 0.03, 'thomas-body', undefined, 'sfx');
     }
-    if (!diving && this.wasDiving) this.sounds.play(pick(SFX.bodyFall), 0.3, 0, 0.08);
+    if (!diving && this.wasDiving) this.sounds.play(pick(SFX.bodyFall), 0.3, 0, 0.08, undefined, undefined, 'foley');
     this.wasDiving = diving;
     this.wasOnGround = ground;
     this.painCooldown -= dt;
@@ -951,7 +1050,7 @@ export class GameEngine {
     const aiming = this.input.aiming && !this.unarmed && !this.player.climbing;
 
     this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
-    this.tps.update(dt, this.player.position, aiming, this.arena.colliders);
+    this.tps.update(dt, this.player.position, aiming, this.arena.activeColliders);
     this.updateTraffic(dt);
     this.updatePedestrians(dt);
     this.updateBoundary(dt);
@@ -974,6 +1073,7 @@ export class GameEngine {
     if (this.story) {
       if (takedown) this.story.takedown();
       this.story.update(dt);
+      this.highlight.update(dt, this.story.interactables, this.player.position);
       this.separateEnemies();
       if (interact) {
         // The story's things first; else whoever's passing in the street answers with a line (spec 0022).
@@ -981,6 +1081,7 @@ export class GameEngine {
         else this.talkToPassersby();
       }
     } else {
+      this.highlight.update(dt, [], this.player.position);
       this.updateWaves(dt);
       this.updateEnemies(dt);
     }
@@ -1000,12 +1101,19 @@ export class GameEngine {
     return base + (this.player.moving ? s.movingBonus : 0);
   }
 
+  /** The guns he has, as the same array until that changes. */
+  private owned(): WeaponId[] {
+    const ids = this.arsenal.ownedIds();
+    if (ids.length !== this.ownedIds.length || ids.some((id, i) => id !== this.ownedIds[i])) this.ownedIds = ids;
+    return this.ownedIds;
+  }
+
   private pushSnapshot(): void {
     const remaining = this.enemies.filter((e) => e.alive).length + this.spawnQueue.length;
     this.sink.snapshot({
       health: Math.ceil(this.player.health),
       weapon: this.unarmed ? 'fists' : this.arsenal.current.spec.id,
-      owned: this.arsenal.ownedIds(),
+      owned: this.owned(),
       magazineSize: this.arsenal.current.spec.magazineSize,
       ammo: this.arsenal.current.ammo,
       reloading: this.arsenal.current.reloading,
@@ -1080,12 +1188,14 @@ export class GameEngine {
   /** The Last Call's jukebox plays a song (spec 0025): the machine lights up until it has played through. */
   private playSong(song: string): void {
     this.songOn = true;
+    this.songUrl = `audio/music/juke_${song}.ogg`;
     this.arena.bar.setJukebox(true);
-    this.sounds.song(`audio/music/juke_${song}.ogg`, () => this.endSong());
+    this.sounds.song(this.songUrl, () => this.endSong());
   }
 
   private endSong(): void {
     this.songOn = false;
+    this.songUrl = null;
     this.arena.bar.setJukebox(false);
     this.sounds.stopSong();
   }
@@ -1204,12 +1314,13 @@ export class GameEngine {
   }
 
   private fire(spec: WeaponSpec): void {
+    this.sinceShot = 0;
     const spread = this.currentSpread();
     const forward = this.tps.getForward(tmpD);
     tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
     tmpUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
 
-    const targets: THREE.Object3D[] = [...this.arena.colliders, ...this.looseMeshes];
+    const targets: THREE.Object3D[] = [...this.arena.activeColliders, ...this.looseMeshes];
     for (const e of this.enemies) if (e.alive) targets.push(...e.model.hitMeshes);
     const muzzle = this.player.muzzle.getWorldPosition(tmpB);
     const camPos = this.camera.position;
@@ -1526,10 +1637,22 @@ export class GameEngine {
     this.sink.event({ type: 'damaged', amount });
     // Thomas's own voice: a grunt when hit (not on every pellet), and his last breath.
     if (!this.player.alive) {
-      this.sounds.play(SFX.thomasDeath[0], 0.8, 0, 0, 'thomas-body');
+      this.sounds.play(SFX.thomasDeath[0], 0.8, 0, 0, 'thomas-body', undefined, 'sfx');
     } else if (this.painCooldown <= 0) {
       this.painCooldown = 0.7;
-      this.sounds.play(pick(SFX.thomasPain), 0.65, 0, 0.03, 'thomas-body');
+      this.sounds.play(pick(SFX.thomasPain), 0.65, 0, 0.03, 'thomas-body', undefined, 'sfx');
     }
+  }
+}
+
+/** What the renderer runs on (WEBGL_debug_renderer_info), or null if the browser won't say. */
+function gpuOf(renderer: THREE.WebGLRenderer): string | null {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null;
   }
 }

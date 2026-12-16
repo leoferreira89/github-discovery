@@ -74,6 +74,21 @@ menu ──Play + lock──▶ playing ──lock lost (Esc)──▶ paused �
   detailed meshes. Line of sight and projectiles use the same boxes.
 - Enemies spawn at the street-end `spawnPoints` (`pickSpawnPoint`). The arena's `update()` animates the rain and one flickering lamp.
 
+## Rendering budget (spec 0035)
+
+- **Static batching** (`map/static-batch.ts`): after the street, each room (`RoomKit.finish`), the loaded buildings and
+  the parked cars are built, their static meshes are merged per material per 60 m cell. Anything that moves, hides,
+  swaps material, is looked up by name or tagged for the interact highlight stays a mesh of its own; rooms find what
+  their updaters move by a dry run, and `RoomKit.keep()` names what is changed from outside.
+- **Shadows:** meshes under 1.5 m bounding radius (0.4 m in rooms) cast none. The moon's 2048² map covers ±45 m
+  round the view and follows it in whole texels (`map/moon-shadow.ts`); indoors its map is not redrawn.
+- **Lights:** the street's point lights are stood in for by a fixed pool of 8 (4 on Low) real ones
+  (`map/light-pool.ts`), so the light count, and the shaders, never change on the street.
+- **Characters** (`character-lod.ts`): skinned meshes are frustum-culled on a sphere that holds every pose; the mixer
+  runs less often far off or out of view, and the skipped time is played on the next run.
+- **Graphics setting** (`graphics.ts`, `ui/graphics-settings.ts`): High/Low in localStorage; the pixel ratio is capped
+  at 1.25, no MSAA (the composer's target ignores it). Every room's shaders are compiled at load (`warmUp`).
+
 ## Character models
 
 - All characters share the `Humanoid` contract (`engine/humanoid.ts`). Feet are at y = 0 and the model faces −Z.

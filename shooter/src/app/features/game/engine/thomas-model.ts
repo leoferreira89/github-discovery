@@ -230,6 +230,7 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
   h.recoil = (weapon?: string) => (actions.get(SHOT[weapon ?? ''] ?? '') ?? actions.get('shoot'))?.reset().play();
   h.setGrip = (g: Grip) => {
     grip = g;
+    h.grip = g;
     for (const hold of holds) if (hold.name === 'pistol') hold.target = g === 'pistol' ? 1 : 0;
   };
   // Bare hands: a right cross (spec 0023).

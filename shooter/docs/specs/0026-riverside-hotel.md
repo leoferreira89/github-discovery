@@ -32,7 +32,9 @@ elevator dial over the car, a mail chute, palms, a tea corner, a writing desk wi
 ## The third floor (`map/rooms/hotel-floor.ts`, origin 10, -540)
 - A 2.6 m corridor: striped paper, a runner, nine numbered doors with transoms (a DND on 308), the elevator gate and
   the stairs at the west end, a house phone, a fire-hose cabinet, room service outside 309, the maid's cart, the
-  fire-escape window at the east end. Four shootable bowls, one flickering.
+  fire-escape window at the east end (interior east: since spec 0032 the hotel faces north from the south row, so
+  this is the building's west end, over the alley by Sal's; the street-side rooms look across at Pierce & Hart).
+  Four shootable bowls, one flickering.
 - 305: the door kicked in with a small eye; rose paper dug open to the lath; the red eye over the bed; slashed
   mattress, a pried board, the dresser dumped, the wardrobe open, an overturned chair, a lamp burning on the floor
   (the room's shadow light), instanced papers, a cracked mirror, the window up with blowing curtains, rain dripping in,
@@ -57,6 +59,6 @@ clerk, bellhop, operator, lady, maid: ChatGPT turnaround sheets → Hunyuan3D sh
 
 - The telephone booth and the writing desk (with the salesman) moved to the back wall between the stairs and the elevator: the booth stood inside the stairs and the salesman sat at their foot.
 - The two crossing runners are one runner that sweeps from the doors to the desk in a quarter circle.
-- Every outside window shows a small 3D street (`buildStreetView`, now usable on any wall and at any height): the lobby's street, the third floor's side and back streets from 8 m up, the flat's bedroom.
+- Every outside window shows a small 3D street (`buildStreetView`, now usable on any wall and at any height): the lobby's street, the third floor's side and back streets from 8 m up, the flat's bedroom. Since spec 0032 the corridor's end window looks over the alley (by Sal's, the field phone's wire running down it) and 305/309 look across Delancey at the agency.
 - The physics ground reaches the third floor (z = −540); the player no longer falls through it.
 - Sight and bullets use an exact segment test, so thin partitions stop them.

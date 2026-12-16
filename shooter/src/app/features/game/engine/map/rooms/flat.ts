@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import { grime, paint, Room, RoomKit } from './room-kit';
 import { buildShaftView } from './shaft';
+import { OUTLOOKS } from './outlook';
 import { buildStreetView } from './street-view';
 
 /**
@@ -144,7 +145,7 @@ export function buildFlat(bag: ResourceBag): Room {
   const shaftWin = k.window('e', SHAFT_WIN.from, SHAFT_WIN.to, SHAFT_WIN.y0, SHAFT_WIN.y1, k.std(0xe0d8c4, 0.6), { view: null, mullions: 0, transom: false });
   k.block(shaftWin, k.std(0xe0d8c4, 0.6), SHAFT_WIN.to - SHAFT_WIN.from, 0.06, 0.05, 0, SHAFT_WIN.y1 - 0.06, 0.06);
   buildShaftView(k, 'e', (SHAFT_WIN.from + SHAFT_WIN.to) / 2, SHAFT_WIN.y0 + 0.02, 0.9, 1.35);
-  buildStreetView(k, bag, N - 0.12, BED_WIN.from, BED_WIN.to, { below: 4.2, neon: false }); // Delancey, a floor down
+  buildStreetView(k, bag, N - 0.12, BED_WIN.from, BED_WIN.to, { below: OUTLOOKS.flat.below, neon: false, across: OUTLOOKS.flat }); // Delancey, a floor down
   // A curtain on a wire over the bedroom window, half drawn.
   k.block(g, k.std(0x8a7a5a, 0.95), 0.5, 1.4, 0.03, BED_WIN.from + 0.25, 0.8, N + 0.08);
   // The front door to the stairs: the chain is on, from inside.

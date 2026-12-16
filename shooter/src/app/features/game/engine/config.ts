@@ -17,7 +17,9 @@ export const CONFIG = {
   player: {
     radius: 0.45,
     height: 1.8,
-    walkSpeed: 6,
+    walkSpeed: 3,
+    /** Walking with a long gun is slower: the rifle walk clip's own pace is 1.3 m/s. */
+    longGunWalkSpeed: 2,
     sprintMultiplier: 1.6,
     jumpSpeed: 8.5,
     /** Double jump (spec 0013): VESPER's air jump against his jump, 200 / 270. */
@@ -25,7 +27,9 @@ export const CONFIG = {
     /** Moving while aiming (right mouse) is a walk. */
     aimWalkSpeed: 2.2,
     /** Walking straight to his left or right is a sidestep (spec 0030), slower than a walk. */
-    strafeSpeed: 4.5,
+    strafeSpeed: 2.25,
+    /** Bare-handed sidestep: Mixamo's Strafe Walking at its own pace (2.08 m in 31 frames at 30 fps, on Thomas's rig). */
+    freeStrafeSpeed: 2.01,
     crouchSpeed: 1.6,
     /** Up and down a ladder, m/s (the climb clip covers 0.58 m a cycle at about this pace). */
     climbSpeed: 0.9,

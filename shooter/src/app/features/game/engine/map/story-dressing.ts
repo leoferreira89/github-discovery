@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tagWhilePrompted } from '../interact-highlight';
 import { place, ResourceBag } from './kit';
 import { END, FENCE_HEIGHT, FRONT, MACHINE_PARTS, RIVER_ROAD_HALF, YARD_FENCES, YARD_GATE_HALF, YARD_X } from './layout';
 
@@ -9,15 +10,16 @@ export const STORY_SPOTS = {
   gunsmithDoor: { x: -65, z: -10.4 },
   poster: { x: -36, z: -11 },
   alleyDoor: { x: -60.5, z: 11 },
-  hotelDoor: { x: -1, z: -10.4 },
-  pawnDoor: { x: -49.5, z: 10.4 },
+  /** The Riverside's revolving door, across from the agency's (spec 0032). */
+  hotelDoor: { x: -48, z: 10.4 },
+  pawnDoor: { x: -2.5, z: -10.4 },
   salsCart: { x: -70, z: 10.4 },
   lastCallDoor: { x: 14.5, z: 10.4 },
-  newsStand: { x: -2, z: -10.2 },
+  newsStand: { x: 8.5, z: -10.2 },
   yardSign: { x: YARD_X, z: -YARD_GATE_HALF },
   riverGate: { x: END + 0.5, z: 0 },
   /** The diner's doorway, where the man sits (PED_SPOTS' vagrant). */
-  vagrantDoor: { x: -33.5, z: FRONT },
+  vagrantDoor: { x: -30.5, z: FRONT },
 } as const;
 
 /** What the man in the doorway has to say about the mornings, in marker on cardboard. */
@@ -112,6 +114,17 @@ function drawEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numbe
 export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink: THREE.Texture): void {
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
   const metal = bag.track(new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.55, metalness: 0.7 }));
+
+  // The collection slip (spec 0031), there only once it has been dropped in the road (chapter1's SLIP_ROAD, END - 1.2,
+  // 1.2): cream paper on the wet asphalt (spec 0034 §4).
+  {
+    const slip = new THREE.Mesh(bag.track(new THREE.PlaneGeometry(0.16, 0.1)), bag.track(new THREE.MeshStandardMaterial({ color: 0xd8ccb0, roughness: 0.9 })));
+    slip.rotation.set(-Math.PI / 2, 0, 0.5);
+    slip.position.set(END - 1.2, 0.012, 1.2);
+    slip.receiveShadow = true;
+    group.add(slip);
+    tagWhilePrompted('slip', slip);
+  }
 
   // Yard fence across the street, with the gate leaves swung back against it.
   for (const f of YARD_FENCES) {

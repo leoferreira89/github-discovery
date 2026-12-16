@@ -32,6 +32,7 @@ export class Player {
   private facing = 0;
   /** -1 / +1 while sidestepping to his left / right (spec 0030), else 0. */
   private sidestep = 0;
+  private sprinting = false;
   private stride = 0;
   private sinceDamage = Infinity;
   /** Rapier capsule once physics is ready (spec 0006); until then the box collision below is used. */
@@ -134,13 +135,17 @@ export class Player {
         const sprint = input.has('sprint');
         // Mostly sideways (not a diagonal): a sidestep, with its own clips and pace (spec 0030).
         this.sidestep = Math.abs(ix) > Math.abs(iz) * 1.5 ? Math.sign(ix) : 0;
+        // Sprinting forward is the only run: the run clip plays then and only then.
+        this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep;
         speed = this.progress.moveMult * (this.crouching
           ? P.crouchSpeed
           : aiming && !sprint
             ? P.aimWalkSpeed
             : this.sidestep
-              ? P.strafeSpeed
-              : P.walkSpeed * (sprint && iz < 0 ? P.sprintMultiplier : 1));
+              ? this.model.grip === 'none' ? P.freeStrafeSpeed : P.strafeSpeed
+              : this.sprinting
+                ? P.walkSpeed * P.sprintMultiplier
+                : this.model.grip === 'long' ? P.longGunWalkSpeed : P.walkSpeed);
         // Rotate local input (x right, z back) by yaw.
         this.position.x += (ix * cos + iz * sin) * speed * dt;
         this.position.z += (-ix * sin + iz * cos) * speed * dt;
@@ -324,7 +329,7 @@ export class Player {
     }
     if (!this.moving) return 'idle';
     if (this.sidestep) return this.sidestep > 0 ? 'strafe_r' : 'strafe_l';
-    return Math.abs(speed) > 4 ? 'run' : 'walk';
+    return this.sprinting ? 'run' : 'walk';
   }
 
   private syncModel(): void {

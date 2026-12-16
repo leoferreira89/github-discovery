@@ -1,8 +1,9 @@
 """
 The Riverside Hotel (spec 0004 D-10): the tallest building on Delancey Street, 9 storeys of stone. A red canvas
 marquee awning over the revolving door, lobby windows, a vertical red neon HOTEL sign on the east corner, quoins,
-a heavy cornice and a water tower. The tenement abuts its west wall (only the top two floors show above it); the
-east wall faces an alley.
+a heavy cornice and a water tower, and a fire escape down the front from the 3rd floor (305's way out, spec 0032).
+It stands in the south row (spec 0032), turned to face north across the street at Pierce & Hart: its local west wall
+is the party wall with the 3-storey diner (only the floors above it have windows); its local east wall faces an alley.
 
     blender -b --factory-startup -P tools/blender/hotel.py -- out.glb [preview_dir] [--raw]
 """
@@ -169,7 +170,10 @@ for x0 in (-6.0, 4.0):
 
 # --------------------------------------------------------------------------- sides
 side_windows(("west", "east"), room="upper2", states=("cream_curtain", "dark", "lit2", "drawn_dark", "dim", "dark"),
-             skip=[("west", f) for f in range(1, 7)])
+             skip=[("west", f) for f in (1, 2)])  # behind the diner
+
+# --------------------------------------------------------------------------- the fire escape, 3rd floor down
+fire_escape(5.25, top=2, width=3.0)  # local 3.75..6.75, clear of the marquee (±3.5): world x -53.25
 
 # --------------------------------------------------------------------------- roof
 water_tower(-6.0, DEPTH - 4.5)

@@ -15,7 +15,31 @@ export interface Pt {
 }
 
 /** Cruise speed (m/s, about 40 km/h), and how hard they speed up, brake and take a corner (m/s²). */
-const CRUISE = 11;
+export const CRUISE = 11;
+/**
+ * A car's horn (spec 0033): only for someone on foot in its way (Thomas, a walker, a dog), never for another car.
+ * One honk once he has held it up HORN_FIRST s (at once if it had to brake hard for him); if he is still there after
+ * HORN_LEAN s, one long lean on it; then nothing more from that car for HORN_CD s. A brake squeal, at most every
+ * BRAKE_CD s.
+ */
+export const HORN_FIRST = 0.8;
+export const HORN_LEAN = 4;
+export const HORN_CD = 6;
+/** Braking for someone from faster than this (m/s) honks at once. */
+const HORN_ALARM_V = 5;
+const BRAKE_CD = 3;
+
+/** What holds a car up: someone on foot, or another car. */
+export type Blocker = 'person' | 'car' | null;
+export type CarEvent = 'horn' | 'hornLong' | 'brake';
+
+/** A car on the move, for the street's sound (spec 0033). */
+export interface MovingCar {
+  x: number;
+  z: number;
+  v: number;
+  id: number;
+}
 const ACCEL = 2.6;
 const BRAKE = 6.5;
 const LATERAL = 3;
@@ -194,6 +218,13 @@ interface Car {
   parked: number;
   /** Seconds stuck behind something (cars give way to each other only so long). */
   stuck: number;
+  /** Seconds someone on foot has been in its way (0: nobody), whether it has honked at them yet, and leant on it. */
+  waited: number;
+  honked: boolean;
+  leaned: boolean;
+  /** Seconds before it may honk again; before it may squeal its brakes again. */
+  hornCd: number;
+  brakeCd: number;
   x: number;
   z: number;
   heading: number;
@@ -213,6 +244,42 @@ function glowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
+/** The horn's state, per car (the part of Car that hornFor reads and writes). */
+export interface HornState {
+  v: number;
+  waited: number;
+  honked: boolean;
+  leaned: boolean;
+  hornCd: number;
+}
+
+/**
+ * Whether a car sounds its horn this frame, and how: only at someone on foot in its way, a honk, then (if they stay)
+ * one long lean, then quiet for HORN_CD s. Another car in the way never does.
+ */
+export function hornFor(car: HornState, blocker: Blocker, dt: number): 'horn' | 'hornLong' | null {
+  car.hornCd = Math.max(0, car.hornCd - dt);
+  if (blocker !== 'person') {
+    car.waited = 0;
+    car.honked = false;
+    car.leaned = false;
+    return null;
+  }
+  car.waited += dt;
+  if (!car.honked) {
+    if (car.hornCd > 0 || (car.waited < HORN_FIRST && car.v <= HORN_ALARM_V)) return null;
+    car.honked = true;
+    car.hornCd = HORN_CD;
+    return 'horn';
+  }
+  if (!car.leaned && car.waited >= HORN_LEAN) {
+    car.leaned = true;
+    car.hornCd = HORN_CD;
+    return 'hornLong';
+  }
+  return null;
+}
+
 export class Traffic {
   private readonly group = new THREE.Group();
   private readonly cars: Car[] = [];
@@ -223,6 +290,8 @@ export class Traffic {
   private readonly spotTaken = PARKING.map(() => false);
   private readonly tmp = { x: 0, z: 0, heading: 0 };
   private disposed = false;
+  /** A honk, a long lean on the horn, or brakes squealing, at (x, z) (spec 0033). */
+  onEvent?: (kind: CarEvent, x: number, z: number) => void;
 
   constructor(scene: THREE.Scene, models: Promise<THREE.Object3D | null>) {
     scene.add(this.group);
@@ -259,7 +328,7 @@ export class Traffic {
     }
     root.visible = false;
     this.group.add(root);
-    return { root, head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, x: 0, z: 0, heading: 0 };
+    return { root, head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, waited: 0, honked: false, leaned: false, hornCd: 0, brakeCd: 0, x: 0, z: 0, heading: 0 };
   }
 
   /** Puts a free car on a route; `at` = how far along (0–1). */
@@ -288,6 +357,22 @@ export class Traffic {
     car.root.rotation.y = car.heading + Math.PI; // the model's front is −z
   }
 
+  /** The cars on the move, into `out` (its objects reused, grown as needed); returns how many. */
+  moving(out: MovingCar[]): number {
+    let n = 0;
+    for (let i = 0; i < this.cars.length; i++) {
+      const c = this.cars[i];
+      if (!c.path || c.parked > 0 || c.v < 0.3) continue;
+      const m = out[n] ?? (out[n] = { x: 0, z: 0, v: 0, id: 0 });
+      m.x = c.x;
+      m.z = c.z;
+      m.v = c.v;
+      m.id = i;
+      n++;
+    }
+    return n;
+  }
+
   /**
    * `people`: Thomas and every man standing (they brake for them). Returns how hard a moving car hit Thomas (m/s)
    * and which way to shove him, if he is in one's way.
@@ -305,10 +390,20 @@ export class Traffic {
       }
       const path = car.path;
       if (!path) continue;
-      const blocked = this.blocked(car, people);
-      if (blocked) car.stuck += dt;
+      const blocker = this.blocked(car, people);
+      if (blocker) car.stuck += dt;
       else car.stuck = 0;
-      const target = blocked ? 0 : path.speedLimit(car.s);
+      const target = blocker ? 0 : path.speedLimit(car.s);
+      // What the street hears (spec 0033): brakes when it has to stop short, the horn at whoever is in its way.
+      car.brakeCd = Math.max(0, car.brakeCd - dt);
+      const horn = hornFor(car, blocker, dt);
+      if (this.onEvent) {
+        if (horn) this.onEvent(horn, car.x, car.z);
+        if (target === 0 && car.v > 5 && car.brakeCd <= 0) {
+          car.brakeCd = BRAKE_CD;
+          this.onEvent('brake', car.x, car.z);
+        }
+      }
       car.v = car.v < target ? Math.min(target, car.v + ACCEL * dt) : Math.max(target, car.v - BRAKE * 1.4 * dt);
       car.brake.opacity = car.v > target + 0.2 || car.v < 0.3 ? 1 : 0.45;
       car.s += car.v * dt;
@@ -373,21 +468,21 @@ export class Traffic {
   }
 
   /** Someone, or another car, on the road just ahead. */
-  private blocked(car: Car, people: readonly Pt[]): boolean {
+  private blocked(car: Car, people: readonly Pt[]): Blocker {
     const path = car.path;
-    if (!path) return false;
+    if (!path) return null;
     const look = 3.5 + (car.v * car.v) / (2 * BRAKE);
     for (let d = 1.5; d <= look + HALF_L; d += 1) {
       path.at(Math.min(path.length, car.s + d), this.tmp);
-      for (const p of people) if (Math.hypot(p.x - this.tmp.x, p.z - this.tmp.z) < 1.7) return true;
+      for (const p of people) if (Math.hypot(p.x - this.tmp.x, p.z - this.tmp.z) < 1.7) return 'person';
       // Other cars give way only so long, so two at a junction can't wait on each other for ever.
       if (car.stuck > 5) continue;
       for (const o of this.cars) {
         if (o === car || (!o.path && !o.parked) || !o.root.visible) continue;
-        if (d > 2.5 && Math.hypot(o.x - this.tmp.x, o.z - this.tmp.z) < 2.2) return true;
+        if (d > 2.5 && Math.hypot(o.x - this.tmp.x, o.z - this.tmp.z) < 2.2) return 'car';
       }
     }
-    return false;
+    return null;
   }
 
   /** Thomas inside a car's outline: which way out (sideways), and how fast it was going. */

@@ -16,8 +16,11 @@ import { TUNNEL_SPOTS, YARD_HATCH } from './tunnel';
 /** The rooms off Delancey Street Thomas can go into (spec 0015, spec 0025). */
 export type RoomId = 'office' | 'bar' | 'backroom' | 'flat' | 'tunnel' | 'hotel' | 'hotel3' | 'shaft' | 'flat2' | 'hall' | 'hartsRoom';
 
-/** The Riverside's own fire escape, where 305's window comes down to the street (spec 0026). */
-export const HOTEL_FIRE_ESCAPE = { x: 6.5, z: -9.6 } as const;
+/**
+ * The Riverside's own fire escape, where 305's window comes down to the street (spec 0026): on the hotel's front, now
+ * across from the agency (spec 0032), 5 m west of its door. He lands facing Pierce & Hart.
+ */
+export const HOTEL_FIRE_ESCAPE = { x: -54.35, z: 9.6 } as const;
 
 /** At the foot of the drop ladder down from the Tenement's east fire escape (map/fire-ladder.ts). */
 export const FIRE_ESCAPE = { x: LADDER_CLIMB.x, z: LADDER_CLIMB.z } as const;
@@ -43,8 +46,9 @@ export const ROOM_DOORS: Record<RoomId, { arrive: Spot; out: Spot }> = {
   // Down from the back room's trapdoor; out (up the far ladder) through the hatch in the Eye's yard by the river gate.
   tunnel: { arrive: TUNNEL_SPOTS.west, out: { x: YARD_HATCH.x - 1.1, z: YARD_HATCH.z - 0.4, yaw: Math.PI / 2 } },
   // The Riverside (spec 0026): in by its doors; the third floor is reached from the lobby, and left by 305's window.
-  hotel: { arrive: HOTEL_SPOTS.arrive, out: { x: STORY_SPOTS.hotelDoor.x, z: STORY_SPOTS.hotelDoor.z + 1.3, yaw: Math.PI } },
-  hotel3: { arrive: HOTEL_FLOOR_SPOTS.fromElevator, out: { ...HOTEL_FIRE_ESCAPE, yaw: Math.PI } },
+  // The hotel is on the south row now (spec 0032): out, a step north, looking at the street (as the bar does).
+  hotel: { arrive: HOTEL_SPOTS.arrive, out: { x: STORY_SPOTS.hotelDoor.x, z: STORY_SPOTS.hotelDoor.z - 1.3, yaw: 0 } },
+  hotel3: { arrive: HOTEL_FLOOR_SPOTS.fromElevator, out: { ...HOTEL_FIRE_ESCAPE, yaw: 0 } },
   // The way through the Tenement: 2A's shaft window, the plank, 2B, the hall, down the stairs and out of the street door.
   shaft: { arrive: SHAFT_SPOTS.west, out: TENEMENT_OUT },
   flat2: { arrive: FLAT2_SPOTS.fromShaft, out: TENEMENT_OUT },

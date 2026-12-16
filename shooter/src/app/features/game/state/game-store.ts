@@ -63,7 +63,11 @@ export class GameStore implements GameSink {
   // Attributes and skills (spec 0013).
   readonly maxHealth = signal<number>(CONFIG.player.maxHealth);
   readonly progress = signal<ProgressView | null>(null);
-  readonly slowMotion = signal({ available: false, active: false, energy: 1 });
+  /** Compared by value: the engine sends a fresh object every frame (spec 0035 #7). */
+  readonly slowMotion = signal(
+    { available: false, active: false, energy: 1 },
+    { equal: (a, b) => a.available === b.available && a.active === b.active && a.energy === b.energy },
+  );
   /** "+30 XP" and "LEVEL 3"; `id` restarts its animation. */
   readonly xpToast = signal({ id: 0, amount: 0, levels: 0 });
   /** The case file is open over the pause screen. */
@@ -78,6 +82,8 @@ export class GameStore implements GameSink {
   readonly talk = signal<TalkView | null>(null);
   /** The comic-book cutscene playing over the paused street. */
   readonly comic = signal<string | null>(null);
+  /** The game over is a capture (taken alive by the black car's men), not a death. */
+  readonly captured = signal(false);
 
   readonly bestScore = signal(0);
   readonly healthPercent = computed(() => (this.health() / this.maxHealth()) * 100);
@@ -99,6 +105,7 @@ export class GameStore implements GameSink {
       this.comic.set(null);
     }
     if (status === 'gameover') this.bestScore.update((b) => Math.max(b, this.score()));
+    else this.captured.set(false);
   }
 
   snapshot(s: HudSnapshot): void {
@@ -183,6 +190,9 @@ export class GameStore implements GameSink {
         break;
       case 'comic':
         this.comic.set(e.comic);
+        break;
+      case 'captured':
+        this.captured.set(true);
         break;
     }
   }

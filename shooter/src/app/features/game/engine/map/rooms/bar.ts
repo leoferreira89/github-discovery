@@ -5,10 +5,11 @@ import { ResourceBag } from '../kit';
 import { BarDressing } from './bar-dressing';
 import { hyProps } from './hy-props';
 import { grime, letters, paint, Room, RoomKit } from './room-kit';
+import { OUTLOOKS } from './outlook';
 import { buildStreetView } from './street-view';
 
 /**
- * The Last Call (spec 0025): the bar next to the pawn shop, a long narrow room the way old bars are.
+ * The Last Call (spec 0025): the bar next to the jazz club, a long narrow room the way old bars are.
  *
  *            street (north): big window ·········· door · small window
  *   ┌──────────────────────────────────────────────────────────┐
@@ -282,7 +283,7 @@ export function buildBar(bag: ResourceBag): Bar {
   k.window('n', BIG.from, BIG.to, BIG.y0, BIG.y1, darkWood, { mullions: 2, view: null });
   k.window('n', SMALL.from, SMALL.to, SMALL.y0, SMALL.y1, darkWood, { mullions: 1, view: null });
   // And Delancey Street out there, in the rain.
-  buildStreetView(k, bag, N - 0.12, BIG.from, SMALL.to);
+  buildStreetView(k, bag, N - 0.12, BIG.from, SMALL.to, { across: OUTLOOKS.bar });
   const NEONS = [
     { text: 'Last Call', color: '#ff5a8a', w: 2.6, h: 0.8 },
     { text: 'BEER', color: '#6ab8ff', w: 1.2, h: 0.42 },
@@ -509,6 +510,7 @@ export function buildBar(bag: ResourceBag): Bar {
   // ------------------------------------------------------------ the back wall: jukebox, phone, darts
   // The jukebox in the corner, turned to face the room, a clear patch of floor in front of it.
   const jb = k.piece(-6.55, 4.75, Math.PI * 0.82);
+  k.keep(jb); // its boxes hide when the model comes in, and the record turns while a song plays
   k.block(jb, k.std(0x5a2a12, 0.3, 0.2), 0.95, 1.15, 0.6, 0, 0, 0);
   // The round top: a drum lying front to back, its lower half inside the cabinet.
   const arch = new THREE.Mesh(bag.track(new THREE.CylinderGeometry(0.475, 0.475, 0.6, 24)), k.std(0x5a2a12, 0.3, 0.2));
