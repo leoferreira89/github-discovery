@@ -91,7 +91,12 @@
 <section class="panel bottom-right" aria-label="Weapon">
   <ol class="slots" aria-label="Guns">
     @for (w of guns; track w.id; let i = $index) {
-      <li [class.current]="w.id === store.weapon()" [attr.aria-current]="w.id === store.weapon() || null">
+      <li
+        [class.current]="w.id === store.weapon()"
+        [class.unowned]="!store.owned().includes(w.id)"
+        [attr.aria-current]="w.id === store.weapon() || null"
+        [attr.aria-disabled]="!store.owned().includes(w.id) || null"
+      >
         <kbd>{{ i + 1 }}</kbd>{{ w.name }}
       </li>
     }

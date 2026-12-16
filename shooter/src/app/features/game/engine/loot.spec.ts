@@ -30,6 +30,12 @@ describe('loot (spec 0016)', () => {
     expect(lootLabel(items[1])).toBe('$5  CASH');
   });
 
+  it('his gun, when offered, comes with rounds for it (spec 0031)', () => {
+    const items = rollLoot('tommy', { gun: 'thompson', rand: seq(0, 0, 0.99) });
+    expect(items.map((i) => i.kind)).toEqual(['gun', 'money', 'ammo']);
+    expect(lootLabel(items[0])).toBe('HIS GUN  ·  THOMPSON');
+  });
+
   it('a medkit heals 40, only when he is hurt', () => {
     const inv = new Inventory();
     expect(inv.useMedkit(50, 100)).toBe(0);

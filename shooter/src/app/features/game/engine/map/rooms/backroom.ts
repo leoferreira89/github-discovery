@@ -49,6 +49,8 @@ export const BACKROOM_SPOTS = {
   crate: at(OPEN_CRATE.x - 0.9, OPEN_CRATE.z),
   shutter: at(E - 0.8, -2.6),
   trapdoor: at(TRAPDOOR.x - 0.9, TRAPDOOR.z),
+  /** The door side of the shelving rack: the trench gun the Eye's men keep on it (spec 0031). */
+  gunRack: at(-4.75, N + 2.4),
   /** Up the ladder from the tunnel: standing by the open trapdoor. */
   fromTunnel: { ...at(TRAPDOOR.x - 1.0, TRAPDOOR.z - 0.2), yaw: Math.PI / 2 },
 } as const;
@@ -175,6 +177,30 @@ export function buildBackroom(bag: ResourceBag): Backroom {
     }
   }
   k.solid(-4.25, -3.55, N, N + 3.0, 0, 2.45);
+  // The trench gun (spec 0031), a 1920s pump gun stood against the rack's door side, its muzzle at the edge of the second
+  // shelf. Built up its own y from the butt, +z the underside; hidden by name when picked up.
+  {
+    const gun = new THREE.Group();
+    gun.name = 'trenchGunProp';
+    gun.position.set(-0.56, 0, 0.9);
+    gun.rotation.z = -0.25;
+    rack.add(gun);
+    const wood = k.std(0x5a3a22, 0.6);
+    const blued = k.std(0x1e2224, 0.35, 0.8);
+    const shield = k.std(0x141616, 0.6, 0.5);
+    k.block(gun, wood, 0.04, 0.28, 0.1, 0, 0, 0.025); // buttstock
+    k.block(gun, blued, 0.042, 0.01, 0.105, 0, 0, 0.025); // butt plate
+    k.block(gun, wood, 0.035, 0.06, 0.05, 0, 0.28, 0.005); // wrist
+    k.block(gun, blued, 0.045, 0.16, 0.07, 0, 0.34, 0); // receiver
+    k.block(gun, blued, 0.01, 0.06, 0.03, 0, 0.36, 0.045); // trigger guard
+    k.rod(gun, blued, 0.011, 0.5, 0, 0.5, -0.012); // barrel
+    k.rod(gun, blued, 0.01, 0.32, 0, 0.5, 0.02); // magazine tube
+    k.rod(gun, wood, 0.021, 0.14, 0, 0.53, 0.02); // the pump
+    k.rod(gun, shield, 0.017, 0.34, 0, 0.62, -0.012); // perforated heat shield
+    for (const y of [0.62, 0.95]) k.rod(gun, blued, 0.019, 0.012, 0, y, -0.012); // its clamps
+    k.block(gun, blued, 0.012, 0.05, 0.022, 0, 0.92, 0.024); // bayonet lug
+    k.rod(gun, blued, 0.013, 0.02, 0, 0.98, -0.012); // muzzle
+  }
 
   // ------------------------------------------------------------ the front wall: fuse box and the workbench
   const fuse = k.onWall('n', -2.6);

@@ -246,7 +246,7 @@ export const PED_LINES: Readonly<Record<string, PedLines>> = {
     who: 'THE SINGER',
     lines: [
       "Second set's at one, honey. Come and hear me.",
-      "Hart used to sit at the bar. Bourbon, no ice. Haven't seen him in days.",
+      "Hart used to sit at the bar. Rye, no ice. Haven't seen him in days.",
       "Don't look at me like that. Everybody's got a past.",
       'Buy a girl a drink some other night. Tonight I sing.',
     ],

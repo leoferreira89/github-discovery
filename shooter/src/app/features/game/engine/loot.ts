@@ -4,12 +4,12 @@
  */
 import type { WeaponId } from './weapon';
 
-export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue';
+export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue' | 'gun';
 
 export interface LootItem {
   kind: LootKind;
   amount: number;
-  /** Rounds: which gun they fit. */
+  /** Rounds: which gun they fit. A gun: which one. */
   weapon?: WeaponId;
   /** A clue: its id in the chapter's CLUES, and its name on the list ("HART'S MATCHBOOK"). */
   id?: string;
@@ -36,6 +36,12 @@ export const LOOT_TABLES: Readonly<Record<LootTable, TableSpec>> = {
 export const MEDKIT_HEAL = 40;
 /** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
 export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
+/**
+ * The story (spec 0031): Thomas starts with his .38 only. Morelli has Hart's silenced .32, the back room's rack the
+ * trench gun, and a dead tommy man his Thompson. Each comes loaded, with these spare rounds (plus any picked up first).
+ */
+export const STORY_GUNS: readonly WeaponId[] = ['pistol'];
+export const STORY_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 8, shotgun: 6, thompson: 0 };
 /** A quiet takedown leaves his spare rounds all there (VESPER adds 12). */
 export const TAKEDOWN_ROUNDS = 1.5;
 
@@ -43,19 +49,21 @@ const between = (r: [number, number], rand: () => number): number => r[0] + Math
 
 /**
  * What's on him once he's down: cash always (Luck adds 15% a point), sometimes rounds and a medkit, and the clue
- * in his pocket if he has one. A quiet takedown leaves more rounds, and always some.
+ * in his pocket if he has one. A quiet takedown leaves more rounds, and always some. `gun`: his gun is there to take
+ * too (spec 0031), and then always rounds for it.
  */
 export function rollLoot(
   table: LootTable,
-  opts: { luck?: number; takedown?: boolean; clue?: { id: string; name: string }; rand?: () => number } = {},
+  opts: { luck?: number; takedown?: boolean; clue?: { id: string; name: string }; gun?: WeaponId; rand?: () => number } = {},
 ): LootItem[] {
   const rand = opts.rand ?? Math.random;
   const t = LOOT_TABLES[table];
   const items: LootItem[] = [];
   if (opts.clue) items.push({ kind: 'clue', amount: 1, id: opts.clue.id, name: opts.clue.name });
+  if (opts.gun) items.push({ kind: 'gun', amount: 1, weapon: opts.gun });
   const cash = Math.round(between(t.money, rand) * (1 + 0.15 * (opts.luck ?? 0)));
   if (cash > 0) items.push({ kind: 'money', amount: cash });
-  if (opts.takedown || rand() < t.ammo.chance) {
+  if (opts.takedown || opts.gun || rand() < t.ammo.chance) {
     const n = between(t.ammo.amount, rand);
     items.push({ kind: 'ammo', amount: opts.takedown ? Math.round(n * TAKEDOWN_ROUNDS) : n, weapon: t.ammo.weapon });
   }
@@ -74,6 +82,8 @@ export function lootLabel(it: LootItem): string {
       return it.amount === 1 ? 'MEDKIT' : `${it.amount} MEDKITS`;
     case 'clue':
       return it.name ?? 'SOMETHING';
+    case 'gun':
+      return `HIS GUN  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
   }
 }
 
@@ -86,7 +96,7 @@ const AMMO_NAMES: Record<WeaponId, string> = {
 
 /** Icon on the loot list: VESPER's painted ones in public/ui/loot/. */
 export function lootIcon(it: LootItem): string {
-  const name = it.kind === 'clue' ? (it.id === 'matchbook' ? 'matchbook' : 'note') : it.kind;
+  const name = it.kind === 'clue' ? (it.id === 'matchbook' ? 'matchbook' : 'note') : it.kind === 'gun' ? 'ammo' : it.kind;
   return `/ui/loot/loot_${name}.png`;
 }
 

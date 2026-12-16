@@ -98,4 +98,21 @@ describe('Arsenal', () => {
     expect(a.current.spec.id).toBe('pistol');
     expect(a.get('shotgun').ammo).toBe(WEAPONS.shotgun.magazineSize);
   });
+
+  it('only draws and cycles through the guns he owns (spec 0031)', () => {
+    const a = new Arsenal({ silenced: 16, shotgun: 12 });
+    a.reset(['pistol'], { silenced: 8 });
+    expect(a.ownedIds()).toEqual(['pistol']);
+    expect(a.get('silenced').reserve).toBe(8);
+    expect(a.select('shotgun')).toBe(false);
+    expect(a.cycle(1)).toBe(false);
+    expect(a.grant('shotgun')).toBe(true);
+    expect(a.grant('shotgun')).toBe(false);
+    a.cycle(1);
+    expect(a.current.spec.id).toBe('shotgun');
+    a.cycle(1);
+    expect(a.current.spec.id).toBe('pistol');
+    a.reset();
+    expect(a.ownedIds().length).toBe(4);
+  });
 });

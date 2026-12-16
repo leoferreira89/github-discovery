@@ -870,6 +870,31 @@ function build309(k: RoomKit, bag: ResourceBag, m: Record<'walnut' | 'darkWood' 
     const sill = k.onWall('s', (WIN309.from + WIN309.to) / 2, 0.12);
     const bino = k.std(0x101010, 0.4, 0.5);
     for (const s of [-0.04, 0.04]) k.rod(sill, bino, 0.025, 0.13, s, WIN309.y0 + 0.02, 0.02).rotation.x = Math.PI / 2;
+    // Beside them a press camera with a long lens (spec 0031 #5), on the sill frame, aimed out across the street. In the
+    // camera's frame: origin at the body's foot, -z down the lens (out of the window; the glass is 0.09 past its tip).
+    {
+      const cam = new THREE.Group();
+      cam.position.set(0.28, WIN309.y0 + 0.01, -0.03);
+      cam.rotation.y = 0.08;
+      sill.add(cam);
+      const body = k.std(0x141210, 0.75);
+      const chrome = k.std(0x8a8a86, 0.3, 0.8);
+      k.block(cam, body, 0.14, 0.1, 0.08, 0, 0, 0);
+      k.block(cam, body, 0.09, 0.08, 0.03, 0, 0.01, -0.055); // the lens board
+      k.block(cam, chrome, 0.04, 0.025, 0.05, -0.035, 0.1, 0.005); // the finder
+      const tube = (r: number, len: number, z: number, mat: THREE.Material): void => {
+        k.rod(cam, mat, r, len, 0, 0.05 - len / 2, z).rotation.x = Math.PI / 2;
+      };
+      tube(0.028, 0.12, -0.13, bino); // barrel
+      tube(0.031, 0.012, -0.08, chrome); // focus ring
+      // The hood, an open tube (so the glass shows down it), and the glass a few mm inside its rim.
+      const hood = new THREE.Mesh(bag.track(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 14, 1, true)), k.std(0x101010, 0.4, 0.5, { side: THREE.DoubleSide }));
+      hood.position.set(0, 0.05, -0.205);
+      hood.rotation.x = Math.PI / 2;
+      hood.castShadow = true;
+      cam.add(hood);
+      tube(0.03, 0.003, -0.2165, k.std(0x0a1418, 0.05, 0.9)); // the glass
+    }
     const ph = k.piece(R9 + 0.3, 2.9, -Math.PI / 2);
     k.block(ph, m.walnut, 0.5, 0.75, 0.4, 0, 0, 0);
     k.block(ph, k.std(0x2a3020, 0.6, 0.3), 0.28, 0.16, 0.2, 0, 0.75, 0);

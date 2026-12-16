@@ -24,6 +24,8 @@ export interface HudSnapshot {
   /** The gun in hand (spec 0008). */
   /** 'fists': bare hands (spec 0023). */
   weapon: WeaponId | 'fists';
+  /** The guns he has (spec 0031: the story starts with the pistol only). Optional: all four when absent. */
+  owned?: readonly WeaponId[];
   magazineSize: number;
   ammo: number;
   reloading: boolean;

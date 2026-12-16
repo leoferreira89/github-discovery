@@ -16,7 +16,7 @@ import {
 } from '../engine/game-events';
 import { CONFIG } from '../engine/config';
 import type { ProgressView } from '../engine/progression';
-import { START_WEAPON, WEAPONS, WeaponId } from '../engine/weapon';
+import { START_WEAPON, WEAPON_ORDER, WEAPONS, WeaponId } from '../engine/weapon';
 
 /**
  * Single source of UI truth for the game. The engine writes through the `GameSink`
@@ -27,6 +27,8 @@ export class GameStore implements GameSink {
   readonly gameStatus = signal<GameStatus>('menu');
   readonly health = signal<number>(CONFIG.player.maxHealth);
   readonly weapon = signal<WeaponId | 'fists'>(START_WEAPON);
+  /** The guns he has (spec 0031); the HUD greys the rest. */
+  readonly owned = signal<readonly WeaponId[]>(WEAPON_ORDER, { equal: (a, b) => a.join() === b.join() });
   readonly magazineSize = signal<number>(WEAPONS[START_WEAPON].magazineSize);
   readonly ammo = signal<number>(WEAPONS[START_WEAPON].magazineSize);
   readonly reloading = signal(false);
@@ -102,6 +104,7 @@ export class GameStore implements GameSink {
   snapshot(s: HudSnapshot): void {
     this.health.set(s.health);
     this.weapon.set(s.weapon);
+    this.owned.set(s.owned ?? WEAPON_ORDER);
     this.magazineSize.set(s.magazineSize);
     this.ammo.set(s.ammo);
     this.reloading.set(s.reloading);

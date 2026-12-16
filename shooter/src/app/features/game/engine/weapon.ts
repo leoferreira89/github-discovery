@@ -206,9 +206,13 @@ export class Weapon {
   }
 }
 
-/** All four guns, each keeping its own magazine; one is in Thomas's hands. */
+/**
+ * All four guns, each keeping its own magazine; one is in Thomas's hands. In the story he owns only some of them
+ * (spec 0031): the rest are picked up on the way, and switching skips a gun he doesn't have.
+ */
 export class Arsenal {
   private readonly guns: Map<WeaponId, Weapon>;
+  private owned = new Set<WeaponId>(WEAPON_ORDER);
   current: Weapon;
 
   /** `reserves`: spare rounds each gun starts with; a gun left out never runs out. */
@@ -221,21 +225,40 @@ export class Arsenal {
     return this.guns.get(id) as Weapon;
   }
 
-  /** Returns true if the gun changed. */
+  /** Has he got this gun (always, outside the story; in it, once picked up)? */
+  owns(id: WeaponId): boolean {
+    return this.owned.has(id);
+  }
+
+  /** The guns he has, in WEAPON_ORDER. */
+  ownedIds(): WeaponId[] {
+    return WEAPON_ORDER.filter((id) => this.owned.has(id));
+  }
+
+  /** A gun picked up (it comes loaded); returns true if it is new to him. */
+  grant(id: WeaponId): boolean {
+    if (this.owned.has(id)) return false;
+    this.owned.add(id);
+    return true;
+  }
+
+  /** Returns true if the gun changed. A gun he doesn't own can't be drawn. */
   select(id: WeaponId, triggerHeld = false): boolean {
     const next = this.get(id);
-    if (next === this.current) return false;
+    if (next === this.current || !this.owned.has(id)) return false;
     this.current.holster();
     next.draw(triggerHeld);
     this.current = next;
     return true;
   }
 
-  /** Next (+1) or previous (-1) gun in WEAPON_ORDER, wrapping. */
+  /** Next (+1) or previous (-1) owned gun in WEAPON_ORDER, wrapping. */
   cycle(dir: number, triggerHeld = false): boolean {
     const n = WEAPON_ORDER.length;
-    const i = WEAPON_ORDER.indexOf(this.current.spec.id);
-    return this.select(WEAPON_ORDER[(((i + Math.sign(dir)) % n) + n) % n], triggerHeld);
+    let i = WEAPON_ORDER.indexOf(this.current.spec.id);
+    do i = (((i + Math.sign(dir)) % n) + n) % n;
+    while (!this.owned.has(WEAPON_ORDER[i]));
+    return this.select(WEAPON_ORDER[i], triggerHeld);
   }
 
   /** Rounds taken off a body; a gun that never runs out takes none. */
@@ -249,8 +272,17 @@ export class Arsenal {
     this.current.update(dt);
   }
 
-  reset(): void {
-    for (const g of this.guns.values()) g.reset();
+  /**
+   * Every gun refilled, and the pistol in hand. `owned`: the guns he has from the start (the pistol always);
+   * `reserves`: spare rounds to start with instead of the constructor's, for the guns that run out.
+   */
+  reset(owned: readonly WeaponId[] = WEAPON_ORDER, reserves: Readonly<Partial<Record<WeaponId, number>>> = {}): void {
+    for (const g of this.guns.values()) {
+      g.reset();
+      const r = reserves[g.spec.id];
+      if (r !== undefined && g.reserve !== null) g.reserve = r;
+    }
+    this.owned = new Set([START_WEAPON, ...owned]);
     this.current = this.get(START_WEAPON);
   }
 }

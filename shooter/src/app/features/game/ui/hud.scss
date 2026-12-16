@@ -260,6 +260,10 @@
     li.current {
       color: #fff;
     }
+    /* A gun he doesn't have yet (spec 0031). */
+    li.unowned {
+      color: rgb(213 221 230 / 16%);
+    }
     kbd {
       margin-right: 0.3em;
       padding: 0 0.3em;

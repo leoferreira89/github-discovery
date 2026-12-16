@@ -6,6 +6,7 @@ import { Aabb, Vec2 } from './collision';
 import { createBuildings } from './map/buildings';
 import { loadCarModels } from './map/cars';
 import { applyInteriors } from './map/interiors';
+import { resignModel } from './map/resign';
 import { buildAvenue, buildSideStreet } from './map/avenue';
 import { holedPlane, place, ResourceBag } from './map/kit';
 import {
@@ -344,6 +345,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       }
     });
     applyInteriors(model, bag);
+    resignModel(def, model, bag);
     if (disposed) {
       bag.dispose();
       return;

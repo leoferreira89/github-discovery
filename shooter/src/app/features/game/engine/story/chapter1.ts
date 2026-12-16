@@ -27,6 +27,7 @@ import type { Player } from '../player';
 import { SoundBank, voiceSlug } from '../sound-bank';
 import type { ThugLibrary } from '../thug-model';
 import { XP } from '../progression';
+import type { WeaponId } from '../weapon';
 import { pick, SFX } from '../sfx';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
@@ -87,6 +88,8 @@ export interface StoryHost {
   luck(): number;
   /** Puts a taken item in Thomas's pockets (cash, rounds, a medkit). */
   pocket(item: LootItem): void;
+  /** Does Thomas have this gun yet (spec 0031: the story starts with the .38 only)? */
+  owns(weapon: WeaponId): boolean;
   /** Someone of the street's people (spec 0020) at their spot, at ease: 'vagrant'. */
   personHere(name: string): boolean;
   /** Dollars in his pockets, and spending them. */
@@ -134,7 +137,7 @@ const CLUES: Record<string, ClueView> = {
   hartsBoard: {
     title: "HART'S CASE BOARD",
     picture: 'clues/hart_board.webp',
-    text: 'THE GIRL FROM 305, "I. VALE". THE RIVERSIDE. DOCK SEVEN, MIDNIGHT. SIX NEWSPAPER CUTTINGS, SIX PEOPLE WHO "MOVED AWAY", A RED EYE PENCILLED BY EACH. RED STRING FROM ALL OF THEM TO ONE PHOTOGRAPH IN THE MIDDLE: ME, ON DELANCEY STREET, IN BROAD DAYLIGHT. UNDER IT, IN HART\'S HAND: "WHO IS HE IN THE DAY?"',
+    text: 'THE GIRL FROM 305, "I. VALE". THE RIVERSIDE. DOCK SEVEN, MIDNIGHT. SIX NEWSPAPER CUTTINGS, SIX PEOPLE WHO "MOVED AWAY", A RED EYE PENCILLED BY EACH. RED STRING FROM ALL OF THEM TO ONE PHOTOGRAPH IN THE MIDDLE: ME, ON DELANCEY STREET, OUTSIDE OUR DOOR, TAKEN FROM HIGH UP ACROSS THE STREET. A GREY JACKET I DON\'T OWN. UNDER IT, IN HART\'S HAND: "WHO\'S WATCHING TOM?"',
     isClue: true,
   },
   message: {
@@ -158,7 +161,7 @@ const CLUES: Record<string, ClueView> = {
   board: {
     title: 'THE CORK BOARD',
     picture: null,
-    text: 'A MAP OF THE DOCKS, PINNED UP AND DRAWN OVER. TEN PIERS. DOCK SEVEN CIRCLED IN RED, AND NEXT TO IT IN PENCIL: "MIDNIGHT".',
+    text: 'A MAP OF THE DOCKS, DOCK SEVEN CIRCLED IN RED. PINNED UNDER IT, A ROTA IN PENCIL: "12 · YARD · TRUCK 1:30 · D7 BEFORE THE TONE."',
     isClue: true,
   },
   alley: {
@@ -170,7 +173,7 @@ const CLUES: Record<string, ClueView> = {
   matchbook: {
     title: 'A MATCHBOOK',
     picture: 'clues/matchbook.webp',
-    text: 'A MATCHBOOK FROM THE RIVERSIDE HOTEL, FROM HIS COAT POCKET. "305" IS WRITTEN INSIDE, IN HART\'S HANDWRITING. WHAT IS IT DOING ON ONE OF THE EYE\'S MEN?',
+    text: 'A MATCHBOOK FROM THE RIVERSIDE HOTEL, FROM HIS COAT POCKET. "305" IS WRITTEN INSIDE, IN HART\'S HANDWRITING. HART NEVER GAVE A LIGHT AWAY IN HIS LIFE. SOMEBODY TOOK IT OFF HIM.',
     isClue: true,
   },
   // The Riverside (spec 0026).
@@ -202,6 +205,13 @@ const CLUES: Record<string, ClueView> = {
     title: 'THE MANIFEST',
     picture: 'clues/manifest.webp',
     text: 'THE CRATES ARE STENCILLED "MACHINE PARTS". A TORN SHIPPING MANIFEST IS TACKED TO THE LID: TWELVE CRATES, CONSIGNED TO A RED EYE. NO NAME. NO RETURN ADDRESS.',
+    isClue: true,
+  },
+  // The black car's pistol man carries it (spec 0031); if he gets away, it's left in the road.
+  slip: {
+    title: 'THE COLLECTION SLIP',
+    picture: 'clues/slip.webp',
+    text: 'A TYPED SLIP FROM HIS INSIDE POCKET. "D7 · BEFORE THE TONE." TWO NAMES UNDER IT. "HART, J.", STRUCK THROUGH IN PENCIL. "PIERCE, T." NOT STRUCK THROUGH. NOT YET.',
     isClue: true,
   },
 };
@@ -257,24 +267,28 @@ const SIGHTS: Record<string, ClueView> = {
     text: 'THREE PHOTOGRAPHS PINNED UP, RED STRING BETWEEN THEM. "VALE". "HART". AND "PIERCE", WITH A RED EYE DRAWN OVER HIS FACE. THE PAINT IS STILL WET.',
     isClue: false,
   },
-  binoculars: { title: 'THE BINOCULARS', picture: null, text: 'ON THE SILL, FOCUSED ACROSS THE STREET. ON THE WINDOW OF PIERCE & HART.', isClue: false },
-  phone309: { title: 'THE FIELD TELEPHONE', picture: null, text: 'THE SAME ARMY SET AS IN THE TUNNEL. CHALKED ON THE CASE: "1 · ROOM. 2 · YARD. 3 · HOTEL."', isClue: false },
+  binoculars: {
+    title: 'THE BINOCULARS',
+    picture: null,
+    text: 'ON THE SILL, FOCUSED ACROSS THE STREET ON THE WINDOW OF PIERCE & HART. NEXT TO THEM A CAMERA WITH A LONG LENS. SO THAT\'S WHERE HART\'S PHOTOGRAPH CAME FROM.',
+    isClue: false,
+  },
+  phone309: {
+    title: 'THE FIELD TELEPHONE',
+    picture: null,
+    text: 'AN ARMY FIELD TELEPHONE, ITS WIRE OUT OF THE WINDOW AND DOWN TO THE STREET. CHALKED ON THE CASE: "1 · ROOM. 2 · YARD. 3 · HOTEL." THE HOTEL IS THIS. THE YARD IS DELANCEY FREIGHT. WHERE\'S THE ROOM?',
+    isClue: false,
+  },
   h_phone: { title: 'THE HOUSE PHONE', picture: null, text: 'OFF THE HOOK IT BUZZES. SOMEBODY DOWNSTAIRS IS LISTENING, OR NOBODY IS.', isClue: false },
   cabinet: { title: 'THE FILING CABINET', picture: null, text: 'OLD CASES. DIVORCES, INSURANCE JOBS, A STOLEN TRUMPET. NOTHING THAT GETS A MAN TAKEN.', isClue: false },
   desk: { title: "HART'S DESK", picture: null, text: "HART'S DESK. NEAT, LIKE HART. HE LEFT IN A HURRY ANYWAY.", isClue: false },
   bottle: { title: "HART'S BOTTLE", picture: 'clues/hart_bottle.webp', text: "HART'S BOTTLE, STILL HALF FULL. HART NEVER LEFT A BOTTLE HALF FULL IN HIS LIFE.", isClue: false },
-  hartsDoor: {
-    title: "HART'S ROOM",
-    picture: 'clues/hart_keyhole.webp',
-    text: "HART'S ROOM. LOCKED, AND HART HAS THE ONLY KEY. THROUGH THE KEYHOLE: DARK, AND THE SMELL OF HIS CIGARS.",
-    isClue: false,
-  },
   pawn: { title: 'THE PAWN SHOP', picture: 'clues/pawn_card.webp', text: 'A CARD IN THE WINDOW: "CLOSED UNTIL FURTHER NOTICE." THE LIGHTS ARE STILL ON.', isClue: false },
   // The Eye's back room (spec 0025).
   crate: {
     title: 'THE OPEN CRATE',
     picture: 'clues/eye_crate.webp',
-    text: 'STENCILLED MACHINE PARTS. INSIDE, NO PARTS: A LINING OF TIN, AND FROST ON IT. THE COLD COMES OFF IT LIKE OFF AN ICEBOX. WHATEVER RIDES IN THESE HAS TO BE KEPT COLD.',
+    text: 'STENCILLED MACHINE PARTS. INSIDE, NO PARTS: A LINING OF TIN, COLD AND WET, LIKE THE INSIDE OF AN ICEBOX. WHATEVER RIDES IN THESE HAS TO BE KEPT COLD.',
     isClue: false,
   },
   ledger: {
@@ -293,13 +307,13 @@ const SIGHTS: Record<string, ClueView> = {
   tunnelPhone: {
     title: 'THE TELEPHONE',
     picture: null,
-    text: 'A FIELD TELEPHONE ON THE BRICK, ITS WIRE RUNNING BOTH WAYS. CHALKED NEXT TO IT: "1 · ROOM. 2 · YARD."',
+    text: 'THE SAME ARMY SET AS IN 309, ON THE BRICK, ITS WIRE RUNNING BOTH WAYS. CHALKED NEXT TO IT: "1 · ROOM. 2 · YARD."',
     isClue: false,
   },
   trolley: {
     title: 'THE TROLLEY',
     picture: null,
-    text: 'A TROLLEY ON THE TRACK, TWO CRATES ROPED ON IT: MACHINE PARTS. TIN UNDER THE LIDS, FROST ON THE TIN.',
+    text: 'A TROLLEY ON THE TRACK, TWO CRATES ROPED ON IT: MACHINE PARTS. UNDER THE LIDS, A LINING OF TIN, COLD AND WET, LIKE THE INSIDE OF AN ICEBOX.',
     isClue: false,
   },
   barrels: {
@@ -343,7 +357,18 @@ const SIGHTS: Record<string, ClueView> = {
     text: 'THE SASH IS UP. A SCAFFOLD PLANK LAID SILL TO SILL ACROSS THE AIR SHAFT, TO THE WINDOW OF 2B. COAL DUST ON THIS SILL, AND ON THE PLANK.',
     isClue: false,
   },
-  machine: { title: 'THE SEWING MACHINE', picture: null, text: 'A TREADLE MACHINE, A RED SLEEVE HALF SEWN UNDER THE FOOT. PIECEWORK. SHE WORKS NIGHTS AT THE LAUNDRY AND SEWS THE REST.', isClue: false },
+  machine: {
+    title: 'THE SEWING MACHINE',
+    picture: null,
+    text: 'A TREADLE MACHINE, A RED ARMBAND HALF SEWN UNDER THE FOOT. A BUNDLE OF THEM, DONE, BY THE DOOR. PIECEWORK. SHE WORKS NIGHTS AT THE LAUNDRY AND SEWS THE REST.',
+    isClue: false,
+  },
+  unionCard: {
+    title: 'THE UNION CARD',
+    picture: null,
+    text: "UNDER THE SOCKS, A UNION CARD: DOCK SEVEN GANG, W. KOZAK. HE DIDN'T MOVE AWAY. HE WENT TO WORK.",
+    isClue: false,
+  },
   bootprints: { title: 'THE BOOT PRINTS', picture: null, text: "COAL DUST, A DOCKER'S BOOTS, FROM THE SILL STRAIGHT TO THE DOOR. HE DIDN'T STOP TO LOOK ROUND. HE KNEW THE WAY.", isClue: false },
   soldier: { title: 'THE PHOTOGRAPH', picture: null, text: 'A BOY IN UNIFORM. A BLACK RIBBON ON THE FRAME.', isClue: false },
   door2A: { title: 'FLAT 2A', picture: null, text: 'THE DOOR OF 2A. CHAINED FROM THE INSIDE. THE ONLY WAY OUT OF THAT FLAT IS OVER A PLANK.', isClue: false },
@@ -366,6 +391,8 @@ const OBJECTIVES = {
   passKey: 'Lift the pass key off the man in the hall. Unseen.',
   room309: 'Get into 309 before they know you are here.',
   agency: 'Check the agency. Hart always shows up.',
+  riverside: 'Find out what Hart found at the Riverside.',
+  room: 'Find the Eye\'s "room" on Delancey.',
   docks: 'Follow Hart to the docks: through Delancey Freight.',
   yard: 'Find what the Eye is moving through the yard.',
   ambush: 'Survive.',
@@ -374,8 +401,14 @@ const OBJECTIVES = {
   hartsRoom: "Open Hart's room, in the office.",
 } as const;
 
-/** The office's leads, in the order they come: they give way to the docks, never to each other backwards. */
+/** The office's leads, in the order they come: they give way to the Riverside, never to each other backwards. */
 const OFFICE_LEADS: readonly string[] = [OBJECTIVES.agency, OBJECTIVES.hartsKey, OBJECTIVES.hartsRoom];
+/** What the Riverside's turn (spec 0031) may replace: the office's leads and the Riverside itself. */
+const HOTEL_LEADS: readonly string[] = [...OFFICE_LEADS, OBJECTIVES.riverside];
+/** Read any of these and he knows about the Eye's "room" (309's field telephone: "1 · ROOM"). */
+const TURN_CLUES = ['phone309', 'watchLog', 'ashes', 'notebook'] as const;
+/** Where the slip lands if its man gets away (spec 0031): in the road, just inside the river gate. */
+const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
 
 
 /** The Eye's two men in the back room (spec 0025): one at the card table, his back to the crates, one walking the aisle. */
@@ -547,8 +580,13 @@ const AMBUSH: Omit<GuardSpec, 'x' | 'z'>[] = [
   { id: 'amb1', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 1, gun: 'tommy' },
   { id: 'amb2', role: 'ambush', facing: Math.PI / 2, kind: 'grunt', voice: 2 },
   { id: 'amb3', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'tommy' },
-  { id: 'amb4', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 5, gun: 'pistol' },
+  { id: 'amb4', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 5, gun: 'pistol', carries: 'slip' },
 ];
+/** They want him alive (spec 0031): who shouts what as they get out, and when (seconds after the doors). */
+const AMBUSH_BARKS = [
+  { id: 'amb1', text: 'Alive, he said! Take him alive!', at: 0.5 },
+  { id: 'amb3', text: "Don't kill him, you idiot!", at: 2.8 },
+] as const;
 const CAR_STOP_X = 97;
 const CAR_START_X = 130;
 const AMBUSH_SECONDS = 40;
@@ -580,6 +618,8 @@ export class Chapter1 {
   /** null → not started; 'arriving' → the car drives in; 'fight' → the four are out; 'over' → down or gone. */
   private ambush: null | 'arriving' | 'fight' | 'leaving' | 'over' = null;
   private ambushTime = 0;
+  /** How many of AMBUSH_BARKS have been shouted. */
+  private ambushBarks = 0;
   private car: THREE.Object3D | null = null;
   private carLight: THREE.SpotLight | null = null;
   private ended = false;
@@ -658,16 +698,17 @@ export class Chapter1 {
     }
     if (p.x > YARD_X + 1 && this.objective !== OBJECTIVES.yard && !this.found.has('manifest')) this.setObjective(OBJECTIVES.yard);
 
-    // The river gate stays shut to him until the yard has given up what it hides and the car has come and gone.
-    if (this.ambush !== 'over' && p.x > END + 0.8 && Math.abs(p.z) < 4) {
+    // The river gate stays shut to him until the yard has given up what it hides and the car has come and gone, and
+    // (spec 0031) until he has been where Hart went first: 305's notebook, or inside 309.
+    if (!this.riverOpen && p.x > END + 0.8 && Math.abs(p.z) < 4) {
       this.host.player.limitX(END + 0.8);
       this.riverHinted -= dt;
       if (this.riverHinted <= 0) {
         this.riverHinted = 8;
-        this.thought(this.ambush ? 'riverBusy' : 'riverNotYet');
+        this.thought(this.ambush === 'over' ? 'riverHotel' : this.ambush ? 'riverBusy' : 'riverNotYet');
       }
     }
-    if (this.ambush === 'over' && p.x > END + 3.5) this.end();
+    if (this.riverOpen && p.x > END + 3.5) this.end();
 
     this.updateAmbush(dt);
   }
@@ -891,7 +932,12 @@ export class Chapter1 {
       this.afterClue = () => this.startAmbush();
       this.look('manifest', CLUES['manifest']);
     });
-    add('river', S.riverGate, 2.5, () => (this.ambush === 'over' ? 'TAKE THE RIVER ROAD' : null), () => this.end());
+    add('river', S.riverGate, 2.5, () => (this.riverOpen ? 'TAKE THE RIVER ROAD' : null), () => this.end());
+    // The collection slip (spec 0031), dropped in the road if the man who had it got back in the car.
+    add('slip', SLIP_ROAD, 1.4, () => (this.seen.has('slipDropped') && !this.found.has('slip') ? 'A SLIP OF PAPER' : null), () => {
+      this.host.sounds.play(pick(SFX.pickup), 0.3);
+      this.look('slip', CLUES['slip']);
+    });
   }
 
   // ---------------------------------------------------------------- the rooms off the street (spec 0025)
@@ -912,12 +958,20 @@ export class Chapter1 {
       if (!this.seen.has('trapdoor')) return this.look('trapdoor', SIGHTS['trapdoor']);
       this.host.sounds.play(pick(DOORS), 0.3);
       this.host.enterRoom('tunnel');
+      if (this.objective === OBJECTIVES.room) this.setObjective(OBJECTIVES.docks); // the room found: on down the line
       if (!this.seen.has('inTunnel')) {
         this.seen.add('inTunnel');
         this.thought('tunnelIn');
       }
     });
     this.tunnelInteractables(add, sight);
+    // The trench gun on the rack (spec 0031): his shotgun, in the story.
+    add('gunRack', B.gunRack, 1.0, () => (this.host.owns('shotgun') ? null : 'TAKE THE TRENCH GUN'), () => {
+      this.host.sounds.play(pick(SFX.pickup), 0.5);
+      this.host.pocket({ kind: 'gun', amount: 1, weapon: 'shotgun' });
+      const prop = this.host.scene.getObjectByName('trenchGunProp'); // off the rack, if the room has one
+      if (prop) prop.visible = false;
+    });
     add('cash', B.cash, 1.0, () => (this.seen.has('cashTaken') ? null : 'TAKE THE CASH'), () => {
       this.seen.add('cashTaken');
       this.host.pocket({ kind: 'money', amount: 40 });
@@ -983,7 +1037,9 @@ export class Chapter1 {
       this.seen.add('dresserSearched');
       this.host.pocket({ kind: 'money', amount: 12 });
       this.host.emit({ type: 'note', text: '+$12' });
-      this.thought('dresser');
+      // Under the socks with the money, where he went (spec 0031): the card first, then the rent money.
+      this.afterClue = () => this.thought('dresser');
+      this.look('unionCard', SIGHTS['unionCard']);
     });
   }
 
@@ -1105,6 +1161,7 @@ export class Chapter1 {
         this.seen.add('in309');
         this.thought(this.seen.has('logBurnt') ? 'in309Late' : 'in309');
         if (this.before309 && (this.objective === OBJECTIVES.room309 || this.objective === OBJECTIVES.passKey)) this.setObjective(this.before309);
+        this.hotelLead(); // after the car, with 309 done: on to the river
       }
     });
     add('exit309', F.exit309, 0.8, () => 'BACK TO THE CORRIDOR', () => {
@@ -1182,7 +1239,7 @@ export class Chapter1 {
         {
           id: 'key',
           label: '"I\'ll need the key to three-oh-five."',
-          reply: [he("The hook's empty, sir. It's been empty since the cousins went up."), he("I didn't give it to them. I want you to know that.")],
+          reply: [he("The hook's been empty a week, sir. Since before the cousins. They didn't need a key."), he("I didn't give it to them. I want you to know that.")],
         },
         {
           id: 'shaking',
@@ -1191,7 +1248,7 @@ export class Chapter1 {
           reply: [
             he("Thirty-one years at this desk. Every morning the tone goes, and I go home, and I can't remember the walk."),
             he("Last week I found a key from this rack in my day coat. Three-oh-five. I don't know how it got there."),
-            me("Nobody remembers the day. Nobody's supposed to."),
+            me("Nobody remembers the day, friend. That's what the day is for."),
           ],
           then: () => this.host.addXp(XP.talk),
         },
@@ -1227,7 +1284,7 @@ export class Chapter1 {
           when: () => this.host.cash() >= 1,
           reply: [
             he('Thanks, mister.'),
-            he("Three nights ago I saw a lady on the fire escape out back. No shoes. Going down like she'd done it before."),
+            he("Three nights ago I saw a lady on the fire escape over the street. No shoes. Going down like she'd done it before."),
             me('She got out. Good girl.'),
           ],
           then: () => {
@@ -1314,7 +1371,7 @@ export class Chapter1 {
         {
           id: 'years',
           label: '"How long have you run this car?"',
-          reply: [he('Since nineteen eleven. Before the tone. I remember when the night had an end to it.'), me('Before the tone. Nobody remembers before the tone.')],
+          reply: [he('Since nineteen eleven. Before the tone. I remember when the night had an end to it.'), me('Before the tone. Sure. And I was a choirboy.')],
           then: () => this.host.addXp(XP.talk),
         },
       ],
@@ -1398,12 +1455,38 @@ export class Chapter1 {
     then?.();
   }
 
-  /** Where the office points him next: the key, Hart's room, then the docks (once he's seen Hart's board). */
+  /** Where the office points him next: the key, Hart's room, then the Riverside (once he's seen Hart's board). */
   private officeLead(): void {
     if (!OFFICE_LEADS.includes(this.objective)) return;
-    if (this.found.has('hartsBoard')) this.setObjective(OBJECTIVES.docks);
-    else if (this.seen.has('hartsKey')) this.setObjective(OBJECTIVES.hartsRoom);
+    if (this.found.has('hartsBoard')) {
+      this.setObjective(OBJECTIVES.riverside);
+      this.hotelLead(); // the hotel done first: straight on past it
+    } else if (this.seen.has('hartsKey')) this.setObjective(OBJECTIVES.hartsRoom);
     else if (this.seen.has('intruder')) this.setObjective(OBJECTIVES.hartsKey);
+  }
+
+  /**
+   * The turn (spec 0031): 309's telephone, the log or its ashes, or 305's notebook send him after the Eye's "room";
+   * if the car has already been, the river road. While 309's own objectives are up, it waits behind them. Also
+   * called on entering 309: with the car gone, that alone opens the river.
+   */
+  private hotelLead(): void {
+    if (this.riverOpen && HOTEL_LEADS.includes(this.objective)) return this.setObjective(OBJECTIVES.river);
+    if (!TURN_CLUES.some((id) => this.seen.has(id))) return;
+    const next = this.ambush === 'over' ? OBJECTIVES.river : OBJECTIVES.room;
+    if (this.objective === OBJECTIVES.passKey || this.objective === OBJECTIVES.room309) {
+      if (HOTEL_LEADS.includes(this.before309)) this.before309 = next;
+    } else if (HOTEL_LEADS.includes(this.objective)) this.setObjective(next);
+  }
+
+  /** The river road: the car has come and gone, and he has been where Hart went first (305's notebook, or 309). */
+  private get riverOpen(): boolean {
+    return this.ambush === 'over' && (this.found.has('notebook') || this.seen.has('in309'));
+  }
+
+  /** Clues found; with the log burnt, its ashes count for it (spec 0031). */
+  private get cluesFound(): number {
+    return this.found.size + (!this.found.has('watchLog') && this.seen.has('ashes') ? 1 : 0);
   }
 
   /** The Last Call: a peaceful place. The barman, the jukebox, Hart's stool, the phone, the cards. */
@@ -1460,7 +1543,7 @@ export class Chapter1 {
           label: '"Has Hart been in?"',
           reply: [
             he("Not since Tuesday. Sat on his stool, had his two, didn't finish the second. Kept looking at the door."),
-            he('Then a call came on the pay phone for him. He took it, and he went.'),
+            he('Then a call came on the pay phone for him. A woman. He took it, and he went.'),
             me("Hart doesn't leave a drink. Not for anybody."),
           ],
           then: () => this.host.addXp(XP.talk),
@@ -1589,7 +1672,7 @@ export class Chapter1 {
             {
               id: '305',
               label: '"Who\'s in room three-oh-five?"',
-              when: () => this.found.has('matchbook'),
+              when: () => this.found.has('register'),
               reply: [he('Keep walking.'), me('Too quick, and he never asked which room. He knows the number.')],
               then: () => this.host.addXp(XP.talk),
             },
@@ -1759,7 +1842,10 @@ export class Chapter1 {
     if (g.loot) return;
     const id = g.spec.carries;
     const clue = id && CLUES[id] && !this.found.has(id) ? { id, name: CLUES[id].title } : undefined;
-    g.loot = rollLoot(this.host.lootTable(g.enemy), { luck: this.host.luck(), takedown, clue });
+    const table = this.host.lootTable(g.enemy);
+    // A tommy man's Thompson and his drum, while Thomas has none of his own (spec 0031).
+    const gun = table === 'tommy' && !this.host.owns('thompson') ? 'thompson' : undefined;
+    g.loot = rollLoot(table, { luck: this.host.luck(), takedown, clue, gun });
   }
 
   /** E on a body: his pockets, on the evidence envelope. */
@@ -1778,6 +1864,8 @@ export class Chapter1 {
     g.loot.splice(i, 1);
     if (it.kind === 'clue' && it.id) this.takenClue = it.id;
     else this.host.pocket(it);
+    // One Thompson is all he needs (spec 0031): the other bodies' guns stay where they fell.
+    if (it.kind === 'gun') for (const o of this.guards.guards) if (o.loot) o.loot = o.loot.filter((x) => !(x.kind === 'gun' && x.weapon === it.weapon));
     this.host.sounds.play(pick(it.kind === 'money' ? SFX.coins : SFX.pickup), 0.55);
     if (g.loot.length) this.host.showLoot(lootView('SEARCHING: THE BODY', g.loot));
     else this.closeLoot();
@@ -1809,6 +1897,7 @@ export class Chapter1 {
       this.host.addXp(XP.clue);
     }
     this.seen.add(id);
+    if ((TURN_CLUES as readonly string[]).includes(id)) this.hotelLead();
     this.show(clue, room);
     // Paper in his hands, and Thomas reading it to himself.
     if (clue.picture) this.host.sounds.play(pick(SFX.paper), 0.5);
@@ -1876,7 +1965,8 @@ export class Chapter1 {
     this.ambush = 'arriving';
     this.ambushTime = 0;
     this.setObjective(OBJECTIVES.ambush);
-    this.thought('ambush');
+    // A pickup, not a hit: he can only know it once he has read 309 or the notebook ("he goes to the dock like Hart did").
+    this.thought(this.found.has('notebook') || this.seen.has('in309') ? 'ambush' : 'ambushEarly');
     void this.host.carModels.then((scene) => {
       if (this.ended || !scene) return;
       const car = this.blackCar(scene);
@@ -1944,6 +2034,13 @@ export class Chapter1 {
     const alive = men.filter((g) => g.alive);
     if (this.ambush === 'fight') {
       if (!alive.length) return this.ambushDone(true);
+      // Out of the car, shouting (spec 0031): they want him alive. A man already down says nothing.
+      const bark = AMBUSH_BARKS[this.ambushBarks];
+      if (bark && this.ambushTime >= bark.at) {
+        this.ambushBarks++;
+        const g = alive.find((m) => m.spec.id === bark.id);
+        if (g) this.guardSays(g, bark.text, true);
+      }
       if (this.ambushTime > AMBUSH_SECONDS) {
         this.ambush = 'leaving';
         this.ambushTime = 0;
@@ -1969,8 +2066,16 @@ export class Chapter1 {
       this.carLight?.dispose();
       this.car = null;
     }
-    this.setObjective(OBJECTIVES.river);
-    this.thought(allDown ? 'ambushDown' : 'ambushGone');
+    // The slip (spec 0031): on its man if he's down where Thomas can reach him, else left in the road.
+    const slipMan = this.guards.guards.find((g) => g.spec.carries === 'slip');
+    const onBody = !!slipMan && !slipMan.alive && slipMan.enemy.position.x < END + 2;
+    if (!this.found.has('slip') && !onBody) {
+      if (slipMan?.loot) slipMan.loot = slipMan.loot.filter((it) => it.id !== 'slip');
+      this.seen.add('slipDropped');
+    }
+    this.setObjective(this.riverOpen ? OBJECTIVES.river : OBJECTIVES.riverside);
+    if (allDown) this.thought(this.riverOpen ? 'ambushDown' : 'ambushDownHotel');
+    else this.thought(this.riverOpen ? 'ambushGone' : 'ambushGoneHotel');
   }
 
   // ---------------------------------------------------------------- the end
@@ -1982,7 +2087,7 @@ export class Chapter1 {
     if (this.spotted === 0) bonuses.push('GHOST: NEVER SEEN');
     if (this.takedowns >= 3) bonuses.push('SILENT HANDS: THREE TAKEDOWNS');
     if (this.guards.peace) bonuses.push('PEACEKEEPER: NO SHOTS ON THE STREET');
-    if (this.found.size >= Object.keys(CLUES).length) bonuses.push('DETECTIVE: EVERY CLUE');
+    if (this.cluesFound >= Object.keys(CLUES).length) bonuses.push('DETECTIVE: EVERY CLUE');
     // Each award pays XP, as VESPER's chapter awards do.
     if (bonuses.length) this.host.addXp(XP.award * bonuses.length);
     // The outro is read over the results.
@@ -1994,7 +2099,7 @@ export class Chapter1 {
       time: this.time,
       kills: this.kills,
       takedowns: this.takedowns,
-      clues: this.found.size,
+      clues: this.cluesFound,
       cluesTotal: Object.keys(CLUES).length,
       spotted: this.spotted,
       bonuses,

@@ -506,7 +506,8 @@ export class GuardSystem {
     g.fireCooldown = Math.max(g.fireCooldown, 0.7 + Math.random() * 0.6);
     if (wasCalm) {
       this.host.spotted(g);
-      this.host.bark(g, Math.random() < 0.5 ? 'There he is!' : 'Get him!');
+      // The car's men come with their own lines ("Alive, he said!", spec 0031 #11): no generic shout over them.
+      if (g.role !== 'ambush') this.host.bark(g, Math.random() < 0.5 ? 'There he is!' : 'Get him!');
     }
     if (!shout) return;
     for (const o of this.guards) {

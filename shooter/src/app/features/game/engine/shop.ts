@@ -44,6 +44,7 @@ export const MORELLI_LINES = {
       "Good choice. Don't tell your mother where you got it.",
       "That's not enough, Thomas. I don't run a charity.",
       'Be careful out there. Those men are not from the neighborhood.',
+      "Hart ordered this last week. Paid for. Said you'd be by.",
     ],
   },
 } as const;
@@ -52,6 +53,8 @@ export const MORELLI = {
   bought: MORELLI_LINES.morelli.lines[1],
   short: MORELLI_LINES.morelli.lines[2],
   bye: MORELLI_LINES.morelli.lines[3],
+  /** The story's first visit (spec 0031): Hart's silenced .32 across the counter, free. */
+  hartsOrder: MORELLI_LINES.morelli.lines[4],
 } as const;
 
 export interface ShopView {

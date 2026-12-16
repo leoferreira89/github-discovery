@@ -234,9 +234,10 @@ const SOUTH: readonly Slot[] = [
   alley(24, 27),
   // The taxi garage made way for the side street (spec 0019): a plain corner block in its place.
   bld(27, SIDE_STREET.x - SIDE_STREET.half - SIDE_STREET.walk, 5, 'stone'),
-  bld(48, 66, 6, 'darkBrick', ['ODEON', '#ffd36b'], { model: 'odeon' }),
+  // Inside the yard (spec 0031 #21): the Odeon and clinic models, re-signed when they load (map/resign.ts).
+  bld(48, 66, 6, 'darkBrick', ['ARCTIC ICE CO.', '#bfe6ff'], { model: 'odeon' }),
   alley(66, 69),
-  bld(69, 96, 4, 'redBrick', ['SAINT LUCAN CLINIC', '#ff5a4f'], { model: 'clinic' }),
+  bld(69, 96, 4, 'redBrick', ['DELANCEY FREIGHT · OFFICE', '#ffb46b'], { model: 'clinic' }),
 ];
 
 function rowBuildings(slots: readonly Slot[], side: -1 | 1): BuildingDef[] {

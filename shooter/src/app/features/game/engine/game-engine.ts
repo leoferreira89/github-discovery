@@ -60,7 +60,7 @@ import { composeWave, EnemyKind, pickSpawnPoint } from './waves';
 import { GunAudio } from './gun-audio';
 import { GunModels } from './gun-models';
 import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponSpec } from './weapon';
-import { Inventory, LootItem, LootTable, LootView, START_RESERVE } from './loot';
+import { Inventory, LootItem, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
 import type { TalkView } from './dialogue';
 
 interface Projectile {
@@ -354,7 +354,13 @@ export class GameEngine {
   private openShop(): void {
     this.shopOpen = true;
     this.sounds.play(pick(SFX.door), 0.4);
-    this.morelliSays(MORELLI.hello);
+    // The story's first visit (spec 0031): Hart's order, paid for, waiting for Thomas.
+    if (this.mode === 'story' && !this.arsenal.owns('silenced')) {
+      this.pocket({ kind: 'gun', amount: 1, weapon: 'silenced' });
+      this.morelliSays(MORELLI.hartsOrder);
+    } else {
+      this.morelliSays(MORELLI.hello);
+    }
     if (this.currentStatus !== 'reading') {
       this.setStatus('reading');
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -430,6 +436,10 @@ export class GameEngine {
     if (it.kind === 'money') this.inventory.money += it.amount;
     else if (it.kind === 'medkit') this.inventory.medkits += it.amount;
     else if (it.kind === 'ammo' && it.weapon) this.arsenal.addRounds(it.weapon, it.amount);
+    else if (it.kind === 'gun' && it.weapon && this.arsenal.grant(it.weapon)) {
+      // A gun of his own now (spec 0031): its key on the HUD lights up.
+      this.sink.event({ type: 'note', text: `${WEAPONS[it.weapon].name.toUpperCase()} · KEY ${WEAPON_ORDER.indexOf(it.weapon) + 1}` });
+    }
     this.pushSnapshot();
   }
 
@@ -657,6 +667,7 @@ export class GameEngine {
       lootTable: (e) => this.lootTable(e),
       luck: () => this.player.progress.attributes.luck,
       pocket: (it) => this.pocket(it),
+      owns: (weapon) => this.arsenal.owns(weapon),
       personHere: (name) => this.pedestrians.present(name),
       cash: () => this.inventory.money,
       spend: (dollars) => {
@@ -757,6 +768,8 @@ export class GameEngine {
     this.clearEntities();
     this.arena.lights.reset();
     this.arena.backroom.cashPile.visible = true;
+    const trenchGun = this.scene.getObjectByName('trenchGunProp'); // back on the rack (spec 0031)
+    if (trenchGun) trenchGun.visible = true;
     if (this.songOn) this.endSong();
     this.story?.dispose();
     this.story = null;
@@ -767,7 +780,8 @@ export class GameEngine {
     }
     this.player.reset();
     this.slowMo.reset();
-    this.arsenal.reset();
+    if (this.mode === 'story') this.arsenal.reset(STORY_GUNS, STORY_RESERVE);
+    else this.arsenal.reset();
     this.unarmed = this.mode === 'story';
     this.shopOpen = false;
     this.punchCooldown = 0;
@@ -991,6 +1005,7 @@ export class GameEngine {
     this.sink.snapshot({
       health: Math.ceil(this.player.health),
       weapon: this.unarmed ? 'fists' : this.arsenal.current.spec.id,
+      owned: this.arsenal.ownedIds(),
       magazineSize: this.arsenal.current.spec.magazineSize,
       ammo: this.arsenal.current.ammo,
       reloading: this.arsenal.current.reloading,
@@ -1024,12 +1039,15 @@ export class GameEngine {
     const firing = this.input.firing;
     const slot = this.input.consumeWeaponSelect();
     const cycle = this.input.consumeWeaponCycle();
-    // The slots in wheel order: the four guns, then bare hands.
-    let want: number | null = slot;
+    // The slots in wheel order: the four guns, then bare hands. A gun he doesn't have yet (spec 0031) is skipped.
+    const has = (i: number) => i === WEAPON_ORDER.length || this.arsenal.owns(WEAPON_ORDER[i]);
+    let want: number | null = slot !== null && has(slot) ? slot : null;
     if (want === null && cycle !== 0) {
       const n = WEAPON_ORDER.length + 1;
-      const at = this.unarmed ? WEAPON_ORDER.length : WEAPON_ORDER.indexOf(this.arsenal.current.spec.id);
-      want = (((at + Math.sign(cycle)) % n) + n) % n;
+      let at = this.unarmed ? WEAPON_ORDER.length : WEAPON_ORDER.indexOf(this.arsenal.current.spec.id);
+      do at = (((at + Math.sign(cycle)) % n) + n) % n;
+      while (!has(at));
+      want = at;
     }
     // The Last Call is a peaceful place (spec 0025): no gun, no fists. So is the Riverside's lobby (spec 0026).
     if (this.room === 'bar' || this.room === 'hotel') {
