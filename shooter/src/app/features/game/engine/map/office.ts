@@ -116,7 +116,8 @@ export function buildOffice(bag: ResourceBag): Room {
   // The west one is the way the man in the flat cap left (the office_intruder comic): smashed, its blinds torn down.
   for (const [wi, w] of WINDOWS.entries()) {
     const broken = wi === 0;
-    const win = k.window('n', w.from, w.to, 0.85, 2.85, k.std(0xd8ccb0, 0.6), { mullions: 1 });
+    const frame = k.std(0xd8ccb0, 0.6);
+    const win = k.window('n', w.from, w.to, 0.85, 2.85, frame, broken ? { mullions: 0, transom: false, glass: false } : { mullions: 1 });
     const blinds = k.onWall('n', (w.from + w.to) / 2);
     const slat = k.std(0xd8cca8, 0.7);
     const ww = w.to - w.from - 0.04;
@@ -125,31 +126,88 @@ export function buildOffice(bag: ResourceBag): Room {
       k.rod(blinds, k.std(0xe8e0c8, 0.8), 0.003, 0.9, w.to - w.from - 0.3 - (w.to - w.from) / 2, 1.9, 0.08).castShadow = false; // the cord
       continue;
     }
-    // Three slats left hanging off one cord, the rest on the floor below.
-    for (let i = 0; i < 3; i++) {
-      const sl = k.block(blinds, slat, ww * (1 - i * 0.2), 0.012, 0.06, -ww * i * 0.1, 2.8 - i * 0.09, 0.05);
-      sl.rotation.set(0.5, 0, -0.35 - i * 0.25);
+    // The blind torn down: its headrail still screwed up at the left end, ripped loose at the right and sagging; three
+    // slats left on the ladder tapes, bunched to the left, the lowest hanging off one tape. The rest on the floor below.
+    const cord = k.std(0xe8e0c8, 0.8);
+    const sag = 0.18;
+    const [rx, ry, rz] = [-ww / 2, 2.8, 0.06];
+    const rail = new THREE.Group();
+    rail.position.set(rx, ry, rz);
+    rail.rotation.z = -sag;
+    blinds.add(rail);
+    k.block(rail, slat, ww, 0.035, 0.05, ww / 2, -0.035, 0);
+    k.block(rail, frame, 0.03, 0.05, 0.06, 0.02, -0.04, 0); // the bracket that held
+    // The tapes hang plumb from two points along the rail.
+    const tapes = [0.3, 0.75].map((a) => ({ x: rx + a * Math.cos(sag), y: ry - 0.035 - a * Math.sin(sag) }));
+    const drops = [0.14, 0.23, 0.4];
+    tapes.forEach((t, j) => {
+      const len = drops[j === 0 ? 2 : 1] + 0.03;
+      k.rod(blinds, cord, 0.004, len, t.x, t.y - len, rz).castShadow = false;
+    });
+    const tilt = Math.atan2(tapes[1].y - tapes[0].y, tapes[1].x - tapes[0].x);
+    const mid = (tapes[0].x + tapes[1].x) / 2;
+    for (let i = 0; i < 2; i++) {
+      const sl = k.block(blinds, slat, 0.56, 0.012, 0.06, mid, (tapes[0].y + tapes[1].y) / 2 - drops[i], rz);
+      sl.rotation.set(0.5 - i * 0.35, 0.12 * (i + 1), tilt);
     }
+    // The lowest one hangs off the left tape alone, swung down.
+    const loose = new THREE.Group();
+    loose.position.set(tapes[0].x, tapes[0].y - drops[2], rz);
+    loose.rotation.set(0.2, 0.3, -1.1);
+    blinds.add(loose);
+    k.block(loose, slat, 0.5, 0.012, 0.06, 0.24, -0.006, 0);
     for (let i = 0; i < 6; i++) {
       const sl = k.block(blinds, slat, ww * (0.5 + Math.random() * 0.5), 0.012, 0.06, (Math.random() - 0.5) * 0.6, 0.004, 0.35 + Math.random() * 0.5);
       sl.rotation.y = (Math.random() - 0.5) * 0.8;
       sl.castShadow = false;
     }
-    // The pane: a hole punched through it, cracks running out to the frame.
-    const crackTex = bag.track(crackedGlassTexture());
-    const cracks = new THREE.Mesh(
-      bag.track(new THREE.PlaneGeometry(w.to - w.from, 2.0)),
-      bag.track(new THREE.MeshBasicMaterial({ map: crackTex, transparent: true, depthWrite: false, fog: false })),
-    );
-    cracks.position.set(0, 1.85, -0.11);
-    win.add(cracks);
-    // Glass on the sill and the floor, glinting.
-    const shard = k.std(0xcfe4ff, 0.05, 0.2, { transparent: true, opacity: 0.55 });
-    for (let i = 0; i < 26; i++) {
-      const onSill = i < 6;
-      const sx = (Math.random() - 0.5) * (onSill ? ww : ww + 0.8);
-      const sz = onSill ? -0.02 : 0.25 + Math.random() * 0.9;
-      const sh = k.block(blinds, shard, 0.03 + Math.random() * 0.09, 0.004, 0.02 + Math.random() * 0.06, sx, onSill ? 0.83 : 0.003, sz);
+    // He went through it: the pane gone but for jagged teeth round the frame (one mesh), the night and the rain straight
+    // through the middle.
+    const shard = k.std(0xcfe4ff, 0.05, 0.2, { transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+    const hx = (w.to - w.from) / 2;
+    const [y0, y1] = [0.85, 2.85];
+    // Each tooth: two points on the frame's inner edge and the tip it broke off at.
+    const teeth: [number, number, number, number, number, number][] = [
+      [-hx, 0.9, -hx, 1.35, -hx + 0.22, 1.08], // left edge
+      [-hx, 1.4, -hx, 2.0, -hx + 0.12, 1.75],
+      [-hx, 2.25, -hx, y1, -hx + 0.38, 2.6],
+      [hx, y0, hx, 1.25, hx - 0.3, 0.98], // right edge
+      [hx, 1.6, hx, 2.3, hx - 0.15, 1.92],
+      [-hx, y0, -0.3, y0, -hx + 0.18, 1.28], // the sill, the lower corners
+      [0.12, y0, 0.62, y0, 0.36, 1.06],
+      [0.62, y0, hx, y0, hx - 0.06, 1.12],
+      [-hx, y1, -0.2, y1, -hx + 0.3, 2.42], // the head
+      [0.3, y1, hx, y1, hx - 0.12, 2.32],
+      [-0.1, y1, 0.3, y1, 0.06, 2.66],
+    ];
+    const pos: number[] = [];
+    teeth.forEach(([ax, ay, bx, by, tx, ty], i) => pos.push(ax, ay, -0.12, bx, by, -0.12, tx, ty, -0.12 + (i % 3) * 0.004));
+    const teethGeo = bag.track(new THREE.BufferGeometry());
+    teethGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    teethGeo.computeVertexNormals();
+    const glassTeeth = new THREE.Mesh(teethGeo, shard);
+    glassTeeth.renderOrder = 1;
+    win.add(glassTeeth);
+    // The cross bars snapped: stubs at the sill and the head, splintered; the left end of the transom still in its
+    // mortise, the right half hanging off its end by a splinter.
+    const tY = y0 + (y1 - y0) * 0.55;
+    k.block(win, frame, 0.04, 0.34, 0.04, 0, y0, -0.1);
+    k.block(win, frame, 0.02, 0.09, 0.03, 0.008, y0 + 0.31, -0.1).rotation.z = -0.3;
+    k.block(win, frame, 0.04, 0.22, 0.04, 0, y1 - 0.22, -0.1);
+    k.block(win, frame, 0.018, 0.08, 0.03, -0.01, y1 - 0.28, -0.1).rotation.z = 0.35;
+    k.block(win, frame, 0.26, 0.04, 0.04, -hx + 0.13, tY, -0.1);
+    k.block(win, frame, 0.08, 0.018, 0.03, -hx + 0.29, tY + 0.012, -0.1).rotation.z = 0.25;
+    const hang = new THREE.Group();
+    hang.position.set(hx - 0.01, tY + 0.02, -0.1);
+    hang.rotation.z = 1.05;
+    win.add(hang);
+    k.block(hang, frame, 0.5, 0.04, 0.04, -0.25, -0.04, 0);
+    // A little of the glass fell in, on the sill and just under it; most of it is in the alley.
+    for (let i = 0; i < 12; i++) {
+      const onSill = i < 4;
+      const sx = (Math.random() - 0.5) * (onSill ? ww : ww * 0.8);
+      const sz = onSill ? 0.03 + (Math.random() - 0.5) * 0.08 : 0.12 + Math.random() * 0.4;
+      const sh = k.block(blinds, shard, 0.02 + Math.random() * 0.06, 0.004, 0.015 + Math.random() * 0.04, sx, onSill ? 0.861 : 0.003, sz);
       sh.rotation.y = Math.random() * Math.PI;
       sh.castShadow = false;
     }
@@ -407,53 +465,4 @@ function loadProps(slots: { name: PropName; at: THREE.Group }[], bag: ResourceBa
       })
       .catch(() => console.warn(`Office prop ${name} failed to load; keeping its stand-in.`));
   }
-}
-
-/** A pane he went through: a ragged hole, and cracks running out to the frame. */
-function crackedGlassTexture(): THREE.Texture {
-  const c = typeof document === 'undefined' ? null : document.createElement('canvas');
-  if (!c) return new THREE.Texture();
-  c.width = 256;
-  c.height = 300;
-  const g = c.getContext('2d');
-  if (!g) return new THREE.Texture();
-  const cx = 120;
-  const cy = 170;
-  // The hole: the night shows straight through (dark), its ragged edge catching the light.
-  g.beginPath();
-  for (let a = 0; a < Math.PI * 2; a += 0.35) {
-    const r = 34 + Math.random() * 30;
-    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r * 1.2);
-  }
-  g.closePath();
-  g.fillStyle = 'rgba(4, 6, 12, 0.3)';
-  g.fill();
-  g.strokeStyle = 'rgba(230, 240, 255, 0.85)';
-  g.lineWidth = 2;
-  g.stroke();
-  // Cracks, out to the edges, and rings around the hole.
-  g.lineWidth = 1.2;
-  for (let i = 0; i < 16; i++) {
-    let x = cx;
-    let y = cy;
-    const a = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let s = 0; s < 8; s++) {
-      x += Math.cos(a + (Math.random() - 0.5) * 0.6) * 24;
-      y += Math.sin(a + (Math.random() - 0.5) * 0.6) * 24;
-      g.lineTo(x, y);
-    }
-    g.strokeStyle = `rgba(220, 232, 255, ${0.35 + Math.random() * 0.4})`;
-    g.stroke();
-  }
-  for (const r of [70, 100]) {
-    g.beginPath();
-    for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.4) g.lineTo(cx + Math.cos(a) * (r + Math.random() * 10), cy + Math.sin(a) * (r + Math.random() * 10));
-    g.strokeStyle = 'rgba(220, 232, 255, 0.3)';
-    g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }

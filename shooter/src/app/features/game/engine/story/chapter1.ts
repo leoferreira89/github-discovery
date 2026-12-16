@@ -1567,6 +1567,18 @@ export class Chapter1 {
           },
         },
         {
+          // Points him to Hart's order at Morelli's (spec 0031 #19), until he's been.
+          id: 'gift',
+          label: '"Did Hart leave anything else?"',
+          when: () => this.seen.has('hartsKey') && !this.host.owns('silenced'),
+          reply: [
+            he("Only word. If his partner came asking, I was to send him to Morelli's. Said there's a present waiting for you there."),
+            me('Hart never bought me a present in his life.'),
+            he("Then I'd go and see what it is, mister."),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
           id: 'eye',
           label: '"The men out on the street. Whose are they?"',
           reply: [he("Nobody's, mister. That's what you say in here, and that's what I say.")],

@@ -299,9 +299,10 @@ export class RoomKit {
 
   /**
    * A window on a wall: the night outside (painted), rain on the glass, a frame. `y0`..`y1` high, `from`..`to` along
-   * the wall (room coordinates). The opening itself must be cut in the wall.
+   * the wall (room coordinates). The opening itself must be cut in the wall. `glass: false` leaves the pane out (a
+   * smashed window): the rain then falls past outside, beyond the reveal.
    */
-  window(side: Side, from: number, to: number, y0: number, y1: number, frame: THREE.Material, opts: { view?: THREE.Texture | null; mullions?: number; transom?: boolean } = {}): THREE.Group {
+  window(side: Side, from: number, to: number, y0: number, y1: number, frame: THREE.Material, opts: { view?: THREE.Texture | null; mullions?: number; transom?: boolean; glass?: boolean } = {}): THREE.Group {
     const mid = (from + to) / 2;
     const g = this.onWall(side, mid);
     const ww = Math.abs(to - from);
@@ -315,11 +316,12 @@ export class RoomKit {
     }
     const rain = this.bag.track(rainOnGlassTexture());
     rain.wrapS = rain.wrapT = THREE.RepeatWrapping;
+    const paned = opts.glass !== false;
     const glass = new THREE.Mesh(
-      this.bag.track(new THREE.PlaneGeometry(ww, wh)),
+      this.bag.track(new THREE.PlaneGeometry(paned ? ww : ww * 1.6, paned ? wh : wh * 1.3)),
       this.bag.track(new THREE.MeshBasicMaterial({ map: rain, transparent: true, opacity: 0.5, depthWrite: false, fog: false })),
     );
-    glass.position.set(0, (y0 + y1) / 2, -0.12);
+    glass.position.set(0, (y0 + y1) / 2, paned ? -0.12 : -0.6);
     g.add(glass);
     this.every((dt) => (rain.offset.y += dt * 0.12));
     // Reveal, frame, sill.
