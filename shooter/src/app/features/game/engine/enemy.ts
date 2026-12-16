@@ -130,20 +130,39 @@ export class Enemy {
   }
 }
 
-/** Checks for an unobstructed straight line on XZ between two points at a given height. */
-export function hasLineOfSight(from: THREE.Vector3, to: THREE.Vector3, boxes: readonly Aabb[]): boolean {
+/**
+ * Whether the segment from `from` to `to` passes through any box (the ends themselves, 5 cm each, don't count).
+ * An exact slab test: a thin partition can't slip between samples.
+ */
+export function segmentBlocked(from: THREE.Vector3, to: THREE.Vector3, boxes: readonly Aabb[]): boolean {
   const dx = to.x - from.x;
+  const dy = to.y - from.y;
   const dz = to.z - from.z;
-  const dist = Math.hypot(dx, dz);
-  const steps = Math.ceil(dist / 0.5);
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const x = from.x + dx * t;
-    const y = from.y + (to.y - from.y) * t;
-    const z = from.z + dz * t;
-    for (const b of boxes) {
-      if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ && y < b.maxY && y > b.minY) return false;
-    }
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-6) return false;
+  const e = Math.min(0.05 / len, 0.25);
+  for (const b of boxes) {
+    slabT0 = e;
+    slabT1 = 1 - e;
+    if (slab(from.x, dx, b.minX, b.maxX) && slab(from.z, dz, b.minZ, b.maxZ) && slab(from.y, dy, b.minY, b.maxY)) return true;
   }
-  return true;
+  return false;
+}
+
+let slabT0 = 0;
+let slabT1 = 1;
+/** Narrows [slabT0, slabT1] to where the segment is between lo and hi on one axis; false once it's empty. */
+function slab(o: number, d: number, lo: number, hi: number): boolean {
+  if (Math.abs(d) < 1e-9) return o > lo && o < hi;
+  let a = (lo - o) / d;
+  let c = (hi - o) / d;
+  if (a > c) [a, c] = [c, a];
+  if (a > slabT0) slabT0 = a;
+  if (c < slabT1) slabT1 = c;
+  return slabT0 < slabT1;
+}
+
+/** Checks for an unobstructed straight line between two points. */
+export function hasLineOfSight(from: THREE.Vector3, to: THREE.Vector3, boxes: readonly Aabb[]): boolean {
+  return !segmentBlocked(from, to, boxes);
 }

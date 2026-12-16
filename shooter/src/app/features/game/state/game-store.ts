@@ -74,6 +74,8 @@ export class GameStore implements GameSink {
   readonly shop = signal<ShopView | null>(null);
   /** An open conversation (spec 0017). */
   readonly talk = signal<TalkView | null>(null);
+  /** The comic-book cutscene playing over the paused street. */
+  readonly comic = signal<string | null>(null);
 
   readonly bestScore = signal(0);
   readonly healthPercent = computed(() => (this.health() / this.maxHealth()) * 100);
@@ -92,6 +94,7 @@ export class GameStore implements GameSink {
       this.loot.set(null);
       this.talk.set(null);
       this.shop.set(null);
+      this.comic.set(null);
     }
     if (status === 'gameover') this.bestScore.update((b) => Math.max(b, this.score()));
   }
@@ -174,6 +177,9 @@ export class GameStore implements GameSink {
         break;
       case 'talk':
         this.talk.set(e.talk);
+        break;
+      case 'comic':
+        this.comic.set(e.comic);
         break;
     }
   }

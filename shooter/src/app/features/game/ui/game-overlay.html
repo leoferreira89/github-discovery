@@ -5,6 +5,8 @@
     (spendSkill)="spendSkill.emit($event)"
     (closed)="store.caseFileOpen.set(false)"
   />
+} @else if (status === 'paused' && resumePrompt()) {
+  <button type="button" class="resume" (click)="playRequested.emit()">Click to resume</button>
 } @else if (status === 'paused' || status === 'gameover') {
   <div class="backdrop">
     <div class="panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">

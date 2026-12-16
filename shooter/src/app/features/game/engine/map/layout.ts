@@ -346,10 +346,10 @@ export const PROPS: readonly PropDef[] = [
   { kind: 'car', x: -36, z: -5.6, turn: 1, variant: 2 },
   { kind: 'car', x: 24, z: -5.6, turn: 1, variant: 3 },
   { kind: 'car', x: 66, z: -5.6, turn: 1, variant: 1 },
-  { kind: 'car', x: -56, z: 5.6, turn: 3, variant: 1 },
+  { kind: 'car', x: -56, z: 5.6, turn: 3, variant: 4 },
   { kind: 'car', x: -6, z: 5.6, turn: 3, variant: 0 },
   { kind: 'car', x: 30, z: 5.6, turn: 3, variant: 2 }, // clear of the side street (spec 0019)
-  { kind: 'car', x: 14, z: 0, turn: 1, variant: 2 }, // abandoned mid-road
+  { kind: 'car', x: 14, z: 0, turn: 1, variant: 5 }, // abandoned mid-road, wheels stolen (WRECK_VARIANT)
   // Road cover, down the centre line so the traffic can get by on both lanes (spec 0019).
   { kind: 'barricade', x: -46, z: 0 },
   { kind: 'barricade', x: 34, z: 0 },

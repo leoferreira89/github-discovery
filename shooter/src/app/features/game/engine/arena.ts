@@ -28,11 +28,17 @@ import {
   SUBWAY,
 } from './map/layout';
 import { buildSubwayEntrance } from './map/subway';
-import { buildOffice, officeBoxes } from './map/office';
+import { buildOffice } from './map/office';
 import { LightSet, lightHitbox, ShootableLight } from './map/lights';
 import { Backroom, buildBackroom } from './map/rooms/backroom';
-import { buildBar } from './map/rooms/bar';
+import { Bar, buildBar } from './map/rooms/bar';
 import { buildFlat } from './map/rooms/flat';
+import { buildFlat2 } from './map/rooms/flat2';
+import { buildHall } from './map/rooms/hall';
+import { buildHartsRoom } from './map/rooms/harts-room';
+import { buildShaft } from './map/rooms/shaft';
+import { buildHotel, Hotel } from './map/rooms/hotel';
+import { buildHotelFloor } from './map/rooms/hotel-floor';
 import { buildTunnel, buildYardHatch } from './map/rooms/tunnel';
 import type { RoomId } from './map/rooms';
 import type { Room } from './map/rooms/room-kit';
@@ -40,6 +46,8 @@ import { Lamp, PropFactory } from './map/props';
 import { Rain } from './map/rain';
 import { createRoad } from './map/road';
 import { addStoryDressing } from './map/story-dressing';
+import { addStreetDogs, type StreetDogs } from './map/street-dogs';
+import { FireLadder } from './map/fire-ladder';
 import { asphaltTexture, chainLinkTexture, sidewalkTexture } from './map/textures';
 
 export interface Arena {
@@ -61,10 +69,17 @@ export interface Arena {
    * (null): the sky light, the moon and the rain off, that room's lamps on and the room shown.
    */
   setRoom(room: RoomId | null): void;
+  /** The Tenement's drop ladder, up the east fire escape to the flat. */
+  fireLadder: FireLadder;
   /** The Eye's back room (for its card table's cash). */
   backroom: Backroom;
+  /** The Last Call (for its jukebox). */
+  bar: Bar;
+  hotel: Hotel;
   /** Lamps a bullet can put out (spec 0025), the street's and the rooms'; and whether a spot is in their light. */
   lights: LightSet;
+  /** The two dogs by the diner's doorway: the engine moves them, with everyone on foot to keep clear of. */
+  dogs: StreetDogs;
   /** Per-frame ambience: rain follows `focus`, a lamp flickers, the train runs. */
   update(dt: number, focus: THREE.Vector3): void;
   dispose(): void;
@@ -171,6 +186,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   addStoryDressing(group, bag, link);
+  const dogs = addStreetDogs(group, bag, SIDEWALK_Y);
+  const fireLadder = new FireLadder(bag);
+  group.add(fireLadder.group);
 
   const factory = new PropFactory(bag);
   const lamps: Lamp[] = [...LAMPS, ...AVENUE_LAMPS].map((l) => factory.lamp(group, l.x, l.z));
@@ -233,7 +251,20 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   group.add(office.group);
   // The rooms off the street (spec 0025), each far off on its own, shown only while he's in it.
   const backroom = buildBackroom(bag);
-  const rooms: Record<Exclude<RoomId, 'office'>, Room> = { bar: buildBar(bag), backroom, flat: buildFlat(bag), tunnel: buildTunnel(bag) };
+  const bar = buildBar(bag);
+  const hotel = buildHotel(bag);
+  const rooms: Record<Exclude<RoomId, 'office'>, Room> = {
+    bar,
+    backroom,
+    flat: buildFlat(bag),
+    tunnel: buildTunnel(bag),
+    hotel,
+    hotel3: buildHotelFloor(bag),
+    shaft: buildShaft(bag),
+    flat2: buildFlat2(bag),
+    hall: buildHall(bag),
+    hartsRoom: buildHartsRoom(bag),
+  };
   // Where the tunnel comes up: the hatch in the Eye's yard (spec 0025).
   const hatch = buildYardHatch(bag);
   group.add(hatch.group);
@@ -242,7 +273,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     group.add(r.group);
     for (const s of r.shootable) lights.add(s.light);
   }
-  const boxes = [...collisionBoxes(), ...officeBoxes(), ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
+  const boxes = [...collisionBoxes(), ...office.boxes, ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
   const proxyMat = bag.track(new THREE.MeshBasicMaterial());
   const colliders: THREE.Object3D[] = [ground, ...office.colliders, ...lightHitboxes, ...roomList.flatMap((r) => r.colliders)];
   for (const b of collisionBoxes()) {
@@ -326,6 +357,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   return {
+    dogs,
     group,
     carModels,
     boxes,
@@ -334,11 +366,14 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     spawnPoints: SPAWN_POINTS,
     lights,
     trainCentre: () => ({ x: train.position.x + ((TRAIN.cars - 1) * (TRAIN.carLength + TRAIN.gap)) / 2, z: train.position.z }),
+    fireLadder,
     backroom,
+    bar,
+    hotel,
     setRoom: (room) => {
       const on = room !== null;
       // The street's sky light, dimmer inside; the back room is darker still (its bulbs are what light it).
-      hemi.intensity = !on ? 1.25 : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : 0.35;
+      hemi.intensity = !on ? 1.25 : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : 0.35;
       moonLight.intensity = on ? 0 : 1.25;
       rain.mesh.visible = !on;
       (scene.fog as THREE.FogExp2).density = on ? 0.03 : 0.016;
@@ -348,6 +383,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     update: (dt, focus) => {
       rain.update(dt, focus);
       office.update(dt);
+      fireLadder.update(dt);
       for (const r of roomList) r.update(dt);
       subway.update(dt);
       train.position.x += TRAIN.speed * dt;

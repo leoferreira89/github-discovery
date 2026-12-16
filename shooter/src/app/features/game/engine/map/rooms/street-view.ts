@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import { ResourceBag } from '../kit';
-import { grime, paint, RoomKit } from './room-kit';
+import { grime, paint, RoomKit, Side } from './room-kit';
+
+/** Where the view is built: which wall it's outside, how high the room is over the street, what's in it. */
+export interface StreetViewOptions {
+  /** The wall the windows are in (default 'n'); `wall` is then its room z (n/s) or room x (e/w). */
+  side?: Side;
+  /** How far the room's floor is above the street (an upper floor looks down on it). */
+  below?: number;
+  /** Our own pink neon on the sidewalk under the windows (the bar's). */
+  neon?: boolean;
+  /** The road's width; a narrow one reads as a side street. */
+  road?: number;
+}
 
 /**
  * What a room's street windows look out on (spec 0025): a cheap slice of Delancey Street built outside the north wall,
@@ -8,15 +20,23 @@ import { grime, paint, RoomKit } from './room-kit';
  * going by now and then, the far sidewalk with a lamp, and the row of buildings across the street with lit windows,
  * all in the rain. Nothing in it is solid or lit by the scene: it is lit by its own glow, so it costs next to nothing.
  */
-export function buildStreetView(k: RoomKit, bag: ResourceBag, wall: number, from: number, to: number): void {
+export function buildStreetView(k: RoomKit, bag: ResourceBag, wall: number, from: number, to: number, opts: StreetViewOptions = {}): void {
+  const side = opts.side ?? 'n';
   const g = new THREE.Group();
-  g.position.z = wall;
+  // The view is built looking out along its own -z, x along the wall: turn it to face out of the right wall.
+  const rot = { n: 0, s: Math.PI, e: -Math.PI / 2, w: Math.PI / 2 }[side];
+  g.rotation.y = rot;
+  if (side === 'n' || side === 's') g.position.z = wall;
+  else g.position.x = wall;
+  g.position.y = -(opts.below ?? 0);
   k.group.add(g);
+  // `from`/`to` in the view's own x (flipped on the s and w walls).
+  if (side === 's' || side === 'w') [from, to] = [-to, -from];
   const len = to - from + 24;
   const cx = (from + to) / 2;
   // Distances out from the wall (towards -z): the sidewalk to the curb, the road, the far sidewalk, the far fronts.
   const CURB = 4;
-  const ROAD = 14;
+  const ROAD = opts.road ?? 14;
   const FAR = CURB + ROAD + 4;
 
   // ------------------------------------------------------------ the ground: sidewalks, curbs, the wet road
@@ -177,7 +197,8 @@ export function buildStreetView(k: RoomKit, bag: ResourceBag, wall: number, from
       c.fillRect(0, 0, 128, 128);
     }),
   );
-  flat(bag.track(new THREE.MeshBasicMaterial({ map: pinkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 8, 4, from + 3, 0.15, -1.4);
+  if (opts.neon !== false)
+    flat(bag.track(new THREE.MeshBasicMaterial({ map: pinkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })), 8, 4, from + 3, 0.15, -1.4);
 
   // ------------------------------------------------------------ a hydrant, a mailbox, a parked car
   const red = bag.track(new THREE.MeshLambertMaterial({ color: 0x6a1a14, emissive: 0x1a0504 }));

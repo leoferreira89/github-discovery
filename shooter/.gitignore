@@ -42,3 +42,15 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Music takes for listening (tools/audio/gen_jukebox.py): only the chosen ones ship, in public/audio/music
+/tools/audio/takes/
+
+# Working files that the build scripts regenerate (left out to keep the repo small): Hunyuan's intermediate meshes,
+# preview renders, the Mixamo exports, the dog rigs' previews and an old backup.
+/tools/blender/images/hunyuan/
+/tools/blender/images/office/preview/
+/tools/blender/images/backup_before_mixamo_npcs/
+/tools/blender/images/dogs/jack_v1/
+/tools/blender/images/dogs/quaternius/prev*/
+/tools/mocap/mixamo/

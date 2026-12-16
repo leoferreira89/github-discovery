@@ -25,6 +25,25 @@ $red: rgb(184 20 20);
   }
 }
 
+.resume {
+  position: absolute;
+  inset: 0;
+  padding-bottom: 12vh;
+  border: 0;
+  background: transparent;
+  color: $lit;
+  font-family: $serif;
+  font-size: clamp(1rem, 2.6vh, 1.6rem);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-shadow: 0 0 0.6em rgb(0 0 0 / 90%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 .panel {
   position: absolute;
   left: 6.25vw;

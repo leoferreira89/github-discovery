@@ -16,7 +16,60 @@ export const STORY_SPOTS = {
   newsStand: { x: -2, z: -10.2 },
   yardSign: { x: YARD_X, z: -YARD_GATE_HALF },
   riverGate: { x: END + 0.5, z: 0 },
+  /** The diner's doorway, where the man sits (PED_SPOTS' vagrant). */
+  vagrantDoor: { x: -33.5, z: FRONT },
 } as const;
+
+/** What the man in the doorway has to say about the mornings, in marker on cardboard. */
+const VAGRANT_SIGNS: readonly { lines: string[]; w: number; h: number; dx: number; tilt: number; turn: number }[] = [
+  { lines: ['THE RAIN', 'IS TO KEEP', 'YOU INDOORS'], w: 0.56, h: 0.42, dx: 0.95, tilt: 0.22, turn: -0.12 },
+  { lines: ['SPARE A DIME', "AND I'LL TELL", 'YOU THE TRUTH!'], w: 0.7, h: 0.52, dx: -1.0, tilt: 0.18, turn: 0.15 },
+];
+
+const MARKER = '"Segoe Print", "Bradley Hand", "Comic Sans MS", cursive';
+
+/** A torn piece of box: brown, corrugated, water-stained, the words in uneven black capitals. */
+function drawCardboard(ctx: CanvasRenderingContext2D, w: number, h: number, lines: readonly string[], seed: number): void {
+  let r = seed;
+  const rnd = (): number => (r = (r * 16807) % 2147483647) / 2147483647;
+  ctx.fillStyle = '#9a7650';
+  ctx.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 9) {
+    ctx.fillStyle = `rgba(60, 40, 20, ${0.05 + rnd() * 0.05})`;
+    ctx.fillRect(x, 0, 3, h);
+  }
+  for (let i = 0; i < 6; i++) {
+    const cx = rnd() * w;
+    const cy = rnd() * h;
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 40 + rnd() * 90);
+    g.addColorStop(0, 'rgba(55, 35, 15, 0.35)');
+    g.addColorStop(1, 'rgba(55, 35, 15, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.strokeStyle = 'rgba(40, 25, 10, 0.5)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+  ctx.font = `bold 100px ${MARKER}`;
+  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const size = Math.min((h * 0.8) / lines.length, (100 * w * 0.82) / widest);
+  ctx.fillStyle = '#141210';
+  ctx.textBaseline = 'middle';
+  lines.forEach((line, li) => {
+    const y = (h - size * lines.length) / 2 + size * (li + 0.5) + (rnd() - 0.5) * 6;
+    ctx.font = `bold ${size}px ${MARKER}`;
+    let x = (w - ctx.measureText(line).width) / 2 + (rnd() - 0.5) * 14;
+    for (const ch of line) {
+      ctx.save();
+      ctx.translate(x, y + (rnd() - 0.5) * 5);
+      ctx.rotate((rnd() - 0.5) * 0.12);
+      ctx.font = `bold ${size * (0.92 + rnd() * 0.16)}px ${MARKER}`;
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      x += ctx.measureText(ch).width;
+    }
+  });
+}
 
 function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -152,4 +205,23 @@ export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink
       place(group, eyeGeo, eyeMat, p.x + s * 0.62, 1.2, p.z, { ry: s * (Math.PI / 2), sx: 0.8, sy: 0.8, shadow: false, receive: false });
     }
   }
+
+  // The man in the doorway's signs, leaning on the wall either side of him.
+  const board = bag.track(new THREE.MeshStandardMaterial({ color: 0x7a5c3c, roughness: 0.95 }));
+  const door = STORY_SPOTS.vagrantDoor;
+  VAGRANT_SIGNS.forEach((sign, i) => {
+    const words = bag.track(
+      canvasTexture(512, Math.round((512 * sign.h) / sign.w), (ctx) =>
+        drawCardboard(ctx, ctx.canvas.width, ctx.canvas.height, sign.lines, 7919 * (i + 1)),
+      ),
+    );
+    const face = bag.track(new THREE.MeshStandardMaterial({ map: words, roughness: 0.95 }));
+    // Box faces: +x, -x, +y, -y, +z (the words, turned to the street), -z.
+    const geo = bag.track(new THREE.BoxGeometry(sign.w, sign.h, 0.006));
+    const lean = (sign.h / 2) * Math.sin(sign.tilt);
+    place(group, geo, [board, board, board, board, face, board], door.x + sign.dx, (sign.h / 2) * Math.cos(sign.tilt), door.z - 0.06 - lean, {
+      rx: sign.tilt,
+      ry: Math.PI + sign.turn,
+    });
+  });
 }

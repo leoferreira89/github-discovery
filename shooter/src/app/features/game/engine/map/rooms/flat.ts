@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import { grime, paint, Room, RoomKit } from './room-kit';
+import { buildShaftView } from './shaft';
+import { buildStreetView } from './street-view';
 
 /**
  * A flat in the Tenement (spec 0025), second floor, in through the window off the fire escape. Two rooms, the way these
@@ -34,6 +36,8 @@ const Wst = -W / 2;
 const PART_X = 1.2;
 const DOORWAY = { from: 1.2, to: 2.15 };
 const ESCAPE = { from: -2.4, to: -1.2 };
+/** The bedroom window onto the air shaft, the plank across it to 2B (rooms/shaft.ts). */
+const SHAFT_WIN = { from: -3.05, to: -2.15, y0: 0.75, y1: 2.1 };
 
 const at = (x: number, z: number) => ({ x: FLAT_ORIGIN.x + x, z: FLAT_ORIGIN.z + z });
 
@@ -46,6 +50,9 @@ export const FLAT_SPOTS = {
   frontDoor: at(-0.4, 3.0),
   dresser: at(1.95, -1.8),
   wardrobe: at(3.95, 2.5),
+  shaftWindow: at(E - 0.4, (SHAFT_WIN.from + SHAFT_WIN.to) / 2),
+  /** Back in over the sill from the plank. */
+  fromShaft: { ...at(E - 0.8, (SHAFT_WIN.from + SHAFT_WIN.to) / 2), yaw: Math.PI / 2 },
 } as const;
 
 export function buildFlat(bag: ResourceBag): Room {
@@ -104,7 +111,7 @@ export function buildFlat(bag: ResourceBag): Room {
   k.wall('n', paper, [{ ...ESCAPE, y0: 0.55, y1: 2.15 }, BED_WIN], skirting);
   k.wall('s', paper, [], skirting);
   k.wall('w', paper, [], skirting);
-  k.wall('e', paper, [], skirting);
+  k.wall('e', paper, [SHAFT_WIN], skirting);
   // The partition, papered the same, with its doorway.
   k.partition(PART_X, N, PART_X, S, 0.12, paper, [{ ...DOORWAY, y1: 2.05 }]);
   k.block(g, darkWood, 0.18, 0.08, DOORWAY.to - DOORWAY.from + 0.16, PART_X, 2.05, (DOORWAY.from + DOORWAY.to) / 2); // its head
@@ -132,7 +139,12 @@ export function buildFlat(bag: ResourceBag): Room {
   const win = k.window('n', ESCAPE.from, ESCAPE.to, 0.55, 2.15, k.std(0xe0d8c4, 0.6), { view: bag.track(escView), mullions: 0, transom: false });
   k.block(win, k.std(0xe0d8c4, 0.6), 1.2, 0.06, 0.05, 0, 2.15 - 0.06, 0.06); // the raised sash at the top
   k.block(win, k.std(0xe0d8c4, 0.6), 1.2, 0.06, 0.05, 0, 1.38, 0.0);
-  k.window('n', BED_WIN.from, BED_WIN.to, BED_WIN.y0, BED_WIN.y1, k.std(0xe0d8c4, 0.6), { mullions: 0 });
+  k.window('n', BED_WIN.from, BED_WIN.to, BED_WIN.y0, BED_WIN.y1, k.std(0xe0d8c4, 0.6), { mullions: 0, view: null });
+  // The shaft window in the bedroom, its sash up: the plank on the sill, 2B lit across the way.
+  const shaftWin = k.window('e', SHAFT_WIN.from, SHAFT_WIN.to, SHAFT_WIN.y0, SHAFT_WIN.y1, k.std(0xe0d8c4, 0.6), { view: null, mullions: 0, transom: false });
+  k.block(shaftWin, k.std(0xe0d8c4, 0.6), SHAFT_WIN.to - SHAFT_WIN.from, 0.06, 0.05, 0, SHAFT_WIN.y1 - 0.06, 0.06);
+  buildShaftView(k, 'e', (SHAFT_WIN.from + SHAFT_WIN.to) / 2, SHAFT_WIN.y0 + 0.02, 0.9, 1.35);
+  buildStreetView(k, bag, N - 0.12, BED_WIN.from, BED_WIN.to, { below: 4.2, neon: false }); // Delancey, a floor down
   // A curtain on a wire over the bedroom window, half drawn.
   k.block(g, k.std(0x8a7a5a, 0.95), 0.5, 1.4, 0.03, BED_WIN.from + 0.25, 0.8, N + 0.08);
   // The front door to the stairs: the chain is on, from inside.

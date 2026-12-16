@@ -3,13 +3,16 @@ import { createArena, Arena } from './arena';
 import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
 import { Effects } from './effects';
-import { Enemy, hasLineOfSight } from './enemy';
+import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
 import { ChapterResults, ClueView, GameMode, GameSink, GameStatus, RoomView } from './game-events';
 import { NoirPost } from './noir-post';
-import { BEDS, pick, SFX } from './sfx';
+import { BAR_SFX, BAR_SFX_LEVEL, BEDS, pick, SFX, DOG_BARK, DOG_BARK_LEVEL } from './sfx';
 import { SoundBank } from './sound-bank';
 import { RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
-import { BAR_PEOPLE } from './map/rooms/bar';
+import { LADDER_CLIMB } from './map/fire-ladder';
+import { BAR_PEOPLE, BAR_SPOTS, RoomPerson } from './map/rooms/bar';
+import { HOTEL_PEOPLE } from './map/rooms/hotel';
+import { HOTEL_FLOOR_PEOPLE } from './map/rooms/hotel-floor';
 import { RoomPeople } from './map/rooms/room-people';
 import type { ShootableLight } from './map/lights';
 import { STORY_SPOTS } from './map/story-dressing';
@@ -113,11 +116,15 @@ export class GameEngine {
   /** The street's people (spec 0020), story mode only. */
   readonly pedestrians: Pedestrians;
   /** The Last Call's regulars (spec 0025), once the street's figures have loaded. */
-  private barPeople: RoomPeople | null = null;
+  /** The people who stay in the rooms (spec 0025, spec 0026), by room. */
+  private readonly roomPeople = new Map<RoomId, RoomPeople>();
   private readonly pedObstacles: { x: number; z: number }[] = [];
+  /** Everyone on foot, for the street dogs to keep clear of. */
+  private readonly dogPeople: { x: number; z: number }[] = [];
   private boundaryCooldown = 0;
   private lastBoundaryLine = '';
   private projectiles: Projectile[] = [];
+  private readonly tmpPrev = new THREE.Vector3();
   private spawnQueue: EnemyKind[] = [];
   private spawnTimer = 0;
   private waveTimer = 1;
@@ -167,6 +174,8 @@ export class GameEngine {
   private punchLands = -1;
   private fistHeld = false;
   private whistleCooldown = 0;
+  /** A song on the Last Call's jukebox. */
+  private songOn = false;
   /** Seconds before he'd say again that he won't draw in the bar. */
   private peaceSaid = 0;
   private stepNoise = 0;
@@ -184,6 +193,9 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.15;
 
     this.arena = createArena(this.scene, this.renderer);
+    this.arena.dogs.onBark = (dog, x, z) => {
+      if (!this.indoors) this.sounds.playAt(pick(DOG_BARK[dog] ?? []), x, z, DOG_BARK_LEVEL[dog] ?? 0.6, 40, 0.08);
+    };
     this.traffic = new Traffic(this.scene, this.arena.carModels);
     this.pedestrians = new Pedestrians(this.scene);
     // What the street says out loud (spec 0023): from where they stand, subtitled when it's the one that matters.
@@ -200,8 +212,18 @@ export class GameEngine {
     void this.thugs.load(this.renderer);
     void this.pedestrians.load(this.renderer).then(() => {
       if (this.disposed) return;
-      this.barPeople = new RoomPeople(this.scene, this.pedestrians, BAR_PEOPLE);
-      this.barPeople.show(this.room === 'bar');
+      const casts: [RoomId, readonly RoomPerson[]][] = [
+        ['bar', BAR_PEOPLE],
+        ['hotel', HOTEL_PEOPLE],
+        ['hotel3', HOTEL_FLOOR_PEOPLE],
+      ];
+      for (const [id, cast] of casts) {
+        const people = new RoomPeople(this.scene, this.pedestrians, cast, (cue, x, z) => {
+          if (this.room === id) this.sounds.playAt(pick(BAR_SFX[cue]), x, z, BAR_SFX_LEVEL[cue], 14, 0.06);
+        });
+        people.show(this.room === id);
+        this.roomPeople.set(id, people);
+      }
     });
     void this.gunModels.load();
     for (const { root } of this.arena.looseProps) root.traverse((o) => o instanceof THREE.Mesh && this.looseMeshes.push(o));
@@ -297,6 +319,22 @@ export class GameEngine {
   closeTalk(pause = false): void {
     this.pauseOnClose = pause;
     this.story?.closeTalk();
+  }
+
+  /** Chapter → engine: a comic-book cutscene over the paused street. */
+  private showComic(id: string): void {
+    this.sink.event({ type: 'comic', comic: id });
+    if (this.currentStatus !== 'reading') {
+      this.setStatus('reading');
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    }
+  }
+
+  /** The comic is over; `pause` as for closeClue. */
+  comicDone(pause = false): void {
+    this.pauseOnClose = pause;
+    this.sink.event({ type: 'comic', comic: null });
+    this.story?.comicDone();
   }
 
   /** Chapter → engine: the talk over the paused street, or over (the chapter then goes back to the street). */
@@ -446,11 +484,17 @@ export class GameEngine {
     const was = this.room;
     this.room = room;
     this.arena.setRoom(room);
-    this.barPeople?.show(room === 'bar');
+    for (const [id, people] of this.roomPeople) people.show(room === id);
     const spot = at ?? (room ? ROOM_DOORS[room].arrive : was ? ROOM_DOORS[was].out : ROOM_DOORS.office.out);
-    if (room === 'bar' && !this.unarmed) this.holster();
+    if ((room === 'bar' || room === 'hotel') && !this.unarmed) this.holster();
     this.player.teleport(spot.x, spot.z);
     this.tps.yaw = spot.yaw;
+    if (was === 'flat' && room === null && !at) {
+      // Out of the flat's window: onto the fire escape ladder at the landing, to climb down (or back up and in).
+      const C = LADDER_CLIMB;
+      this.player.startClimb(C.x, C.z, C.facing, C.top, () => this.setRoom('flat'), C.top - 0.05);
+      this.tps.yaw = C.view;
+    }
     this.tps.pitch = -0.12;
     this.stepFrom.set(spot.x, spot.z); // not a footstep's worth of walking
     this.input.consumeInteract();
@@ -493,7 +537,13 @@ export class GameEngine {
     if (this.story?.guards.awareness() === 'combat') this.pedestrians.panic();
     this.pedObstacles.length = 0;
     for (const e of this.enemies) if (e.alive) this.pedObstacles.push(e.position);
-    this.barPeople?.update(dt);
+    // The dogs keep clear of everyone on foot, and people stop for the dogs.
+    this.dogPeople.length = 0;
+    this.dogPeople.push(this.player.position, ...this.pedObstacles);
+    if (!this.indoors) this.pedestrians.everyone(this.dogPeople);
+    this.arena.dogs.update(dt, this.dogPeople);
+    this.arena.dogs.positions(this.pedObstacles);
+    for (const people of this.roomPeople.values()) people.update(dt);
     if (this.indoors) return this.pedestrians.hide();
     this.pedestrians.armed = !this.unarmed;
     this.pedestrians.update(dt, this.player.position, this.camera, this.pedObstacles);
@@ -585,6 +635,7 @@ export class GameEngine {
       effects: this.effects,
       sounds: this.sounds,
       carModels: this.arena.carModels,
+      fireLadder: this.arena.fireLadder,
       physics: () => this.physics,
       emit: (e) => this.sink.event(e),
       show: (clue, room) => this.showModal(clue, room),
@@ -602,6 +653,7 @@ export class GameEngine {
       finish: (r) => this.finishChapter(r),
       showLoot: (v) => this.showLoot(v),
       showTalk: (v) => this.showTalk(v),
+      showComic: (id) => this.showComic(id),
       lootTable: (e) => this.lootTable(e),
       luck: () => this.player.progress.attributes.luck,
       pocket: (it) => this.pocket(it),
@@ -614,8 +666,10 @@ export class GameEngine {
       openShop: () => this.openShop(),
       litAt: (x, z) => this.arena.lights.litAt(x, z),
       enterRoom: (room, at) => this.setRoom(room, at),
+      setElevator: (floor) => this.arena.hotel.setElevatorFloor(floor),
       leaveRoom: () => this.setRoom(null),
       takeBackroomCash: () => (this.arena.backroom.cashPile.visible = false),
+      playSong: (song) => this.playSong(song),
     });
   }
 
@@ -629,7 +683,7 @@ export class GameEngine {
   }
 
   dispose(): void {
-    this.barPeople?.dispose();
+    for (const people of this.roomPeople.values()) people.dispose();
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
@@ -703,6 +757,7 @@ export class GameEngine {
     this.clearEntities();
     this.arena.lights.reset();
     this.arena.backroom.cashPile.visible = true;
+    if (this.songOn) this.endSong();
     this.story?.dispose();
     this.story = null;
     this.resuming = false;
@@ -795,7 +850,20 @@ export class GameEngine {
     const avenue = 1 + 2.2 * (1 - ramp(p.x, AVENUE.x + 6, AVENUE.x + 45));
     s.bed(BEDS.traffic, 0.09 * on * out * avenue * (1 - ramp(p.x, YARD_X - 4, YARD_X + 10) * 0.7));
     const bar = STORY_SPOTS.lastCallDoor;
-    s.bed(BEDS.bar, (inside ? inside.bar : 0.45 * (1 - ramp(Math.hypot(p.x - bar.x, p.z - bar.z), 2, 16))) * on);
+    // While the jukebox plays, the room talks under it.
+    const murmur = this.songOn ? 0.6 : 1;
+    s.bed(BEDS.bar, (inside ? inside.bar : 0.45 * (1 - ramp(Math.hypot(p.x - bar.x, p.z - bar.z), 2, 16))) * on * murmur);
+    // The conversation nearest Thomas, close enough to hear voices, not words.
+    const near = (this.roomPeople.get('bar')?.speakers() ?? []).reduce((d, t) => Math.min(d, Math.hypot(t.x - p.x, t.z - p.z)), Infinity);
+    s.bed(BEDS.barTalk, this.room === 'bar' ? 0.35 * (1 - ramp(near, 1, 7)) * on * murmur : 0);
+    if (this.songOn) {
+      // In the bar: full, louder by the machine. On the street by the door: through the wall, low and muffled.
+      if (this.room === 'bar') {
+        const jb = BAR_SPOTS.jukebox;
+        s.songLevel((0.75 - 0.35 * ramp(Math.hypot(p.x - jb.x, p.z - jb.z), 1.5, 10)) * on);
+      } else if (!this.room) s.songLevel(0.32 * on * (1 - ramp(Math.hypot(p.x - bar.x, p.z - bar.z), 1.5, 14)), 650);
+      else s.songLevel(0);
+    }
     s.bed(BEDS.yard, 0.22 * on * out * ramp(p.x, YARD_X - 4, YARD_X + 6));
     s.bed(BEDS.harbor, 0.3 * on * out * ramp(p.x, 74, 92));
     if (!on) return;
@@ -866,7 +934,7 @@ export class GameEngine {
     const { dx, dy } = this.input.consumeMouse();
     this.tps.rotate(dx, dy);
     // Bare-handed, he doesn't aim (spec 0023).
-    const aiming = this.input.aiming && !this.unarmed;
+    const aiming = this.input.aiming && !this.unarmed && !this.player.climbing;
 
     this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
     this.tps.update(dt, this.player.position, aiming, this.arena.colliders);
@@ -952,6 +1020,7 @@ export class GameEngine {
   /** Switching (1–4 guns, 5 bare hands, wheel), reloading and the trigger, for the gun in hand (spec 0008). */
   private updateGun(dt: number): void {
     this.peaceSaid = Math.max(0, this.peaceSaid - dt);
+    if (this.player.climbing) return; // both hands on the ladder
     const firing = this.input.firing;
     const slot = this.input.consumeWeaponSelect();
     const cycle = this.input.consumeWeaponCycle();
@@ -962,8 +1031,8 @@ export class GameEngine {
       const at = this.unarmed ? WEAPON_ORDER.length : WEAPON_ORDER.indexOf(this.arsenal.current.spec.id);
       want = (((at + Math.sign(cycle)) % n) + n) % n;
     }
-    // The Last Call is a peaceful place (spec 0025): no gun, no fists.
-    if (this.room === 'bar') {
+    // The Last Call is a peaceful place (spec 0025): no gun, no fists. So is the Riverside's lobby (spec 0026).
+    if (this.room === 'bar' || this.room === 'hotel') {
       if ((want !== null && want !== WEAPON_ORDER.length) || (firing && !this.fistHeld)) this.keepThePeace();
       this.fistHeld = firing;
       return;
@@ -990,6 +1059,19 @@ export class GameEngine {
     this.wasReloading = gun.reloading;
   }
 
+  /** The Last Call's jukebox plays a song (spec 0025): the machine lights up until it has played through. */
+  private playSong(song: string): void {
+    this.songOn = true;
+    this.arena.bar.setJukebox(true);
+    this.sounds.song(`audio/music/juke_${song}.ogg`, () => this.endSong());
+  }
+
+  private endSong(): void {
+    this.songOn = false;
+    this.arena.bar.setJukebox(false);
+    this.sounds.stopSong();
+  }
+
   /** Puts the gun away: bare hands. */
   private holster(): void {
     this.unarmed = true;
@@ -1001,8 +1083,9 @@ export class GameEngine {
   private keepThePeace(): void {
     if (this.peaceSaid > 0) return;
     this.peaceSaid = 8;
-    this.sink.event({ type: 'say', speaker: 'THOMAS', text: THOMAS.barNoGun, seconds: 3 });
-    this.sounds.play('audio/vo/thomas/barNoGun.ogg', 1, 0, 0, 'thomas');
+    const line = this.room === 'hotel' ? 'lobbyNoGun' : 'barNoGun';
+    this.sink.event({ type: 'say', speaker: 'THOMAS', text: THOMAS[line], seconds: 3 });
+    this.sounds.play(`audio/vo/thomas/${line}.ogg`, 1, 0, 0, 'thomas');
   }
 
   /** Bare hands (spec 0023): a pull of the trigger throws a right cross; it lands a moment later, on whoever's there. */
@@ -1118,6 +1201,7 @@ export class GameEngine {
     const silenced = spec.id === 'silenced';
     this.story?.onShot(silenced);
     if (!silenced) this.pedestrians.witness(this.player.position);
+    this.arena.dogs.hear(this.player.position.x, this.player.position.z, silenced);
     const impulse = CONFIG.physics.bulletImpulse / Math.sqrt(spec.pellets);
 
     for (let i = 0; i < spec.pellets; i++) {
@@ -1174,7 +1258,7 @@ export class GameEngine {
 
     this.effects.muzzleFlash(muzzle, spec.flash);
     this.tps.kick(spec.kick);
-    this.player.model.recoil?.();
+    this.player.model.recoil?.(spec.id);
     this.gunAudio.play(spec.sounds, spec.volume);
     // The spent case rings on the pavement a moment later (the shotgun's on the pump).
     setTimeout(() => this.sounds.play(pick(SFX.casing), 0.18, (Math.random() - 0.5) * 0.4, 0.1), 260 + Math.random() * 180);
@@ -1322,6 +1406,7 @@ export class GameEngine {
           e.attack();
           // From the gun's muzzle when the model has one (and it is clear of cover), else from the eyes.
           const from = e.model.muzzle ? e.model.muzzle.getWorldPosition(tmpB) : eye;
+          this.arena.dogs.hear(e.position.x, e.position.z, false);
           this.spawnProjectile(from === eye || hasLineOfSight(from, chest, this.arena.boxes) ? from : eye, chest);
         } else {
           e.attackCooldown = 0.3;
@@ -1395,6 +1480,7 @@ export class GameEngine {
     const pp = this.player.position;
     this.projectiles = this.projectiles.filter((p) => {
       p.life -= dt;
+      this.tmpPrev.copy(p.mesh.position);
       p.mesh.position.addScaledVector(p.velocity, dt);
       const pos = p.mesh.position;
 
@@ -1403,7 +1489,8 @@ export class GameEngine {
       const hitPlayer = Math.hypot(pos.x - pp.x, pos.y - cy, pos.z - pp.z) < P.radius + CONFIG.player.radius;
       const hitWorld =
         pos.y <= 0 ||
-        this.arena.boxes.some((b) => pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ && pos.y < b.maxY);
+        this.arena.boxes.some((b) => pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ && pos.y < b.maxY) ||
+        segmentBlocked(this.tmpPrev, pos, this.arena.boxes); // a thin wall it would have passed over in one frame
 
       if (hitPlayer) this.damagePlayer(P.damage);
       if (hitPlayer || hitWorld || p.life <= 0) {

@@ -107,7 +107,7 @@ for k in range(int(W / 0.24)):
 
 # Two fire escapes, each over a pair of bays, ladders stowed above the first landing.
 fire_escape(-6.0, width=4.6)
-fire_escape(6.0, width=4.6)
+fire_escape(6.0, width=4.6, drop_ladder=False)  # the game drops and climbs this one (map/fire-ladder.ts)
 cornice(tablet="1899", depth=0.55)
 downpipe(-HX + 0.15)
 base_grime()

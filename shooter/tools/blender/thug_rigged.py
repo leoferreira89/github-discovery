@@ -265,15 +265,10 @@ pbs["chest"].rotation_mode = "XYZ"
 pbs["chest"].rotation_euler = (0, math.radians(-6 if WEAPON == "smg" else 0), math.radians(8 if WEAPON == "fists" else 0))
 bpy.ops.object.mode_set(mode="OBJECT")
 bpy.context.view_layer.update()
-with bpy.context.temp_override(object=body, active_object=body):
-    bpy.ops.object.modifier_apply(modifier="Armature")
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.mode_set(mode="POSE")
-bpy.ops.pose.select_all(action="SELECT")
-bpy.ops.pose.armature_apply(selected=False)
-bpy.ops.object.mode_set(mode="OBJECT")
-mod = body.modifiers.new("Armature", "ARMATURE")
-mod.object = rig
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rebind  # noqa: E402  (spec 0029: the file is bound to the unposed mesh, so the arms bend once)
+
+BIND_SHIFT = rebind.bake_rest(body, rig)
 
 # =========================================================================== weapon, parented to the right hand
 attached = []
@@ -472,6 +467,10 @@ if os.environ.get("MOCAP", "1") != "0":
     mocap.retarget(rig, os.path.join(mocap.CMU, "40_10.bvh"), "idle", kind="still", seconds=3.0, actions=ACTIONS)
     STRIDE["walk"] = mocap.retarget(rig, os.path.join(mocap.CMU, "16_15.bvh"), "walk", period_guess=1.1, actions=ACTIONS)
     STRIDE["run"] = mocap.retarget(rig, os.path.join(mocap.CMU, "16_36.bvh"), "run", period_guess=0.7, actions=ACTIONS)
+    if WEAPON == "fists":  # spec 0029: the brawlers pump their arms; gunmen keep the gun up
+        import armswing  # noqa: E402
+
+        armswing.swing(rig, ACTIONS, "run")
 else:
     clip("idle", 60 if WEAPON == "fists" else 90, lambda t: idle_pose(t, 0.025 if WEAPON == "fists" else 0.0), step=3)
     gait("walk", 28, travel=0.72, stance=0.58, lift=0.1, hips_drop=0.05, bob=0.015, lean=0.04)
@@ -637,7 +636,9 @@ for ob in [rig, body] + attached:
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_image_format="AUTO",
                           export_extras=True, export_animations=True, export_animation_mode="NLA_TRACKS",
-                          export_frame_range=False, export_anim_slide_to_zero=True, export_force_sampling=True)
+                          export_frame_range=False, export_anim_slide_to_zero=True, export_force_sampling=True,
+                          export_attributes=True)
+rebind.rebind_unposed(OUT, BIND_SHIFT)
 print(f"Exported {OUT} ({os.path.getsize(OUT) / 1e6:.2f} MB)")
 
 # =========================================================================== previews

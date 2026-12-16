@@ -127,6 +127,9 @@ const WARN_TIME = 5;
 const GIVE_UP = 7;
 const SEARCH_TIME = 4;
 const SHOUT_RANGE = 26;
+/** A man in a room is sure of Thomas at once this close; further off, after staring this long (spec 0027). */
+const ROOM_SURE = 6;
+const ROOM_STARE = 1.2;
 const LOUD_SHOT = 45;
 const QUIET_SHOT = 5;
 const TAKEDOWN_RANGE = 1.7;
@@ -403,7 +406,13 @@ export class GuardSystem {
           }
           return;
         }
-        if (sees && g.role === 'room') return this.alert(g, true);
+        // Indoors (spec 0027): close up he fires at once; further off he stops, stares, and only then is sure.
+        if (sees && g.role === 'room') {
+          if (dist < ROOM_SURE || (g.state === 'watch' && g.stateTime > ROOM_STARE)) return this.alert(g, true);
+          if (g.state !== 'watch') g.setState('watch');
+          this.turnToward(g, yawTo(dx, dz), dt, 2);
+          return;
+        }
         if (sees && inYard) {
           if (this.yardWarned) return this.alert(g, true);
           this.warn(g);
@@ -536,7 +545,8 @@ export class GuardSystem {
     if (dist > range) return false;
     if (g.state !== 'alert' && g.state !== 'warn') {
       const fwd = (-Math.sin(e.facing) * dx - Math.cos(e.facing) * dz) / (dist || 1);
-      if (fwd < VIEW_COS && dist > 2) return false;
+      // Right behind him he feels a man standing there, but not one creeping up crouched (spec 0027).
+      if (fwd < VIEW_COS && (dist > 2 || p.crouching)) return false;
     }
     return hasLineOfSight(tmpA.set(e.position.x, e.position.y + 1.6, e.position.z), p.chest(tmpB), this.host.boxes);
   }

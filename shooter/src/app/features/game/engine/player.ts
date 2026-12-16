@@ -22,16 +22,22 @@ export class Player {
   diving: number | null = null;
   private readonly motion: Motion = { state: 'idle', speed: 0 };
   private readonly diveVel = new THREE.Vector2();
+  /** Which shootdodge is playing (spec 0031). */
+  private diveDir: 'dive' | 'dive_back' | 'dive_left' | 'dive_right' = 'dive';
   private velocityY = 0;
   private airTime = 0;
   private grounded = true;
   /** Double jump (spec 0013): one jump in mid-air per time off the ground. */
   private airJumps = 0;
   private facing = 0;
+  /** -1 / +1 while sidestepping to his left / right (spec 0030), else 0. */
+  private sidestep = 0;
   private stride = 0;
   private sinceDamage = Infinity;
   /** Rapier capsule once physics is ready (spec 0006); until then the box collision below is used. */
   private character: Character | null = null;
+  /** On a ladder: W climbs, S goes down (off at the foot), jump lets go; `onTop` fires at the top. */
+  private ladder: { x: number; z: number; facing: number; top: number; onTop: () => void } | null = null;
 
   constructor(scene: THREE.Scene) {
     this.model = buildThomas();
@@ -57,6 +63,7 @@ export class Player {
   }
 
   reset(): void {
+    this.ladder = null;
     this.position.set(PLAYER_START.x, 0, PLAYER_START.z);
     this.character?.teleport(PLAYER_START.x, 0, PLAYER_START.z);
     this.health = this.maxHealth;
@@ -74,6 +81,10 @@ export class Player {
    * @param aiming moving while aiming is a walk.
    */
   update(dt: number, input: InputController, yaw: number, faceCamera: boolean, boxes: readonly Aabb[], aiming = false): void {
+    if (this.ladder) {
+      this.updateClimb(dt, input);
+      return;
+    }
     let ix = 0;
     let iz = 0;
     if (input.has('forward')) iz -= 1;
@@ -99,14 +110,16 @@ export class Player {
       this.position.z += this.diveVel.y * dt;
       if (this.diving >= P.dive.duration) this.diving = null;
     } else if (wantDive && this.grounded && this.progress.has('dive')) {
-      // Dive the way he is moving (straight ahead when standing still), and face that way.
+      // Dive the way he is moving (straight ahead when standing still), still facing where he aims (spec 0031):
+      // forward, back or sideways by the main direction, with its own clip.
       const lx = len > 0 ? ix / len : 0;
       const lz = len > 0 ? iz / len : -1;
       const dx = lx * cos + lz * sin;
       const dz = -lx * sin + lz * cos;
       const speed = P.dive.speed * this.progress.diveSpeedMult;
       this.diveVel.set(dx * speed, dz * speed);
-      this.facing = Math.atan2(-dx, -dz);
+      this.facing = yaw;
+      this.diveDir = Math.abs(lx) > Math.abs(lz) ? (lx > 0 ? 'dive_right' : 'dive_left') : lz > 0 ? 'dive_back' : 'dive';
       this.velocityY = P.dive.jumpSpeed * this.progress.diveLiftMult;
       this.grounded = false;
       this.diving = 0;
@@ -119,11 +132,15 @@ export class Player {
         ix /= len;
         iz /= len;
         const sprint = input.has('sprint');
+        // Mostly sideways (not a diagonal): a sidestep, with its own clips and pace (spec 0030).
+        this.sidestep = Math.abs(ix) > Math.abs(iz) * 1.5 ? Math.sign(ix) : 0;
         speed = this.progress.moveMult * (this.crouching
           ? P.crouchSpeed
           : aiming && !sprint
             ? P.aimWalkSpeed
-            : P.walkSpeed * (sprint && iz < 0 ? P.sprintMultiplier : 1));
+            : this.sidestep
+              ? P.strafeSpeed
+              : P.walkSpeed * (sprint && iz < 0 ? P.sprintMultiplier : 1));
         // Rotate local input (x right, z back) by yaw.
         this.position.x += (ix * cos + iz * sin) * speed * dt;
         this.position.z += (-ix * sin + iz * cos) * speed * dt;
@@ -216,8 +233,54 @@ export class Player {
     this.syncModel();
   }
 
+  get climbing(): boolean {
+    return this.ladder !== null;
+  }
+
+  /**
+   * Onto a ladder whose foot is at (x, z), facing it (`facing`, his yaw), from `fromY` (0 at the foot, `top` coming
+   * down from above). He leaves it at the top (`onTop`), at the foot going down, or by letting go.
+   */
+  startClimb(x: number, z: number, facing: number, top: number, onTop: () => void, fromY = 0): void {
+    this.ladder = { x, z, facing, top, onTop };
+    this.position.set(x, fromY, z);
+    this.facing = facing;
+    this.velocityY = 0;
+    this.diving = null;
+    this.crouching = false;
+    this.moving = false;
+    this.character?.teleport(x, fromY, z);
+    this.syncModel();
+  }
+
+  private updateClimb(dt: number, input: InputController): void {
+    const l = this.ladder!;
+    input.consumeDive();
+    input.consumeCrouch();
+    const v = input.has('forward') ? P.climbSpeed : input.has('back') ? -P.climbSpeed : 0;
+    const y = Math.min(l.top, this.position.y + v * dt);
+    this.position.set(l.x, Math.max(0, y), l.z);
+    this.character?.teleport(l.x, this.position.y, l.z);
+    this.facing = l.facing;
+    this.motion.state = 'climb';
+    this.motion.speed = v;
+    this.model.animate?.(dt, this.motion);
+    this.syncModel();
+    if (input.consumeJump()) {
+      this.ladder = null; // lets go: falls from where he is
+      this.grounded = this.position.y <= 0.01;
+    } else if (y >= l.top) {
+      this.ladder = null;
+      l.onTop();
+    } else if (v < 0 && y <= 0) {
+      this.ladder = null; // off at the foot
+      this.grounded = true;
+    }
+  }
+
   /** Moves him straight to a spot on the ground (through a door, spec 0015). */
   teleport(x: number, z: number): void {
+    this.ladder = null;
     this.position.set(x, 0, z);
     this.velocityY = 0;
     this.diving = null;
@@ -252,11 +315,15 @@ export class Player {
   }
 
   private motionState(speed: number): Motion['state'] {
-    if (this.diving !== null) return 'dive';
+    if (this.diving !== null) return this.diveDir;
     // A real jump, or a fall that lasts (not every kerb step).
     if (!this.grounded && (this.velocityY > 0 || this.airTime > 0.15)) return 'jump';
-    if (this.crouching) return this.moving ? 'crouch_walk' : 'crouch';
+    if (this.crouching) {
+      if (!this.moving) return 'crouch';
+      return this.sidestep ? (this.sidestep > 0 ? 'crouch_strafe_r' : 'crouch_strafe_l') : 'crouch_walk';
+    }
     if (!this.moving) return 'idle';
+    if (this.sidestep) return this.sidestep > 0 ? 'strafe_r' : 'strafe_l';
     return Math.abs(speed) > 4 ? 'run' : 'walk';
   }
 

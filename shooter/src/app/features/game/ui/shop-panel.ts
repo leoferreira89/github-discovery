@@ -42,6 +42,11 @@ import { GameStore } from '../state/game-store';
       background: rgb(0 0 0 / 0.5);
       animation: fade 0.25s ease both;
     }
+    /* Mounted with the other reading panels: no dim and no clicks until it has something to show. */
+    :host(:not(:has(> *))) {
+      background: none;
+      pointer-events: none;
+    }
     .ticket {
       width: min(560px, 90vw);
       max-height: 92vh;

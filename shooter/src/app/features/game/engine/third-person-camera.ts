@@ -45,7 +45,6 @@ export class ThirdPersonCamera {
     this.aimBlend = damp(this.aimBlend, aiming ? 1 : 0, 12, dt);
     const a = this.aimBlend;
     const distance = THREE.MathUtils.lerp(C.hip.distance, C.aim.distance, a);
-    const shoulder = THREE.MathUtils.lerp(C.hip.shoulder, C.aim.shoulder, a);
     const fov = THREE.MathUtils.lerp(C.hip.fov, C.aim.fov, a);
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = fov;
@@ -58,7 +57,10 @@ export class ThirdPersonCamera {
     this.forward.set(-Math.sin(this.yaw) * cp, Math.sin(pitch), -Math.cos(this.yaw) * cp);
     this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
-    this.pivot.set(target.x, target.y + C.pivotHeight, target.z).addScaledVector(this.right, shoulder);
+    // The crosshair is the pivot (the camera looks through it): put it up and right of his head by headOffset of the
+    // view's height at his distance.
+    const off = C.headOffset * 2 * this.currentDistance * Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+    this.pivot.set(target.x, target.y + C.headHeight + off, target.z).addScaledVector(this.right, off);
     this.toCam.copy(this.forward).negate();
 
     // Collision: pull camera in when something is between pivot and the desired spot.

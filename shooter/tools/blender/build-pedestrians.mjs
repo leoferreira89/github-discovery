@@ -19,6 +19,12 @@ export const PEDESTRIANS = [
   { name: 'cabbie', height: 1.8, roles: ['smoker'] },
   { name: 'singer', height: 1.72, roles: ['smoker'], coat: true },
   { name: 'vagrant', height: 1.76, roles: ['sitter'] },
+  // The Riverside Hotel (spec 0026).
+  { name: 'clerk', height: 1.74, roles: ['staff'] },
+  { name: 'bellhop', height: 1.8, roles: ['staff'] },
+  { name: 'operator', height: 1.66, roles: ['staff'] },
+  { name: 'lady', height: 1.68, roles: ['smoker'], coat: true },
+  { name: 'maid', height: 1.62, roles: ['walker'], coat: true },
 ];
 
 const args = process.argv.slice(2);

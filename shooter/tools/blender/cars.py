@@ -25,13 +25,16 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 
-def material(name, color, metallic=0.0, roughness=0.5, coat=0.0, emission=None, strength=0.0):
+def material(name, color, metallic=0.0, roughness=0.5, coat=0.0, emission=None, strength=0.0, alpha=1.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     p = m.node_tree.nodes["Principled BSDF"]
     p.inputs["Base Color"].default_value = (*color, 1)
     p.inputs["Metallic"].default_value = metallic
     p.inputs["Roughness"].default_value = roughness
+    if alpha < 1:
+        p.inputs["Alpha"].default_value = alpha
+        m.surface_render_method = "BLENDED"
     if coat:
         p.inputs["Coat Weight"].default_value = coat
         p.inputs["Coat Roughness"].default_value = 0.04
@@ -42,9 +45,10 @@ def material(name, color, metallic=0.0, roughness=0.5, coat=0.0, emission=None, 
 
 
 # Material slots shared by every car; slot 0 (paint) is per car.
-PAINT, GLASS, TRIM, CHROME, TIRE, RIM, HEAD, TAIL, PLATE, SIGN = range(10)
+PAINT, GLASS, TRIM, CHROME, TIRE, RIM, HEAD, TAIL, PLATE, SIGN, AMBER, CABIN, REVERSE, RUBBER = range(14)
 SHARED = [
-    material("CarGlass", (0.012, 0.016, 0.02), 0.2, 0.04),
+    # Tinted, see-through: the seats and the dash show through it.
+    material("CarGlass", (0.012, 0.016, 0.02), 0.0, 0.03, alpha=0.8),
     material("CarTrim", (0.025, 0.025, 0.027), 0.0, 0.55),  # black plastic: bumpers' strips, grille, liners
     material("CarChrome", (0.75, 0.76, 0.78), 1.0, 0.18),
     material("CarTire", (0.02, 0.02, 0.021), 0.0, 0.85),
@@ -53,6 +57,10 @@ SHARED = [
     material("CarTaillight", (0.35, 0.02, 0.02), 0.0, 0.15, emission=(1.0, 0.05, 0.02), strength=0.4),
     material("CarPlate", (0.78, 0.74, 0.55), 0.0, 0.5),
     material("CarTaxiSign", (0.9, 0.88, 0.8), 0.0, 0.4, emission=(1.0, 0.9, 0.65), strength=1.5),
+    material("CarAmber", (0.6, 0.28, 0.02), 0.0, 0.15, emission=(1.0, 0.45, 0.05), strength=0.15),
+    material("CarCabin", (0.045, 0.042, 0.04), 0.0, 0.8),  # seats, dash, door cards
+    material("CarReverse", (0.8, 0.8, 0.78), 0.0, 0.1),
+    material("CarRubber", (0.01, 0.01, 0.011), 0.0, 0.7),  # window seals, wipers
 ]
 
 
@@ -61,13 +69,28 @@ def smooth(t):
 
 
 def curve(keys, y):
-    """Smoothstep interpolation through (y, value) keys sorted by y."""
+    """A monotone cubic (Fritsch-Carlson) through (y, value) keys sorted by y: smooth panels, no ridges at the keys
+    (smoothstep went flat at every key, and the hoods came out terraced), and no overshoot between them."""
     if y <= keys[0][0]:
         return keys[0][1]
-    for (y0, v0), (y1, v1) in zip(keys, keys[1:]):
-        if y <= y1:
-            return v0 + (v1 - v0) * smooth((y - y0) / (y1 - y0))
-    return keys[-1][1]
+    if y >= keys[-1][0]:
+        return keys[-1][1]
+    ys = [k[0] for k in keys]
+    vs = [k[1] for k in keys]
+    n = len(keys)
+    d = [(vs[i + 1] - vs[i]) / (ys[i + 1] - ys[i]) for i in range(n - 1)]
+    m = [0.0] * n
+    for i in range(1, n - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * (ys[i + 1] - ys[i]) + (ys[i] - ys[i - 1]), (ys[i + 1] - ys[i]) + 2 * (ys[i] - ys[i - 1])
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    m[0], m[-1] = d[0], d[-1]
+    i = max(j for j in range(n - 1) if ys[j] <= y)
+    h = ys[i + 1] - ys[i]
+    t = (y - ys[i]) / h
+    t2, t3 = t * t, t * t * t
+    return ((2 * t3 - 3 * t2 + 1) * vs[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * vs[i + 1]
+            + (t3 - t2) * h * m[i + 1])
 
 
 class Spec:
@@ -137,7 +160,13 @@ class Car:
             pts += [(hw * fx, y, z) for fx, z in reversed(side)] + [(0, y, zb)]
             return pts
 
-        self.loft(stations, ring, lambda y, j: PAINT, lambda y: (0, y, (self.bottom(y) + curve(s.shoulder, y)) / 2), cap=True)
+        def mat(y, j):
+            # Under the greenhouse the body's top is the cabin floor, seen through the glass: dark, not paint.
+            if j in (4, 5, 6, 7) and s.rear_base + 0.05 < y < s.ws_base - 0.05:
+                return CABIN
+            return PAINT
+
+        self.loft(stations, ring, mat, lambda y: (0, y, (self.bottom(y) + curve(s.shoulder, y)) / 2), cap=True)
 
     def greenhouse(self):
         s = self.s
@@ -163,7 +192,7 @@ class Car:
             front, rear = y > s.roof_front, y < s.roof_rear
             if j in (0, 4):  # side windows, with B and C pillars
                 if abs(y - s.b_pillar) < 0.06:
-                    return PAINT
+                    return RUBBER  # blacked-out B pillar, as the 90s did
                 if rear and not s.c_pillar_glass:
                     return PAINT
                 return GLASS
@@ -174,8 +203,11 @@ class Car:
         self.loft(stations, ring, mat, lambda y: (0, y, curve(s.shoulder, y)), closed=False)
 
     # ---------------------------------------------------------------- simple parts
-    def box(self, at, size, mat, bevel=0.012):
-        m = Matrix.Translation(Vector(at)) @ Matrix.Diagonal((*size, 1))
+    def box(self, at, size, mat, bevel=0.012, rot=None):
+        m = Matrix.Translation(Vector(at))
+        if rot:
+            m = m @ Matrix.Rotation(rot[0], 4, rot[1])
+        m = m @ Matrix.Diagonal((*size, 1))
         r = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
         faces = {f for v in r["verts"] for f in v.link_faces}
         for f in faces:
@@ -192,40 +224,126 @@ class Car:
             f.material_index = mat
             f.smooth = len(f.verts) == 4
 
+    def lathe(self, x, y, sx, profile, mat, seg=28, z=None):
+        """A solid of revolution about the axle (along x) at (x, y): profile = (radius, offset outward from x)."""
+        z = self.s.wheel_r if z is None else z
+        rings = []
+        for r, a in profile:
+            if r < 1e-4:
+                rings.append([self.bm.verts.new((x + sx * a, y, z))])
+                continue
+            rings.append([self.bm.verts.new((x + sx * a, y + r * math.cos(2 * math.pi * k / seg), z + r * math.sin(2 * math.pi * k / seg)))
+                          for k in range(seg)])
+        for ra, rb in zip(rings, rings[1:]):
+            for k in range(seg):
+                k1 = (k + 1) % seg
+                if len(ra) == 1:
+                    vs = (ra[0], rb[k1], rb[k])
+                elif len(rb) == 1:
+                    vs = (ra[k], ra[k1], rb[0])
+                else:
+                    vs = (ra[k], ra[k1], rb[k1], rb[k])
+                f = self.bm.faces.new(vs if sx > 0 else tuple(reversed(vs)))
+                f.material_index = mat
+                f.smooth = True
+
+    def wheel(self, x, wy, sx):
+        """A tyre with a rounded sidewall and tread, a dished steel rim, a 90s slotted hubcap and five lug nuts."""
+        R, W = self.s.wheel_r, 0.205
+        h = W / 2
+        self.lathe(x, wy, sx, [(R * 0.64, -h + 0.012), (R * 0.82, -h), (R * 0.96, -h + 0.012), (R, -h + 0.04), (R, h - 0.04),
+                               (R * 0.96, h - 0.012), (R * 0.82, h), (R * 0.64, h - 0.01)], TIRE)
+        self.lathe(x, wy, sx, [(R * 0.64, h - 0.01), (R * 0.62, h - 0.03), (R * 0.56, h - 0.035)], RIM)
+        self.lathe(x, wy, sx, [(R * 0.56, h - 0.035), (R * 0.53, h - 0.012), (R * 0.42, h - 0.004), (R * 0.2, h + 0.002),
+                               (R * 0.12, h + 0.008), (0, h + 0.01)], CHROME)
+        for k in range(8):  # the hubcap's slots
+            t = 2 * math.pi * (k + 0.5) / 8
+            self.box((x + sx * (h - 0.001), wy + R * 0.33 * math.cos(t), R + R * 0.33 * math.sin(t)),
+                     (0.006, 0.026, 0.07), TRIM, 0, rot=(t + math.pi / 2, "X"))
+        for k in range(5):
+            t = 2 * math.pi * k / 5
+            self.box((x + sx * (h + 0.006), wy + R * 0.16 * math.cos(t), R + R * 0.16 * math.sin(t)), (0.012, 0.016, 0.016), CHROME, 0.003)
+
+    def cabin(self):
+        """What the tinted glass lets you see: front buckets with headrests, the rear bench, the dash and the wheel."""
+        s = self.s
+        hw = curve(s.half_width, 0)
+        zs = curve(s.shoulder, 0)
+        inner = hw * 0.74 - 0.12
+        y_front = s.b_pillar + 0.1
+        for sx in (-1, 1):
+            self.box((sx * inner * 0.5, y_front, zs - 0.05), (inner * 0.8, 0.14, 0.62), CABIN, 0.03, rot=(-0.18, "X"))
+            self.box((sx * inner * 0.5, y_front - 0.08, zs + 0.34), (0.26, 0.1, 0.18), CABIN, 0.03)
+        if s.rear_base < y_front - 1.0:
+            self.box((0, y_front - 0.95, zs - 0.08), (2 * inner, 0.14, 0.56), CABIN, 0.03, rot=(-0.2, "X"))
+        y_dash = s.ws_base - 0.12
+        self.box((0, y_dash, zs + 0.02), (2 * inner + 0.1, 0.36, 0.14), CABIN, 0.04)
+        # The wheel, on the driver's (left) side, leaning back.
+        sw_at = Vector((-inner * 0.5, y_dash - 0.3, zs + 0.12))
+        res = bmesh.ops.create_cone(self.bm, cap_ends=False, segments=16, radius1=0.19, radius2=0.19, depth=0.03,
+                                    matrix=Matrix.Translation(sw_at) @ Matrix.Rotation(math.pi / 2 - 0.45, 4, "X"))
+        for f in {f for v in res["verts"] for f in v.link_faces}:
+            f.material_index = RUBBER
+            f.smooth = True
+
     def details(self):
         s = self.s
         end = s.length / 2
         hw = curve(s.half_width, 0)
-        wr = s.wheel_r
         for wy in s.wheels:
             self.box((0, wy, 0.5), (2 * (hw - 0.3), 0.82, 0.5), TRIM, 0)  # wheel-well liner
             for sx in (-1, 1):
-                x = sx * (hw - 0.16)
-                self.wheel_part(x, wy, wr, 0.21, TIRE)
-                self.wheel_part(x + sx * 0.004, wy, wr * 0.62, 0.21, RIM)
-                self.wheel_part(x + sx * 0.008, wy, 0.06, 0.21, CHROME, 12)
+                self.wheel(sx * (hw - 0.16), wy, sx)
+        self.cabin()
         zf = curve(s.shoulder, end - 0.05)
         zr = curve(s.shoulder, -end + 0.05)
         hf = curve(s.half_width, end)
         hr = curve(s.half_width, -end)
-        # Front: wrap-around bumper, slim grille, flush composite headlights, plate.
-        self.box((0, end - 0.1, 0.4), (2 * hf + 0.06, 0.26, 0.22), TRIM, 0.03)
-        self.box((0, end - 0.02, zf - 0.13), (0.62, 0.1, 0.09), TRIM)
+        # Front bumper: body colour, a black rubbing strip, a black valance under it.
+        self.box((0, end - 0.1, 0.42), (2 * hf + 0.06, 0.26, 0.2), PAINT, 0.04)
+        self.box((0, end + 0.035, 0.44), (2 * hf + 0.02, 0.02, 0.06), TRIM, 0.006)
+        self.box((0, end - 0.14, 0.27), (2 * hf - 0.1, 0.22, 0.1), TRIM, 0.02)
+        # Grille: chrome surround, black mesh, three chrome bars.
+        gy = end - 0.02
+        self.box((0, gy, zf - 0.13), (0.66, 0.1, 0.13), CHROME, 0.012)
+        self.box((0, gy + 0.008, zf - 0.13), (0.6, 0.1, 0.1), TRIM, 0)
+        for dz in (-0.03, 0.0, 0.03):
+            self.box((0, gy + 0.06, zf - 0.13 + dz), (0.6, 0.012, 0.01), CHROME, 0)
+        # Headlights: a chrome reflector behind a clear lens; amber corner lamps wrapping round the side.
         for sx in (-1, 1):
-            self.box((sx * (hf - 0.24), end - 0.04, zf - 0.13), (0.42, 0.1, 0.12), HEAD)
-            self.box((sx * (hf - 0.04), end - 0.12, zf - 0.13), (0.09, 0.12, 0.1), HEAD)
-        self.box((0, end + 0.035, 0.4), (0.3, 0.02, 0.15), PLATE, 0)
-        # Rear: bumper, wide tail lights, plate.
-        self.box((0, -end + 0.1, 0.42), (2 * hr + 0.06, 0.26, 0.22), TRIM, 0.03)
+            self.box((sx * (hf - 0.24), end - 0.05, zf - 0.13), (0.42, 0.1, 0.13), CHROME, 0.01)
+            self.box((sx * (hf - 0.24), end - 0.01, zf - 0.13), (0.4, 0.04, 0.11), HEAD, 0.006)
+            self.box((sx * (hf - 0.04), end - 0.12, zf - 0.13), (0.09, 0.14, 0.11), AMBER, 0.01)
+        self.box((0, end + 0.05, 0.4), (0.3, 0.02, 0.15), PLATE, 0)
+        # Rear bumper, as the front; tail lights with an amber band and a white reverse lamp each.
+        self.box((0, -end + 0.1, 0.44), (2 * hr + 0.06, 0.26, 0.2), PAINT, 0.04)
+        self.box((0, -end - 0.035, 0.46), (2 * hr + 0.02, 0.02, 0.06), TRIM, 0.006)
+        self.box((0, -end + 0.14, 0.29), (2 * hr - 0.1, 0.22, 0.1), TRIM, 0.02)
         for sx in (-1, 1):
-            self.box((sx * (hr - 0.24), -end + 0.03, zr - 0.12), (0.4, 0.1, 0.15), TAIL)
-        self.box((0, -end - 0.035, 0.58), (0.3, 0.02, 0.15), PLATE, 0)
-        # Sides: mirrors, rubbing strips, door seams and handles.
+            self.box((sx * (hr - 0.24), -end + 0.03, zr - 0.12), (0.4, 0.1, 0.15), TAIL, 0.01)
+            self.box((sx * (hr - 0.12), -end + 0.005, zr - 0.17), (0.14, 0.06, 0.04), AMBER, 0)
+            self.box((sx * (hr - 0.36), -end + 0.005, zr - 0.17), (0.12, 0.06, 0.04), REVERSE, 0)
+        self.box((0, -end - 0.012, 0.6), (0.3, 0.02, 0.15), PLATE, 0)
+        # Exhaust, under the rear bumper on the right.
+        self.box((hr - 0.4, -end + 0.08, 0.28), (0.065, 0.24, 0.065), CHROME, 0.025)
+        self.box((hr - 0.4, -end - 0.041, 0.28), (0.045, 0.002, 0.045), TRIM, 0)
+        # Wipers at the foot of the windscreen; a whip aerial on the front wing.
+        zw = curve(s.shoulder, s.ws_base) + 0.04
+        for sx in (-0.42, 0.12):
+            self.box((sx, s.ws_base - 0.06, zw), (0.5, 0.015, 0.012), RUBBER, 0, rot=(0.25, "Z"))
+        self.box((hw - 0.1, s.wheels[0] + 0.1, curve(s.shoulder, s.wheels[0]) + 0.31), (0.005, 0.005, 0.62), CHROME, 0)
+        # Sides: mirrors (body colour on a black foot), rubbing strips, door seams and handles.
         zb = curve(s.shoulder, s.ws_base)
         y_front, y_rear = s.wheels[0] - 0.45, s.wheels[1] + 0.45
         for sx in (-1, 1):
-            self.box((sx * (hw + 0.06), s.ws_base - 0.2, zb + 0.1), (0.12, 0.08, 0.1), TRIM)
+            self.box((sx * (hw * 0.9 + 0.02), s.ws_base - 0.18, zb + 0.05), (0.07, 0.07, 0.05), RUBBER, 0.008)
+            self.box((sx * (hw * 0.9 + 0.09), s.ws_base - 0.2, zb + 0.1), (0.13, 0.08, 0.1), PAINT, 0.02)
+            self.box((sx * (hw * 0.9 + 0.09), s.ws_base - 0.245, zb + 0.1), (0.11, 0.01, 0.08), CHROME, 0)
             self.box((sx * hw, (y_front + y_rear) / 2, 0.56), (0.035, y_front - y_rear, 0.06), TRIM, 0.008)
+            # Fuel flap on the right rear wing.
+            if sx > 0:
+                self.box((hw + 0.001, s.wheels[1] - 0.55, curve(s.shoulder, s.wheels[1]) - 0.16), (0.008, 0.17, 0.12), TRIM, 0)
+                self.box((hw + 0.003, s.wheels[1] - 0.55, curve(s.shoulder, s.wheels[1]) - 0.16), (0.008, 0.155, 0.105), PAINT, 0)
             for y in (s.ws_base - 0.08, s.b_pillar, s.b_pillar - 0.9 if s.name != "hatch" else None):
                 if y is None or y < y_rear - 0.1:
                     continue
@@ -239,6 +357,9 @@ class Car:
         self.details()
         if extra:
             extra(self)
+        # Crisp creases where the panels turn sharply (bumper corners, the shut lines of the nose and tail); smooth elsewhere.
+        sharp = [e for e in self.bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(42)]
+        bmesh.ops.split_edges(self.bm, edges=sharp)
         me = bpy.data.meshes.new(f"car_{self.s.name}")
         self.bm.to_mesh(me)
         self.bm.free()

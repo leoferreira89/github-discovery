@@ -53,7 +53,7 @@ export class GunModels {
    * Cheap when nothing changed: call it every frame.
    */
   equip(h: Humanoid, id: WeaponId | null): void {
-    const mount = h.gunMount;
+    const mount = id && WEAPONS[id].grip === 'pistol' ? (h.pistolMount ?? h.gunMount) : h.gunMount;
     if (!mount || (this.mounted?.id === id && this.mounted.mount === mount)) return;
     if (id === null) {
       // Bare hands (spec 0023): the gun's away, the arms hang loose.

@@ -43,8 +43,9 @@ def slug(text):
 def lines():
     src = open(LINES_TS, encoding="utf-8").read()
     out = {}
-    for m in re.finditer(r"(\w+):\s*(?:\n\s*)?(?:\"([^\"]*)\"|'([^']*)')", src):
-        out[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3)
+    # Either quote, with backslash escapes ('Don\'t'): the old [^']* stopped at the escaped quote and cut lines short.
+    for m in re.finditer(r"(\w+):\s*(?:\n\s*)?" + STR, src):
+        out[m.group(1)] = unquote(m.group(2))
     out.update(says())
     return out
 

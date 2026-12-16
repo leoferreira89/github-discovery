@@ -3,6 +3,7 @@ import { GameEngine } from './engine/game-engine';
 import { GameStore } from './state/game-store';
 import type { GameMode } from './engine/game-events';
 import { ChapterResultsScreen } from './ui/chapter-results';
+import { ComicCutscene } from './ui/comic';
 import { Cutscene } from './ui/cutscene';
 import { GameOverlay } from './ui/game-overlay';
 import { LootPanel } from './ui/loot-panel';
@@ -18,7 +19,7 @@ import { TitleScreen } from './ui/title-screen';
 /** Hosts the WebGL canvas and wires the engine to the signal store. */
 @Component({
   selector: 'app-game',
-  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, Cutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
+  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, Cutscene, ComicCutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
   template: `
     <canvas #canvas aria-label="Game view" role="img"></canvas>
     @switch (store.gameStatus()) {
@@ -36,6 +37,7 @@ import { TitleScreen } from './ui/title-screen';
       }
       @case ('reading') {
         <app-story-hud />
+        <app-comic (done)="engine?.comicDone($event)" />
         <app-talk-panel (choose)="engine?.chooseTalk($event)" (next)="engine?.talkNext()" (leave)="engine?.closeTalk($event)" />
         <app-loot-panel
           (take)="engine?.takeLoot($event)"

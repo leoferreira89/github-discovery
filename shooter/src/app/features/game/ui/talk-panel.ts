@@ -45,10 +45,27 @@ const TYPE_SPEED = 55;
       inset: 0;
       display: grid;
       place-items: center;
-      background: rgb(3 3 5 / 0.78);
-      animation: fade 0.8s ease both;
       font-family: 'Courier New', Courier, monospace;
       color: rgb(217 209 191);
+    }
+    /* A light dim, darker only behind the words, so the street stays in view. */
+    :host::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse 60% 55% at center, rgb(3 3 5 / 0.55), rgb(3 3 5 / 0.15));
+      animation: fade 0.8s ease both;
+      pointer-events: none;
+    }
+    .talk {
+      position: relative;
+    }
+    /* Mounted with the other reading panels: nothing shown, no dim, no clicks. */
+    :host(:not(:has(> *))) {
+      pointer-events: none;
+    }
+    :host(:not(:has(> *)))::before {
+      display: none;
     }
     .talk {
       width: min(760px, 86vw);
@@ -142,7 +159,7 @@ const TYPE_SPEED = 55;
     }
     @keyframes fade {
       from {
-        background: rgb(3 3 5 / 0);
+        opacity: 0;
       }
     }
   `,

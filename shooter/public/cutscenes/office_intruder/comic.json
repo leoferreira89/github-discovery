@@ -1,0 +1,26 @@
+{
+  "pages": [
+    {
+      "rows": [
+        [
+          { "image": "p1.jpg", "aspect": 1.777, "caption": "The agency should have been dark. Somebody had brought his own light." }
+        ],
+        [
+          { "image": "p2.jpg", "aspect": 1.333, "balloon": { "text": "We're closed.", "x": 26, "y": 16 } },
+          { "image": "p3.jpg", "aspect": 0.75, "caption": "He didn't say a word. The Eye's men never do." }
+        ]
+      ]
+    },
+    {
+      "rows": [
+        [
+          { "image": "p4.jpg", "aspect": 1.777, "sfx": { "text": "KRSSSH!", "x": 70, "y": 22 }, "sound": "audio/sfx/glass_3.ogg" }
+        ],
+        [
+          { "image": "p5.jpg", "aspect": 1.333, "caption": "By the time I got to the window, the alley had him." },
+          { "image": "p6.jpg", "aspect": 1.777, "caption": "He'd been at Hart's door. The lock held. Hart keeps a spare at the Last Call." }
+        ]
+      ]
+    }
+  ]
+}

@@ -910,8 +910,9 @@ def downpipe(x):
             box(x - 0.09, x + 0.09, -0.24, 0.0, zb, zb + 0.05, "iron")
 
 
-def fire_escape(FX, top=None, width=3.0):
-    """Rusted fire escape centred on bay x = FX: landings at each upper floor, zig-zag stairs, ladder stowed up."""
+def fire_escape(FX, top=None, width=3.0, drop_ladder=True):
+    """Rusted fire escape centred on bay x = FX: landings at each upper floor, zig-zag stairs, ladder stowed up
+    (drop_ladder=False: none, the game adds a working one)."""
     top = top or FLOORS - 1
     hw = width / 2
     with layer("keep"):
@@ -945,6 +946,8 @@ def fire_escape(FX, top=None, width=3.0):
                     p = c + (rot @ Vector((t * L, 0, 0, 0))).to_3d()
                     box(p.x - 0.12, p.x + 0.12, -1.0, -0.5, p.z - 0.015, p.z + 0.015, "rust")
         # Drop ladder stowed UP above the first landing, clear of any awning or sign below.
+        if not drop_ladder:
+            return
         for lx in (FX + hw - 0.6, FX + hw - 0.18):
             box(lx - 0.02, lx + 0.02, -1.08, -1.04, GROUND_H - 0.05, GROUND_H + 2.05, "rust")
         for k in range(7):

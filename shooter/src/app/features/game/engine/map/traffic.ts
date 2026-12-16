@@ -242,15 +242,18 @@ export class Traffic {
     model.position.set(0, 0, 0);
     model.quaternion.identity();
     root.add(model);
-    // Headlights (front is −z) and tail lights: glows only, no lights of their own.
+    // Headlights (front is −z) and tail lights: glows only, no lights of their own, placed on this model's box.
+    const box = new THREE.Box3().setFromObject(model);
     const head = new THREE.SpriteMaterial({ map: this.glow, color: 0xfff1c8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     const brake = new THREE.SpriteMaterial({ map: this.glow, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5 });
     for (const s of [-1, 1]) {
       const h = new THREE.Sprite(head);
-      h.position.set(s * 0.68, 0.72, -2.5);
+      const lx = s * (box.max.x - 0.26);
+      const hgt = box.max.y - box.min.y;
+      h.position.set(lx, hgt * 0.5, box.min.z);
       h.scale.setScalar(0.9);
       const t = new THREE.Sprite(brake);
-      t.position.set(s * 0.7, 0.85, 2.48);
+      t.position.set(lx, hgt * 0.58, box.max.z - 0.02);
       t.scale.setScalar(0.55);
       root.add(h, t);
     }

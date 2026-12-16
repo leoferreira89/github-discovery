@@ -38,6 +38,11 @@ import { GameStore } from '../state/game-store';
       background: rgb(0 0 0 / 0.45);
       animation: fade 0.25s ease both;
     }
+    /* Mounted with the other reading panels: no dim and no clicks until it has something to show. */
+    :host(:not(:has(> *))) {
+      background: none;
+      pointer-events: none;
+    }
     .envelope {
       position: relative;
       width: min(720px, 82vw, calc(88vh * 696 / 519));

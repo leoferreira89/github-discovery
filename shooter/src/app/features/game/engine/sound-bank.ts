@@ -25,6 +25,8 @@ export class SoundBank {
   /** One sound per channel: a new line on a voice channel cuts the one before. */
   private readonly channels = new Map<string, AudioBufferSourceNode>();
   private readonly beds = new Map<string, Bed>();
+  /** The jukebox's song (spec 0025): one at a time, its level and muffling set every frame by where Thomas is. */
+  private songNodes: { src: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
   private listener: Listener = { x: 0, z: 0, rightX: 1, rightZ: 0 };
   /** Every new sound's speed: slow motion plays them slower and deeper (spec 0013). */
   rate = 1;
@@ -129,6 +131,52 @@ export class SoundBank {
     this.channels.delete(channel);
     try {
       src.stop();
+    } catch {
+      // already ended
+    }
+  }
+
+  /** Starts a song (cutting the one before); `onEnded` when it has played through. Silent until `songLevel`. */
+  song(url: string, onEnded?: () => void): void {
+    const ctx = this.ctx;
+    this.stopSong();
+    if (!ctx || !this.out) return onEnded?.();
+    void this.get(url).then((buffer) => {
+      if (!buffer || ctx.state === 'closed') return onEnded?.();
+      this.stopSong();
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 20000;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter).connect(gain).connect(this.out as GainNode);
+      const nodes = { src, gain, filter };
+      src.onended = () => {
+        if (this.songNodes !== nodes) return;
+        this.songNodes = null;
+        onEnded?.();
+      };
+      this.songNodes = nodes;
+      src.start();
+    });
+  }
+
+  /** The song's level, and how muffled it is (a low-pass at `cutoff` Hz: through a wall, a few hundred). */
+  songLevel(volume: number, cutoff = 20000): void {
+    const n = this.songNodes;
+    if (!n || !this.ctx) return;
+    n.gain.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.15);
+    n.filter.frequency.setTargetAtTime(cutoff, this.ctx.currentTime, 0.15);
+  }
+
+  stopSong(): void {
+    const n = this.songNodes;
+    if (!n) return;
+    this.songNodes = null;
+    try {
+      n.src.stop();
     } catch {
       // already ended
     }

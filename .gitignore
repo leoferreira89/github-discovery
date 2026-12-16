@@ -21,3 +21,7 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Local AI model checkouts and their Python environments (Hunyuan3D 2.0 / 2.1)
+/hunyuan3d/
+/hunyuan3d21/

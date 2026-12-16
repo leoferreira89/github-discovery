@@ -115,7 +115,8 @@ export class Physics {
   private addStatic(boxes: readonly Aabb[]): void {
     const w = this.world;
     const fixed = w.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    w.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0).setFriction(0.9), fixed);
+    // The ground: wide enough for the rooms built far off the street (the hotel's third floor is at z = -540).
+    w.createCollider(RAPIER.ColliderDesc.cuboid(1500, 0.5, 1500).setTranslation(0, -0.5, 0).setFriction(0.9), fixed);
     for (const b of boxes) {
       const desc = RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2)
         .setTranslation((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2)

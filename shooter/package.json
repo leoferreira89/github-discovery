@@ -12,6 +12,7 @@
     "model:thomas": "node tools/blender/build-model.mjs thomas_rigged",
     "model:thugs": "node tools/blender/build-thugs.mjs",
     "model:pedestrians": "node tools/blender/build-pedestrians.mjs",
+    "model:mixamo": "node tools/blender/build-mixamo.mjs",
     "model": "node tools/blender/build-model.mjs",
     "models": "node tools/blender/build-model.mjs gunsmith pierce_hart tenement hotel pawnshop lastcall tailor drugstore books barber cafe laundry sals diner jazz taxi odeon clinic",
     "models:stores": "node tools/blender/build-model.mjs tailor drugstore books barber cafe laundry sals diner jazz taxi odeon clinic"

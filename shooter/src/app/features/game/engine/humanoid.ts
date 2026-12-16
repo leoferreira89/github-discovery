@@ -2,7 +2,27 @@ import * as THREE from 'three';
 import type { Grip } from './weapon';
 
 /** What the body is doing, for skeletal animation (see thomas-model.ts, thug-model.ts). */
-export type MotionState = 'idle' | 'walk' | 'run' | 'crouch' | 'crouch_walk' | 'jump' | 'dive' | 'death';
+export type MotionState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'crouch'
+  | 'crouch_walk'
+  /** Sidesteps (spec 0030): walking to his left or right without turning. */
+  | 'strafe_l'
+  | 'strafe_r'
+  /** Crouched sidesteps (spec 0031). */
+  | 'crouch_strafe_l'
+  | 'crouch_strafe_r'
+  | 'jump'
+  | 'dive'
+  /** Shootdodges backwards and sideways (spec 0031): he keeps facing where he aims. */
+  | 'dive_back'
+  | 'dive_left'
+  | 'dive_right'
+  /** On a ladder (the fire escape's): the clip plays at his climbing speed, backwards going down. */
+  | 'climb'
+  | 'death';
 
 export interface Motion {
   state: MotionState;
@@ -21,6 +41,8 @@ export interface Humanoid {
   muzzle?: THREE.Object3D;
   /** Where a gun model's grip goes, in the right hand (rigged Thomas; spec 0008). */
   gunMount?: THREE.Object3D;
+  /** Where a pistol goes, when the hand holds it differently from a long gun (else gunMount). */
+  pistolMount?: THREE.Object3D;
   /** Switches the arms between the long-gun hold and the two-handed pistol hold. */
   setGrip?: (grip: Grip) => void;
   materials: THREE.MeshStandardMaterial[];
@@ -28,8 +50,10 @@ export interface Humanoid {
   hitMeshes: THREE.Mesh[];
   /** Skeletal animation driver (see thomas-model.ts); when set it replaces animateLegs. */
   animate?: (dt: number, motion: Motion) => void;
-  /** Plays the firing recoil on top of whatever the body is doing. */
-  recoil?: () => void;
+  /** The clip the skeletal animation is playing (for debugging and tests). */
+  clipName?: () => string;
+  /** Plays the firing recoil on top of whatever the body is doing; `weapon` (its id) picks the gun's own, if any. */
+  recoil?: (weapon?: string) => void;
   /** Plays the attack (a punch, or the weapon's recoil) on top of whatever the body is doing (thugs). */
   attack?: () => void;
   /** Plays a flinch from being hit on top of whatever the body is doing (thugs). */

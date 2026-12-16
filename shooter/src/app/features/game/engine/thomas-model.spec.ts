@@ -67,7 +67,7 @@ describe('attachThomasModel', () => {
 
   it('sets gait playback speed from ground speed, reversed when backing up', () => {
     const { h, hips } = setup();
-    const stride = STRIDE.run as number; // metres per 1 s cycle in the fake, so speed = stride plays at 1x
+    const stride = STRIDE['run']; // metres per 1 s cycle in the fake, so speed = stride plays at 1x
     h.animate?.(0.25, { state: 'run', speed: stride });
     expect(hips.position.x).toBeCloseTo(0.25, 3);
     h.animate?.(0.1, { state: 'run', speed: 2 * stride });

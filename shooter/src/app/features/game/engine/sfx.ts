@@ -37,12 +37,48 @@ export const SFX = {
   death: Array.from({ length: 8 }, (_, i) => `audio/vo/vo_death_${i + 1}.wav`),
 } as const;
 
+/** The bar's small sounds (2026-12-16, EzAudio, tools/audio/gen_bar_sfx.py), by the cue the bar's people give. */
+export const BAR_SFX = {
+  clink: set('bar_clink', 3),
+  cough: set('bar_cough', 2),
+  laugh: set('bar_laugh', 2),
+  cards: set('bar_cards', 2),
+  chips: set('bar_chips', 2),
+  register: set('bar_register', 1),
+  wipe: set('bar_wipe', 1),
+  hiccup: set('bar_hiccup', 2),
+  knock: set('hit_wood', 8),
+  coins: set('coins', 2),
+} as const;
+/** How loud each is, before distance. */
+export const BAR_SFX_LEVEL: Record<keyof typeof BAR_SFX, number> = {
+  clink: 0.35,
+  cough: 0.45,
+  laugh: 0.4,
+  cards: 0.4,
+  chips: 0.4,
+  register: 0.45,
+  wipe: 0.25,
+  hiccup: 0.5,
+  knock: 0.25,
+  coins: 0.35,
+};
+
+/** The street dogs' barks (2026-12-16, EzAudio): a run of them varies take by take. */
+export const DOG_BARK: Record<string, readonly string[]> = {
+  jack: [1, 2, 3].map((n) => `audio/sfx/dog_jack_bark_${n}.ogg`),
+  podengo: [1, 2, 3].map((n) => `audio/sfx/dog_podengo_bark_${n}.ogg`),
+};
+export const DOG_BARK_LEVEL: Record<string, number> = { jack: 0.55, podengo: 0.7 };
+
 /** Looping beds under the street (spec 0012). */
 export const BEDS = {
   rain: 'audio/amb/rain_loop.ogg',
   city: 'audio/amb/amb_city.ogg',
   traffic: 'audio/amb/traffic.ogg',
   bar: 'audio/amb/bar_murmur.wav',
+  /** Two men talking low: follows whoever is talking in the bar, louder as Thomas comes near. */
+  barTalk: 'audio/amb/bar_talk.ogg',
   yard: 'audio/amb/amb_warehouse.ogg',
   harbor: 'audio/amb/amb_harbor.ogg',
 } as const;

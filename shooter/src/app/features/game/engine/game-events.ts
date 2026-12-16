@@ -120,7 +120,9 @@ export type GameEvent =
   /** Morelli's counter (spec 0023); null closes it. */
   | { type: 'shop'; shop: ShopView | null }
   /** A conversation (spec 0017), or null when it's over. */
-  | { type: 'talk'; talk: TalkView | null };
+  | { type: 'talk'; talk: TalkView | null }
+  /** A comic-book cutscene (public/cutscenes/<id>/comic.json), or null when it's over. */
+  | { type: 'comic'; comic: string | null };
 
 export interface GameSink {
   status(status: GameStatus): void;

@@ -4,14 +4,22 @@ import type { Effects } from '../effects';
 import type { Enemy } from '../enemy';
 import type { CaseNote, ChapterResults, ClueView, GameEvent, RoomView } from '../game-events';
 import { END, MACHINE_PARTS, YARD_X } from '../map/layout';
+import { SCRIPTED_SEDAN } from '../map/cars';
+import { type FireLadder, LADDER_CLIMB } from '../map/fire-ladder';
 import { type Conversation, Talk, type TalkLine, type TalkView } from '../dialogue';
 import { type LootItem, type LootTable, type LootView, lootView, rollLoot } from '../loot';
 import { OFFICE_SPOTS } from '../map/office';
-import { FIRE_ESCAPE, type RoomId, type Spot } from '../map/rooms';
+import { FIRE_ESCAPE, type RoomId, type Spot, TENEMENT_DOOR } from '../map/rooms';
+import { FLAT2_SPOTS } from '../map/rooms/flat2';
+import { HALL_SPOTS } from '../map/rooms/hall';
+import { HARTS_ROOM_SPOTS } from '../map/rooms/harts-room';
+import { SHAFT_SPOTS } from '../map/rooms/shaft';
 import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH } from '../map/rooms/tunnel';
 import { BACKROOM_GUARDS, BACKROOM_SPOTS } from '../map/rooms/backroom';
 import { BAR_SPOTS } from '../map/rooms/bar';
 import { FLAT_SPOTS } from '../map/rooms/flat';
+import { HOTEL_SPOTS } from '../map/rooms/hotel';
+import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
 import { PED_SPOTS, streetVoice } from '../map/pedestrians';
 import { STORY_SPOTS } from '../map/story-dressing';
 import type { Physics } from '../physics';
@@ -41,6 +49,8 @@ export interface StoryHost {
   readonly effects: Effects;
   readonly sounds: SoundBank;
   readonly carModels: Promise<THREE.Object3D | null>;
+  /** The Tenement's drop ladder: pulled down, then climbed up to the flat. */
+  readonly fireLadder: FireLadder;
   physics(): Physics | null;
   emit(e: GameEvent): void;
   /** Shows a clue and/or a painted room over the street (status 'reading'); both null to go back to the street. */
@@ -58,13 +68,19 @@ export interface StoryHost {
   finish(results: ChapterResults): void;
   /** Through a door: into one of the rooms (spec 0015, spec 0025), or back out to the street by the way he came. */
   enterRoom(room: RoomId, at?: Spot): void;
+  /** The Riverside's elevator dial, in the lobby: which floor the car is at (spec 0026). */
+  setElevator(floor: number): void;
   leaveRoom(): void;
   /** The back room's card-table cash is in his pocket: off the table. */
   takeBackroomCash(): void;
+  /** The Last Call's jukebox plays `song` (public/audio/music/juke_<song>.ogg). */
+  playSong(song: string): void;
   /** A conversation (spec 0017) over the paused street (status 'reading'), or null when it is over. */
   showTalk(view: TalkView | null): void;
   /** Looting (spec 0016): a searched body's pockets over the paused street (status 'reading'), or null to put them away. */
   showLoot(view: LootView | null): void;
+  /** A comic-book cutscene (public/cutscenes/<id>/comic.json) over the paused street; the chapter hears comicDone(). */
+  showComic(id: string): void;
   /** What kind of man he was, for what he carries. */
   lootTable(enemy: Enemy): LootTable;
   /** Thomas's Luck: more cash on the dead. */
@@ -82,8 +98,14 @@ export interface StoryHost {
   litAt(x: number, z: number): boolean;
 }
 
-/** The jukebox's five songs (STORYLINE's, all the city's own). */
-const JUKEBOX = ['Eleven Forty-Seven', 'Delancey Street Shuffle', 'Last Train to Eastfield', 'Neon and Rain', 'One More Before the Tone'];
+/** The jukebox's five songs (STORYLINE's, all the city's own; made with ACE-Step by tools/audio/gen_jukebox.py). */
+const JUKEBOX = [
+  { id: 'eleven_forty_seven', key: 'A1', title: 'Eleven Forty-Seven' },
+  { id: 'delancey_shuffle', key: 'A2', title: 'Delancey Street Shuffle' },
+  { id: 'last_train', key: 'A3', title: 'Last Train to Eastfield' },
+  { id: 'neon_and_rain', key: 'B1', title: 'Neon and Rain' },
+  { id: 'before_the_tone', key: 'B2', title: 'One More Before the Tone' },
+] as const;
 
 type AddInteractable = (id: string, at: { x: number; z: number }, radius: number, prompt: () => string | null, use: () => void) => void;
 type AddSight = (id: string, spot: { x: number; z: number }, radius: number, label: string) => void;
@@ -109,6 +131,12 @@ const DOORS = SFX.door;
 
 /** The clues that go on the case notes (the chapter's "clues found"). */
 const CLUES: Record<string, ClueView> = {
+  hartsBoard: {
+    title: "HART'S CASE BOARD",
+    picture: 'clues/hart_board.webp',
+    text: 'THE GIRL FROM 305, "I. VALE". THE RIVERSIDE. DOCK SEVEN, MIDNIGHT. SIX NEWSPAPER CUTTINGS, SIX PEOPLE WHO "MOVED AWAY", A RED EYE PENCILLED BY EACH. RED STRING FROM ALL OF THEM TO ONE PHOTOGRAPH IN THE MIDDLE: ME, ON DELANCEY STREET, IN BROAD DAYLIGHT. UNDER IT, IN HART\'S HAND: "WHO IS HE IN THE DAY?"',
+    isClue: true,
+  },
   message: {
     title: "HART'S ANSWERING MACHINE",
     picture: 'clues/hart_message.webp',
@@ -145,6 +173,31 @@ const CLUES: Record<string, ClueView> = {
     text: 'A MATCHBOOK FROM THE RIVERSIDE HOTEL, FROM HIS COAT POCKET. "305" IS WRITTEN INSIDE, IN HART\'S HANDWRITING. WHAT IS IT DOING ON ONE OF THE EYE\'S MEN?',
     isClue: true,
   },
+  // The Riverside (spec 0026).
+  register: {
+    title: 'THE HOTEL REGISTER',
+    picture: null,
+    text: 'ROOM 305: "MISS I. VALE", A WEEK PAID IN CASH. AND TONIGHT\'S LAST LINE, IN THE CLERK\'S HAND: TWO "COUSINS", TO SEE MISS VALE. NO NAMES.',
+    isClue: true,
+  },
+  notebook: {
+    title: "HART'S NOTEBOOK",
+    picture: null,
+    text: 'TAPED UNDER THE BED FRAME IN 305, WHERE ONLY A MAN LYING ON THE FLOOR WOULD FIND IT. HART HID IT FOR TOM. THE LAST PAGE, IN A HURRY: "DOCK SEVEN, MIDNIGHT. THE EYE IS SOMEBODY WE KNOW."',
+    isClue: true,
+  },
+  passKey: {
+    title: 'THE PASS KEY',
+    picture: null,
+    text: 'THE MAID\'S PASS KEY, ON A BRASS TAG: "RIVERSIDE · THIRD FLOOR". IT OPENS EVERY DOOR ON THE FLOOR. ONE OF THEM IS 309.',
+    isClue: true,
+  },
+  watchLog: {
+    title: 'THE WATCH LOG',
+    picture: null,
+    text: 'A WEEK OF NIGHTS IN PENCIL, FROM ROOM 309. "V." IN AND OUT. "BIG MAN, LOBBY": HART, FOUR NIGHTS. "PHONED YARD." THE LAST LINES: "1:30 V. WINDOW?" "2:10 TOLD THEM." AND UNDER IT, FRESH: "PIERCE. LET HIM LOOK. HE GOES TO THE DOCK LIKE HART DID."',
+    isClue: true,
+  },
   manifest: {
     title: 'THE MANIFEST',
     picture: 'clues/manifest.webp',
@@ -155,6 +208,58 @@ const CLUES: Record<string, ClueView> = {
 
 /** Things looked at that are not clues. */
 const SIGHTS: Record<string, ClueView> = {
+  hartsLock: {
+    title: "HART'S ROOM",
+    picture: 'clues/hart_keyhole.webp',
+    text: "LOCKED. FRESH SCRATCHES ROUND THE KEYHOLE, AND THE TIP OF A PICK SNAPPED OFF IN IT. IT HELD. HART KEEPS A SPARE KEY WITH THE BARMAN AT THE LAST CALL.",
+    isClue: false,
+  },
+  // The Riverside's lobby and third floor (spec 0026).
+  h_keys: { title: 'THE KEY RACK', picture: null, text: "A KEY ON EVERY HOOK BUT FOUR. 305'S HOOK IS EMPTY.", isClue: false },
+  h_switch: { title: 'THE SWITCHBOARD', picture: null, text: 'ONE LAMP LIT ON THE BOARD, BLINKING: 305. NOBODY ANSWERS IT.', isClue: false },
+  h_mail: { title: 'THE MAIL CHUTE', picture: null, text: 'A BRASS CHUTE FROM EVERY FLOOR. A LETTER IS STUCK HALFWAY DOWN THE GLASS, GOING NOWHERE.', isClue: false },
+  h_booth: {
+    title: 'THE TELEPHONE BOOTH',
+    picture: null,
+    text: 'THE DIRECTORY HANGS OPEN AT THE D\'S. DOCKS, DOCK SEVEN, THE HARBOUR OFFICE: SOMEBODY HAS TORN THE PAGE OUT.',
+    isClue: false,
+  },
+  h_letter: {
+    title: 'A LETTER HOME',
+    picture: null,
+    text: '"DEAR MARGARET. THE CITY IS THE SAME. I SLEEP ALL DAY AND I CAN\'T REMEMBER MY DREAMS. KISS THE CHILDREN. I DON\'T REMEMBER THEIR FACES TONIGHT."',
+    isClue: false,
+  },
+  h_painting: { title: 'THE PAINTING', picture: null, text: 'A RIVERBOAT AT SUNSET. NOBODY IN THIS CITY HAS SEEN A SUNSET. SOMEBODY PAINTED ONE ANYWAY.', isClue: false },
+  h_door: { title: 'THE DOOR OF 305', picture: null, text: 'KICKED IN, THE FRAME SPLIT AT THE LOCK. A SMALL RED EYE PAINTED ON THE DOOR, THE SAME AS THE ONE OVER THE BED.', isClue: false },
+  h_eye: {
+    title: 'THE EYE',
+    picture: null,
+    text: "A RED EYE, PAINTED OVER HER BED WHILE SHE SLEPT, OR WHILE SHE LAY THERE LISTENING. IT'S HOW THE EYE MARKS SOMEBODY FOR COLLECTING.",
+    isClue: false,
+  },
+  h_prints: { title: 'FOOTPRINTS', picture: null, text: 'BARE FEET, DRIED INTO THE DUST, FROM THE BED TO THE WINDOW: HERS. WET SHOE PRINTS FROM THE DOOR, ALL OVER: THEIRS.', isClue: false },
+  h_dresser: { title: 'THE DRESSER', picture: null, text: "EVERY DRAWER OUT AND DUMPED. STOCKINGS, A SLIP, A BLOUSE. THEY WEREN'T LOOKING FOR JEWELLERY.", isClue: false },
+  h_wardrobe: { title: 'THE WARDROBE', picture: null, text: 'ONE COAT, THROWN DOWN. SHE LEFT IT. SHE WENT OUT IN HER NIGHTDRESS, INTO THE RAIN.', isClue: false },
+  h_lamp: { title: 'THE LAMP', picture: null, text: "ON THE FLOOR, ITS SHADE CRUSHED, STILL BURNING. THEY DIDN'T EVEN SWITCH IT OFF.", isClue: false },
+  h_sink: { title: 'THE SINK', picture: null, text: 'HER TOOTHBRUSH IN THE GLASS. THE MIRROR CRACKED FROM ONE PUNCH.', isClue: false },
+  h_tray: { title: 'ROOM SERVICE', picture: null, text: 'A TRAY FOR 309: A STEAK, NOT TOUCHED. THE BILL IS MADE OUT TO A "MR. SMITH".', isClue: false },
+  // 309, the Eye's watch room (spec 0027).
+  ashes: {
+    title: 'THE WASTE BIN',
+    picture: null,
+    text: 'STILL SMOKING. A WEEK OF PAGES BURNT TO BLACK. ONE CORNER LEFT: "...DOCK 7..." WHOEVER KEPT THIS LOG HEARD THE SHOOTING AND WENT OUT THE WINDOW.',
+    isClue: false,
+  },
+  photos309: {
+    title: 'THE PHOTOGRAPHS',
+    picture: null,
+    text: 'THREE PHOTOGRAPHS PINNED UP, RED STRING BETWEEN THEM. "VALE". "HART". AND "PIERCE", WITH A RED EYE DRAWN OVER HIS FACE. THE PAINT IS STILL WET.',
+    isClue: false,
+  },
+  binoculars: { title: 'THE BINOCULARS', picture: null, text: 'ON THE SILL, FOCUSED ACROSS THE STREET. ON THE WINDOW OF PIERCE & HART.', isClue: false },
+  phone309: { title: 'THE FIELD TELEPHONE', picture: null, text: 'THE SAME ARMY SET AS IN THE TUNNEL. CHALKED ON THE CASE: "1 · ROOM. 2 · YARD. 3 · HOTEL."', isClue: false },
+  h_phone: { title: 'THE HOUSE PHONE', picture: null, text: 'OFF THE HOOK IT BUZZES. SOMEBODY DOWNSTAIRS IS LISTENING, OR NOBODY IS.', isClue: false },
   cabinet: { title: 'THE FILING CABINET', picture: null, text: 'OLD CASES. DIVORCES, INSURANCE JOBS, A STOLEN TRUMPET. NOTHING THAT GETS A MAN TAKEN.', isClue: false },
   desk: { title: "HART'S DESK", picture: null, text: "HART'S DESK. NEAT, LIKE HART. HE LEFT IN A HURRY ANYWAY.", isClue: false },
   bottle: { title: "HART'S BOTTLE", picture: 'clues/hart_bottle.webp', text: "HART'S BOTTLE, STILL HALF FULL. HART NEVER LEFT A BOTTLE HALF FULL IN HIS LIFE.", isClue: false },
@@ -231,6 +336,17 @@ const SIGHTS: Record<string, ClueView> = {
     text: 'HALF THE HANGERS BARE. ONE COAT LEFT, HIS. THE SUITCASE STILL ON TOP. A MAN WHO MOVES AWAY TAKES HIS SUITCASE.',
     isClue: false,
   },
+  // The way through the Tenement: the plank over the air shaft, 2B, the hall.
+  plank: {
+    title: 'THE BEDROOM WINDOW',
+    picture: null,
+    text: 'THE SASH IS UP. A SCAFFOLD PLANK LAID SILL TO SILL ACROSS THE AIR SHAFT, TO THE WINDOW OF 2B. COAL DUST ON THIS SILL, AND ON THE PLANK.',
+    isClue: false,
+  },
+  machine: { title: 'THE SEWING MACHINE', picture: null, text: 'A TREADLE MACHINE, A RED SLEEVE HALF SEWN UNDER THE FOOT. PIECEWORK. SHE WORKS NIGHTS AT THE LAUNDRY AND SEWS THE REST.', isClue: false },
+  bootprints: { title: 'THE BOOT PRINTS', picture: null, text: "COAL DUST, A DOCKER'S BOOTS, FROM THE SILL STRAIGHT TO THE DOOR. HE DIDN'T STOP TO LOOK ROUND. HE KNEW THE WAY.", isClue: false },
+  soldier: { title: 'THE PHOTOGRAPH', picture: null, text: 'A BOY IN UNIFORM. A BLACK RIBBON ON THE FRAME.', isClue: false },
+  door2A: { title: 'FLAT 2A', picture: null, text: 'THE DOOR OF 2A. CHAINED FROM THE INSIDE. THE ONLY WAY OUT OF THAT FLAT IS OVER A PLANK.', isClue: false },
   // The Last Call (spec 0025).
   hartsStool: { title: "HART'S STOOL", picture: null, text: "THE LAST STOOL AT THE BAR, HART'S. HIS ASHTRAY, EMPTY AND CLEAN. NOBODY SITS THERE.", isClue: false },
   phone: { title: 'THE PAY PHONE', picture: null, text: 'THE PAY PHONE. NUMBERS PENCILLED ON THE WALL AROUND IT. ONE OF THEM IS THE AGENCY\'S, IN HART\'S HAND.', isClue: false },
@@ -247,12 +363,19 @@ const SIGHTS: Record<string, ClueView> = {
 /** The office is a room to walk in now (spec 0015): map/office.ts; its things are interactables like the street's. */
 
 const OBJECTIVES = {
+  passKey: 'Lift the pass key off the man in the hall. Unseen.',
+  room309: 'Get into 309 before they know you are here.',
   agency: 'Check the agency. Hart always shows up.',
   docks: 'Follow Hart to the docks: through Delancey Freight.',
   yard: 'Find what the Eye is moving through the yard.',
   ambush: 'Survive.',
   river: 'Take the river road to Dock Seven.',
+  hartsKey: "Get Hart's spare key from the barman at the Last Call.",
+  hartsRoom: "Open Hart's room, in the office.",
 } as const;
+
+/** The office's leads, in the order they come: they give way to the docks, never to each other backwards. */
+const OFFICE_LEADS: readonly string[] = [OBJECTIVES.agency, OBJECTIVES.hartsKey, OBJECTIVES.hartsRoom];
 
 
 /** The Eye's two men in the back room (spec 0025): one at the card table, his back to the crates, one walking the aisle. */
@@ -274,6 +397,24 @@ const BACKROOM_MEN: GuardSpec[] = [
 const TUNNEL_MEN: GuardSpec[] = [
   { id: 'phone', role: 'room', ...TUNNEL_GUARDS.phone, facing: Math.PI, kind: 'grunt', voice: 1, gun: 'pistol' },
   { id: 'track', role: 'room', ...TUNNEL_GUARDS.track[0], facing: -Math.PI / 2, kind: 'gunner', voice: 5, gun: 'tommy', patrol: TUNNEL_GUARDS.track },
+];
+
+/** The Eye's "cousins" in 305 (spec 0026), still taking it apart, and the man they left smoking in the corridor. */
+const HOTEL_MEN: GuardSpec[] = [
+  { id: 'cousin1', role: 'room', ...HOTEL_FLOOR_GUARDS.dresser, facing: Math.PI / 2, kind: 'grunt', voice: 3, gun: 'pistol' },
+  { id: 'cousin2', role: 'room', ...HOTEL_FLOOR_GUARDS.window, facing: Math.PI, kind: 'gunner', voice: 2, gun: 'pistol' },
+  // The man in the hall (spec 0027) walks it end to end, with the maid's pass key in his pocket.
+  {
+    id: 'hall',
+    role: 'room',
+    ...HOTEL_FLOOR_GUARDS.hallBeat[0],
+    facing: Math.PI / 2,
+    kind: 'gunner',
+    voice: 4,
+    gun: 'tommy',
+    patrol: HOTEL_FLOOR_GUARDS.hallBeat,
+    carries: 'passKey',
+  },
 ];
 
 const LOOKOUTS: GuardSpec[] = [
@@ -416,6 +557,8 @@ export class Chapter1 {
   readonly guards: GuardSystem;
   private readonly found = new Set<string>();
   private readonly seen = new Set<string>();
+  /** What happens once the comic playing now is over. */
+  private afterComic: (() => void) | null = null;
   private readonly interactables: Interactable[] = [];
   private readonly notes: CaseNote[] = [];
   private objective = '';
@@ -428,8 +571,6 @@ export class Chapter1 {
   private spotted = 0;
   private sinceSpotted = 99;
   private salsUsed = false;
-  /** Songs played on the Last Call's jukebox. */
-  private songs = 0;
   /** The open conversation (spec 0017), and what has been asked in each. */
   private talk: Talk | null = null;
   private readonly asked = new Map<string, Set<string>>();
@@ -444,6 +585,8 @@ export class Chapter1 {
   private ended = false;
   private lightsOut = 0;
   private open: { clue: ClueView | null; room: RoomView | null } = { clue: null, room: null };
+  /** The objective to go back to once 309 is done with (spec 0027). */
+  private before309 = '';
   /** After the clue closes, run this (the manifest starts the ambush). */
   private afterClue: (() => void) | null = null;
   private readonly tmp = new THREE.Vector3();
@@ -470,7 +613,7 @@ export class Chapter1 {
       litAt: (x, z) => host.litAt(x, z),
     };
     this.guards = new GuardSystem(guardHost);
-    for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN]) this.guards.spawn(s);
+    for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN, ...HOTEL_MEN]) this.guards.spawn(s);
     this.buildInteractables();
     host.sounds.preload([...GUNSHOTS, ...TOMMY, ...PUNCHES.slice(0, 2), ...THUDS.slice(0, 2), DOORS[0]]);
     this.setObjective(OBJECTIVES.agency);
@@ -501,6 +644,17 @@ export class Chapter1 {
     if (!this.yardHinted && p.x > YARD_X - 6) {
       this.yardHinted = true;
       this.thought('yardHint');
+    }
+    // 309 (spec 0027): shooting on the floor before he gets in, and whoever keeps the log burns it.
+    if (!this.seen.has('in309') && !this.seen.has('logBurnt') && this.guards.guards.some((g) => HOTEL_MEN.some((s) => s.id === g.spec.id) && g.alive && g.state === 'alert')) {
+      this.seen.add('logBurnt');
+      this.thought('logBurnt');
+    }
+    // Into 305 for the first time (spec 0026).
+    const r305 = HOTEL_FLOOR_SPOTS.eye;
+    if (!this.seen.has('in305') && Math.abs(p.x - (r305.x + 1.0)) < 2.7 && p.z > r305.z - 4.2 && p.z < r305.z + 1.0) {
+      this.seen.add('in305');
+      this.thought('room305');
     }
     if (p.x > YARD_X + 1 && this.objective !== OBJECTIVES.yard && !this.found.has('manifest')) this.setObjective(OBJECTIVES.yard);
 
@@ -579,7 +733,7 @@ export class Chapter1 {
     if (id === 'exit') {
       this.host.sounds.play(DOORS[0], 0.6);
       this.show(null, null);
-      if (this.found.has('message') && this.objective === OBJECTIVES.agency) this.setObjective(OBJECTIVES.docks);
+      this.officeLead();
       return;
     }
     const clue = CLUES[id] ?? SIGHTS[id];
@@ -618,6 +772,15 @@ export class Chapter1 {
     add('agency', S.agencyDoor, 1.9, () => 'ENTER PIERCE & HART', () => {
       this.host.sounds.play(pick(DOORS), 0.6);
       this.host.enterRoom('office');
+      // The first time: somebody's in there (the comic, public/cutscenes/office_intruder), and gone by the window.
+      if (!this.seen.has('intruder')) {
+        this.seen.add('intruder');
+        this.afterComic = () => {
+          this.thought('intruder');
+          this.officeLead();
+        };
+        this.host.showComic('office_intruder');
+      }
     });
 
     // The office (spec 0015): what the painted room's hotspots were.
@@ -625,7 +788,7 @@ export class Chapter1 {
     add('officeExit', O.streetDoor, 1.3, () => 'BACK TO THE STREET', () => {
       this.host.sounds.play(pick(DOORS), 0.6);
       this.host.leaveRoom();
-      if (this.found.has('message') && this.objective === OBJECTIVES.agency) this.setObjective(OBJECTIVES.docks);
+      this.officeLead();
     });
     const sight = (id: string, spot: { x: number; z: number }, radius: number, label: string) =>
       add(id, spot, radius, () => label, () => this.look(id, CLUES[id] ?? SIGHTS[id]));
@@ -634,7 +797,17 @@ export class Chapter1 {
     sight('message', O.message, 0.95, 'THE ANSWERING MACHINE');
     sight('desk', O.desk, 0.95, "HART'S DESK");
     sight('bottle', O.bottle, 0.85, "HART'S BOTTLE");
-    sight('hartsDoor', O.hartsDoor, 1.3, "HART'S ROOM");
+    // Hart's door: the intruder's pick broke in it; the spare key's at the Last Call.
+    add('hartsDoor', O.hartsDoor, 1.3, () => (this.seen.has('hartsKey') ? "UNLOCK HART'S ROOM" : "HART'S ROOM"), () => {
+      if (!this.seen.has('hartsKey')) return this.look('hartsLock', SIGHTS['hartsLock']);
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('hartsRoom');
+      if (!this.seen.has('inHartsRoom')) {
+        this.seen.add('inHartsRoom');
+        this.thought('hartsRoomIn');
+      }
+    });
+    this.hartsRoomInteractables(add);
     add('poster', S.poster, 2, () => 'READ THE POSTER', () => this.look('poster', CLUES['poster']));
     add('gunsmith', S.gunsmithDoor, 1.9, () => 'MORELLI & SONS · GUNSMITH', () => this.host.openShop());
     add('alleyDoor', S.alleyDoor, 1.8, () => (alleyGuard() ? null : this.found.has('alley') ? 'TRY THE DOOR' : 'LISTEN AT THE DOOR'), () => {
@@ -650,6 +823,7 @@ export class Chapter1 {
     this.backroomInteractables(add, sight);
     this.flatInteractables(add, sight);
     this.barInteractables(add, sight);
+    this.hotelInteractables(add, sight);
     // The lookouts (spec 0017): E at his post, while the street is quiet, to talk.
     for (const spec of LOOKOUTS) {
       const g = () => this.guards.guards.find((x) => x.spec.id === spec.id && x.alive && x.role === 'lookout');
@@ -667,9 +841,14 @@ export class Chapter1 {
     add('talk-vagrant', VAGRANT_SPOT, 2.1, () => (this.host.personHere('vagrant') ? 'TALK TO THE MAN IN THE DOORWAY' : null), () =>
       this.startTalk(this.vagrantTalk()),
     );
-    add('hotel', S.hotelDoor, 1.9, () => 'THE RIVERSIDE HOTEL', () =>
-      this.thought('hotel'),
-    );
+    add('hotel', S.hotelDoor, 1.9, () => 'THE RIVERSIDE HOTEL', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('hotel');
+      if (!this.seen.has('inHotel')) {
+        this.seen.add('inHotel');
+        this.thought('hotelIn');
+      }
+    });
     add('pawn', S.pawnDoor, 1.9, () => 'KNOCK', () => this.look('pawn', SIGHTS['pawn']));
     add('sals', S.salsCart, 2.2, () => (this.salsUsed ? null : "SAL'S HOT DOGS"), () => {
       this.salsUsed = true;
@@ -684,14 +863,28 @@ export class Chapter1 {
         this.thought('barIn');
       }
     });
-    add('fireEscape', FIRE_ESCAPE, 1.7, () => (this.seen.has('ladder') ? 'CLIMB THE FIRE ESCAPE' : 'PULL DOWN THE LADDER'), () => {
-      this.seen.add('ladder');
-      this.host.sounds.play(pick(DOORS), 0.3);
-      this.host.enterRoom('flat');
-      if (!this.seen.has('inFlat')) {
-        this.seen.add('inFlat');
-        this.thought('flatIn');
+    // The drop ladder: pulled down once (it stays down), then climbed (W up, S down); at the landing, in at the window.
+    const ladder = this.host.fireLadder;
+    add('fireEscape', FIRE_ESCAPE, 1.4, () => {
+      if (this.host.player.climbing) return null;
+      if (this.seen.has('ladder') && !ladder.down) ladder.lower(true); // pulled on an earlier visit
+      return this.seen.has('ladder') ? 'CLIMB THE FIRE ESCAPE' : 'PULL DOWN THE LADDER';
+    }, () => {
+      if (!this.seen.has('ladder')) {
+        this.seen.add('ladder');
+        ladder.lower();
+        this.host.sounds.play(pick(DOORS), 0.35);
+        return;
       }
+      const C = LADDER_CLIMB;
+      this.host.player.startClimb(C.x, C.z, C.facing, C.top, () => {
+        this.host.sounds.play(pick(DOORS), 0.3);
+        this.host.enterRoom('flat');
+        if (!this.seen.has('inFlat')) {
+          this.seen.add('inFlat');
+          this.thought('flatIn');
+        }
+      });
     });
     add('paper', S.newsStand, 2.2, () => 'TAKE A PAPER', () => this.look('paper', SIGHTS['paper']));
     add('manifest', MACHINE_PARTS[0], 2.4, () => (this.found.has('manifest') ? null : 'READ THE MANIFEST'), () => {
@@ -775,12 +968,442 @@ export class Chapter1 {
     sight('radio', F.radio, 1.0, 'THE RADIO');
     sight('frontDoor', F.frontDoor, 1.0, 'THE FRONT DOOR');
     sight('wardrobe', F.wardrobe, 1.1, 'THE WARDROBE');
+    // The shaft window: first he sees the plank, then he goes out on it.
+    add('plankWindow', F.shaftWindow, 1.0, () => (this.seen.has('plank') ? 'OUT ONTO THE PLANK' : 'THE BEDROOM WINDOW'), () => {
+      if (!this.seen.has('plank')) return this.look('plank', SIGHTS['plank']);
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('shaft');
+      if (!this.seen.has('inShaft')) {
+        this.seen.add('inShaft');
+        this.thought('shaftIn');
+      }
+    });
+    this.tenementInteractables(add, sight);
     add('dresser', F.dresser, 1.0, () => (this.seen.has('dresserSearched') ? null : 'SEARCH THE DRESSER'), () => {
       this.seen.add('dresserSearched');
       this.host.pocket({ kind: 'money', amount: 12 });
       this.host.emit({ type: 'note', text: '+$12' });
       this.thought('dresser');
     });
+  }
+
+  /** The rest of the way through the Tenement: the plank, 2B, the hall, the stairs down and the street door. */
+  private tenementInteractables(add: AddInteractable, sight: AddSight): void {
+    const P = SHAFT_SPOTS;
+    const B = FLAT2_SPOTS;
+    const H = HALL_SPOTS;
+    add('shaftBack', P.westWindow, 0.8, () => 'BACK IN THROUGH 2A', () => {
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('flat', FLAT_SPOTS.fromShaft);
+    });
+    add('shaftAcross', P.eastWindow, 0.8, () => 'IN THROUGH THE WINDOW', () => {
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('flat2');
+      if (!this.seen.has('inFlat2')) {
+        this.seen.add('inFlat2');
+        this.thought('flat2In');
+      }
+    });
+    add('flat2Window', B.window, 1.0, () => 'BACK ONTO THE PLANK', () => {
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('shaft', SHAFT_SPOTS.east);
+    });
+    add('flat2Door', B.door, 1.0, () => 'OUT TO THE HALL', () => {
+      this.host.sounds.play(pick(DOORS), 0.4);
+      this.host.enterRoom('hall', H.from2B);
+      if (!this.seen.has('inHall')) {
+        this.seen.add('inHall');
+        this.thought('hallIn');
+      }
+    });
+    sight('machine', B.machine, 1.0, 'THE SEWING MACHINE');
+    sight('bootprints', B.bootprints, 1.0, 'THE BOOT PRINTS');
+    sight('soldier', B.photo, 0.9, 'THE PHOTOGRAPH');
+    add('hallStairs', H.stairs, 1.1, () => 'DOWN TO THE STREET', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.leaveRoom();
+    });
+    add('door2B', H.door2B, 0.9, () => 'INTO 2B', () => {
+      this.host.sounds.play(pick(DOORS), 0.4);
+      this.host.enterRoom('flat2', FLAT2_SPOTS.fromHall);
+    });
+    sight('door2A', H.door2A, 0.9, 'FLAT 2A');
+    add('tenementDoor', TENEMENT_DOOR, 1.4, () => 'INTO THE TENEMENT', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('hall');
+    });
+  }
+
+  /** The Riverside (spec 0026): the lobby's people and things, the ride up, the third floor and 305. */
+  private hotelInteractables(add: AddInteractable, sight: AddSight): void {
+    const L = HOTEL_SPOTS;
+    const F = HOTEL_FLOOR_SPOTS;
+    add('hotelExit', L.streetDoor, 1.3, () => 'BACK TO THE STREET', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.leaveRoom();
+    });
+    add('clerk', L.desk, 1.2, () => 'TALK TO THE CLERK', () => this.startTalk(this.clerkTalk()));
+    add('register', L.register, 0.9, () => 'THE REGISTER', () => this.look('register', CLUES['register']));
+    sight('h_keys', L.keyRack, 0.9, 'THE KEY RACK');
+    sight('h_switch', L.switchboard, 0.9, 'THE SWITCHBOARD');
+    add('bellhop', L.bellhop, 1.3, () => 'TALK TO THE BELLHOP', () => this.startTalk(this.bellhopTalk()));
+    add('lady', L.lady, 1.4, () => 'TALK TO THE LADY', () => this.startTalk(this.ladyTalk()));
+    add('elevator', L.elevator, 1.3, () => 'THE ELEVATOR', () => this.startTalk(this.operatorTalk()));
+    add('hotelStairs', L.stairs, 1.3, () => 'TAKE THE STAIRS', () => {
+      this.host.sounds.play(pick(DOORS), 0.3);
+      this.host.enterRoom('hotel3', F.fromStairs);
+      if (!this.seen.has('hotelStairs')) {
+        this.seen.add('hotelStairs');
+        this.thought('hotelStairs');
+      }
+    });
+    sight('h_mail', L.mailChute, 0.9, 'THE MAIL CHUTE');
+    sight('h_booth', L.phoneBooth, 1.1, 'THE TELEPHONE BOOTH');
+    sight('h_letter', L.writingDesk, 1.0, 'THE WRITING DESK');
+    sight('h_painting', L.painting, 1.4, 'THE PAINTING');
+    // Upstairs.
+    add('elevatorDown', F.elevator, 1.2, () => 'RING FOR THE ELEVATOR', () => {
+      this.host.sounds.play(pick(DOORS), 0.3);
+      this.host.setElevator(1);
+      this.host.enterRoom('hotel', L.elevator);
+    });
+    add('stairsDown', F.stairs, 1.1, () => 'DOWN THE STAIRS', () => {
+      this.host.sounds.play(pick(DOORS), 0.3);
+      this.host.enterRoom('hotel', L.stairs);
+    });
+    sight('h_door', F.door305, 1.0, 'THE DOOR OF 305');
+    sight('h_eye', F.eye, 1.1, 'THE EYE');
+    sight('h_prints', F.footprints, 1.0, 'FOOTPRINTS');
+    sight('h_dresser', F.dresser, 1.0, 'THE DRESSER');
+    sight('h_wardrobe', F.wardrobe, 1.0, 'THE WARDROBE');
+    sight('h_lamp', F.lamp, 0.8, 'THE LAMP');
+    sight('h_sink', F.sink, 0.9, 'THE SINK');
+    sight('h_tray', F.tray, 1.0, 'ROOM SERVICE');
+    sight('h_phone', F.housePhone, 0.9, 'THE HOUSE PHONE');
+    // 309 (spec 0027): locked, the pass key on the man in the hall; lift it from behind, or take it off him.
+    add('liftKey', F.door305, 99, () => (this.liftable() ? 'LIFT THE PASS KEY' : null), () => {
+      const g = this.liftable();
+      if (!g) return;
+      this.host.sounds.play(pick(SFX.pickup), 0.25);
+      this.host.addXp(XP.talk);
+      this.look('passKey', CLUES['passKey']);
+      if (this.objective !== OBJECTIVES.passKey) this.before309 = this.objective;
+      this.setObjective(OBJECTIVES.room309);
+    });
+    add('door309', F.door309, 1.0, () => (this.found.has('passKey') ? 'UNLOCK 309' : 'THE DOOR OF 309'), () => {
+      if (!this.found.has('passKey')) {
+        this.thought('locked309');
+        if (this.objective !== OBJECTIVES.room309 && this.objective !== OBJECTIVES.passKey) {
+          this.before309 = this.objective;
+          this.setObjective(OBJECTIVES.passKey);
+        }
+        return;
+      }
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('hotel3', F.inside309);
+      if (!this.seen.has('in309')) {
+        this.seen.add('in309');
+        this.thought(this.seen.has('logBurnt') ? 'in309Late' : 'in309');
+        if (this.before309 && (this.objective === OBJECTIVES.room309 || this.objective === OBJECTIVES.passKey)) this.setObjective(this.before309);
+      }
+    });
+    add('exit309', F.exit309, 0.8, () => 'BACK TO THE CORRIDOR', () => {
+      this.host.sounds.play(pick(DOORS), 0.25);
+      this.host.enterRoom('hotel3', { ...F.door309, yaw: 0 });
+    });
+    add('watchLog', F.watchLog, 1.0, () => (this.seen.has('logBurnt') ? 'THE WASTE BIN' : 'THE WATCH LOG'), () =>
+      this.seen.has('logBurnt') ? this.look('ashes', SIGHTS['ashes']) : this.look('watchLog', CLUES['watchLog']),
+    );
+    sight('photos309', F.photos309, 1.1, 'THE PHOTOGRAPHS');
+    sight('binoculars', F.binoculars, 0.9, 'THE BINOCULARS');
+    sight('phone309', F.phone309, 0.9, 'THE FIELD TELEPHONE');
+    add('envelope', F.envelope, 0.9, () => (this.seen.has('envelope') ? null : 'THE COAT ON THE HOOK'), () => {
+      this.seen.add('envelope');
+      this.host.pocket({ kind: 'money', amount: 30 });
+      this.host.sounds.play(pick(SFX.coins), 0.5);
+      this.host.emit({ type: 'note', text: '+$30' });
+      this.thought('envelope');
+    });
+    add('maid', F.maidCart, 1.5, () => 'TALK TO THE MAID', () => this.startTalk(this.maidTalk()));
+    add('underBed', F.underBed, 1.0, () => (this.found.has('notebook') ? null : 'LOOK UNDER THE BED'), () => {
+      this.look('notebook', CLUES['notebook']);
+    });
+    add('hotelWindow', F.window, 1.1, () => 'OUT THE WINDOW', () => {
+      this.host.sounds.play(pick(DOORS), 0.3);
+      this.host.leaveRoom();
+      if (!this.seen.has('hotelWindow')) {
+        this.seen.add('hotelWindow');
+        this.thought('hotelWindow');
+      }
+    });
+  }
+
+  /** The man in the hall, if Thomas is right behind him and he hasn't noticed: his pockets are in reach. */
+  private liftable(): Guard | null {
+    const g = this.guards.guards.find((x) => x.spec.id === 'hall');
+    if (!g?.alive || !g.unaware || this.found.has('passKey')) return null;
+    const p = this.host.player.position;
+    const e = g.enemy;
+    const dx = p.x - e.position.x;
+    const dz = p.z - e.position.z;
+    const d = Math.hypot(dx, dz);
+    return d < 1.5 && (-Math.sin(e.facing) * dx - Math.cos(e.facing) * dz) / (d || 1) < -0.3 ? g : null;
+  }
+
+  private clerkTalk(): Conversation {
+    const he = (text: string): TalkLine => ({ speaker: 'THE CLERK', text, voice: streetVoice('clerk', text) });
+    const me = (text: string): TalkLine => ({ speaker: 'THOMAS', text, voice: thomasSays(text) });
+    return {
+      id: 'clerk',
+      title: 'THE NIGHT CLERK',
+      sub: 'Thin and grey, sleeve garters, a pen. He finishes the line he is writing before he looks up.',
+      choices: [
+        { id: 'room', label: '"I need a room."', reply: [he("We're full, sir. We're full every night."), he('Nobody checks out of the Riverside. They just stop coming down.')] },
+        {
+          id: '305',
+          label: '"Who\'s in three-oh-five?"',
+          reply: [
+            he('A young lady. Miss Vale. Paid a week in cash and never once came down for breakfast.'),
+            he('Her cousins went up an hour ago. Two of them. They knew the room without asking.'),
+            me("Cousins. With red armbands, I'd bet."),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'hart',
+          label: '"A big man, grey hat, kind face. Was he here?"',
+          reply: [
+            he('Four nights running. In the armchair by the window, reading the same newspaper.'),
+            he("He asked after the young lady. Then one night he took the stairs instead of the elevator, and I didn't see him come down."),
+            me('Hart went up there. And from there he went to the docks.'),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'key',
+          label: '"I\'ll need the key to three-oh-five."',
+          reply: [he("The hook's empty, sir. It's been empty since the cousins went up."), he("I didn't give it to them. I want you to know that.")],
+        },
+        {
+          id: 'shaking',
+          label: '"You\'re shaking, friend."',
+          charisma: 2,
+          reply: [
+            he("Thirty-one years at this desk. Every morning the tone goes, and I go home, and I can't remember the walk."),
+            he("Last week I found a key from this rack in my day coat. Three-oh-five. I don't know how it got there."),
+            me("Nobody remembers the day. Nobody's supposed to."),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+      ],
+    };
+  }
+
+  private bellhopTalk(): Conversation {
+    const he = (text: string): TalkLine => ({ speaker: 'THE BELLHOP', text, voice: streetVoice('bellhop', text) });
+    const me = (text: string): TalkLine => ({ speaker: 'THOMAS', text, voice: thomasSays(text) });
+    return {
+      id: 'bellhop',
+      title: 'THE BELLHOP',
+      sub: 'Nineteen, freckles, a pillbox cap. His eyes go to your hands before your face.',
+      choices: [
+        {
+          id: 'bag',
+          label: '"Can you carry something for me?"',
+          reply: [he("Sure thing, mister. Where's your bag?"), me('I travel light.'), he('Everybody in this town travels light. Some go up light and come down lighter.')],
+        },
+        {
+          id: 'cousins',
+          label: '"The two who went up. Which way did they go?"',
+          reply: [
+            he("Not the elevator. Mr. Pruitt would've seen their faces. They took the stairs, two at a time."),
+            he("One of them stayed in the hall up there. Smoking. He's still up there."),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'tip',
+          label: '[TIP HIM · $1]',
+          when: () => this.host.cash() >= 1,
+          reply: [
+            he('Thanks, mister.'),
+            he("Three nights ago I saw a lady on the fire escape out back. No shoes. Going down like she'd done it before."),
+            me('She got out. Good girl.'),
+          ],
+          then: () => {
+            this.host.spend(1);
+            this.host.sounds.play(pick(SFX.coins), 0.5);
+            this.host.addXp(XP.talk);
+          },
+        },
+      ],
+    };
+  }
+
+  private ladyTalk(): Conversation {
+    const he = (text: string): TalkLine => ({ speaker: 'THE LADY', text, voice: streetVoice('lady', text) });
+    const me = (text: string): TalkLine => ({ speaker: 'THOMAS', text, voice: thomasSays(text) });
+    return {
+      id: 'lady',
+      title: 'THE LADY AT THE TEA TABLE',
+      sub: 'A fox stole, a cup of tea gone cold, a cigarette. She has taken the chair that sees the doors.',
+      choices: [
+        {
+          id: 'waiting',
+          label: '"Waiting for someone?"',
+          reply: [he("Everyone in this lobby is waiting for someone, darling. The difference is, I know they aren't coming.")],
+        },
+        {
+          id: '305',
+          label: '"The girl in three-oh-five."',
+          reply: [
+            he('She cried at night. The walls in this place are paper.'),
+            he('Three nights ago she stopped. Then the window went up, and the fire escape rang like a bell.'),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'sleep',
+          label: '"You don\'t sleep."',
+          charisma: 1,
+          reply: [
+            he('I sleep all day, like a good citizen. And every evening I wake up with mud on my shoes.'),
+            he("I've never once been down to the river, detective."),
+            me('Mud from the river, on a woman who has never been there.'),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+      ],
+    };
+  }
+
+  /** The elevator man: a ride to the third floor, and what he noticed. */
+  private operatorTalk(): Conversation {
+    const he = (text: string): TalkLine => ({ speaker: 'THE ELEVATOR MAN', text, voice: streetVoice('operator', text) });
+    const me = (text: string): TalkLine => ({ speaker: 'THOMAS', text, voice: thomasSays(text) });
+    return {
+      id: 'operator',
+      title: 'THE ELEVATOR MAN',
+      sub: 'Old as the building, white gloves on the brass. "Going up?"',
+      choices: [
+        {
+          id: 'up',
+          label: '"Third floor."',
+          repeat: true,
+          ends: true,
+          reply: [],
+          then: () => {
+            this.host.sounds.play(pick(DOORS), 0.4);
+            this.host.setElevator(3);
+            this.host.enterRoom('hotel3', HOTEL_FLOOR_SPOTS.fromElevator);
+            if (!this.seen.has('hotelUp')) {
+              this.seen.add('hotelUp');
+              this.thought('hotelUp');
+            }
+          },
+        },
+        {
+          id: 'rode',
+          label: '"Did two men ride up tonight?"',
+          reply: [
+            he('Nobody rode up tonight but you, sir. But the bell rang for three an hour ago, and when I went up there was nobody waiting.'),
+            he('Somebody up there wanted me to see the hall was empty.'),
+          ],
+          then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'years',
+          label: '"How long have you run this car?"',
+          reply: [he('Since nineteen eleven. Before the tone. I remember when the night had an end to it.'), me('Before the tone. Nobody remembers before the tone.')],
+          then: () => this.host.addXp(XP.talk),
+        },
+      ],
+    };
+  }
+
+  private maidTalk(): Conversation {
+    const he = (text: string): TalkLine => ({ speaker: 'THE MAID', text, voice: streetVoice('maid', text) });
+    const me = (text: string): TalkLine => ({ speaker: 'THOMAS', text, voice: thomasSays(text) });
+    return {
+      id: 'maid',
+      title: 'THE MAID',
+      sub: 'Her back to the wall, her ring of keys in her fist.',
+      choices: [
+        {
+          id: '305',
+          label: '"What happened in three-oh-five?"',
+          reply: [he("I don't do three-oh-five tonight. I don't do it any night now."), he('They told me to keep to my cart, so I keep to my cart.')],
+        },
+        {
+          id: 'who',
+          label: '"Who told you?"',
+          reply: [
+            he('The one in the hall. He tipped his hat to me. There was a red eye stitched where the band goes.'),
+            he("Then he took my pass key right off my ring. Nobody goes in three-oh-nine, he said. Not even to turn down the bed."),
+            me("Three-oh-nine. Mister Smith's room."),
+          ],
+          then: () => {
+            this.host.addXp(XP.talk);
+            if (!this.found.has('passKey') && !this.seen.has('in309') && this.objective !== OBJECTIVES.passKey) {
+              this.before309 = this.objective;
+              this.setObjective(OBJECTIVES.passKey);
+            }
+          },
+        },
+        {
+          id: 'tip',
+          label: '[TIP HER · $2]',
+          when: () => this.host.cash() >= 2,
+          reply: [
+            he('Bless you.'),
+            he('Before all this, the big man who came asking. I saw him on his knees by her bed. He said nothing is ever under a bed but trouble.'),
+            me('Under the bed.'),
+          ],
+          then: () => {
+            this.host.spend(2);
+            this.host.sounds.play(pick(SFX.coins), 0.5);
+            this.host.addXp(XP.talk);
+          },
+        },
+      ],
+    };
+  }
+
+  /** Hart's room, behind the office's inner door: his case board, his drawer, the way back out. */
+  private hartsRoomInteractables(add: AddInteractable): void {
+    const R = HARTS_ROOM_SPOTS;
+    add('hartsRoomExit', R.door, 1.1, () => 'BACK TO THE OFFICE', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('office', { x: OFFICE_SPOTS.hartsDoor.x - 0.3, z: OFFICE_SPOTS.hartsDoor.z, yaw: -Math.PI / 2 });
+    });
+    add('hartsBoard', R.board, 1.2, () => "HART'S CASE BOARD", () => {
+      this.look('hartsBoard', CLUES['hartsBoard']);
+      this.officeLead();
+    });
+    add('hartsDrawer', R.drawer, 1.0, () => (this.seen.has('hartsDrawer') ? null : "HART'S DESK DRAWER"), () => {
+      this.seen.add('hartsDrawer');
+      this.host.pocket({ kind: 'money', amount: 40 });
+      this.host.pocket({ kind: 'ammo', amount: 12, weapon: 'pistol' });
+      this.host.sounds.play(pick(SFX.coins), 0.55);
+      this.host.emit({ type: 'note', text: '$40 · 12 ROUNDS (.38)' });
+      this.thought('hartsDrawer');
+    });
+  }
+
+  /** The comic is over: back to the street, then whatever it led to. */
+  comicDone(): void {
+    const then = this.afterComic;
+    this.afterComic = null;
+    this.show(null, null);
+    then?.();
+  }
+
+  /** Where the office points him next: the key, Hart's room, then the docks (once he's seen Hart's board). */
+  private officeLead(): void {
+    if (!OFFICE_LEADS.includes(this.objective)) return;
+    if (this.found.has('hartsBoard')) this.setObjective(OBJECTIVES.docks);
+    else if (this.seen.has('hartsKey')) this.setObjective(OBJECTIVES.hartsRoom);
+    else if (this.seen.has('intruder')) this.setObjective(OBJECTIVES.hartsKey);
   }
 
   /** The Last Call: a peaceful place. The barman, the jukebox, Hart's stool, the phone, the cards. */
@@ -796,12 +1419,32 @@ export class Chapter1 {
     sight('cards', B.cards, 1.4, 'THE CARD TABLE');
     add('jukebox', B.jukebox, 1.2, () => (this.host.cash() >= 5 ? 'THE JUKEBOX · $5' : 'THE JUKEBOX'), () => {
       if (this.host.cash() < 5) return this.thought('jukeboxBroke');
-      this.host.spend(5);
-      this.host.sounds.play(pick(SFX.coins), 0.5);
-      const song = JUKEBOX[this.songs++ % JUKEBOX.length];
-      this.host.emit({ type: 'note', text: `♪ "${song}"` });
+      this.startTalk(this.jukeboxPick());
     });
     add('restrooms', B.restrooms, 1.0, () => 'RESTROOMS', () => this.thought('restrooms'));
+  }
+
+  /** The jukebox's song list: a nickel's worth of song for five dollars, picked by its number. */
+  private jukeboxPick(): Conversation {
+    return {
+      id: 'jukebox',
+      title: 'THE JUKEBOX',
+      sub: 'Chrome and coloured glass, five records in the window, typed cards under them. FIVE DOLLARS A SONG, says a card taped over the slot.',
+      choices: JUKEBOX.map((s) => ({
+        id: s.id,
+        label: `[${s.key}] ${s.title.toUpperCase()}`,
+        repeat: true,
+        ends: true,
+        when: () => this.host.cash() >= 5,
+        reply: [],
+        then: () => {
+          this.host.spend(5);
+          this.host.sounds.play(pick(SFX.coins), 0.5);
+          this.host.playSong(s.id);
+          this.host.emit({ type: 'note', text: `♪ "${s.title}"` });
+        },
+      })),
+    };
   }
 
   private barmanTalk(): Conversation {
@@ -821,6 +1464,24 @@ export class Chapter1 {
             me("Hart doesn't leave a drink. Not for anybody."),
           ],
           then: () => this.host.addXp(XP.talk),
+        },
+        {
+          id: 'key',
+          label: '"Hart leaves a spare key with you."',
+          when: () => this.seen.has('intruder') && !this.seen.has('hartsKey'),
+          reply: [
+            he('Under the till, where he left it. "For the night I lose mine," he says.'),
+            he("Funny thing. A fella in a flat cap asked me for that key tonight. Said he was Hart's cousin."),
+            me("Hart hasn't got a cousin."),
+            he("That's what I told him. Then I told him I never heard of Hart."),
+          ],
+          then: () => {
+            this.seen.add('hartsKey');
+            this.host.sounds.play(pick(SFX.pickup), 0.5);
+            this.host.emit({ type: 'note', text: "HART'S SPARE KEY" });
+            this.host.addXp(XP.talk);
+            this.officeLead();
+          },
         },
         {
           id: 'eye',
@@ -1224,7 +1885,7 @@ export class Chapter1 {
   }
 
   private blackCar(scene: THREE.Object3D): THREE.Object3D | null {
-    const src = scene.getObjectByName('car_sedan');
+    const src = scene.getObjectByName(SCRIPTED_SEDAN) ?? scene.getObjectByName('car_sedan');
     if (!src) return null;
     const car = src.clone(true);
     const black = new THREE.MeshPhysicalMaterial({ color: 0x08090a, roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.08 });

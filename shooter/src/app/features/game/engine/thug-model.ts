@@ -26,6 +26,8 @@ export const RUN_FROM = 2.2;
 const DEFAULT_STRIDE: Record<'walk' | 'run', number> = { walk: 1.24, run: 3.0 };
 /** One-shots layered over whatever the body is doing, as rotation deltas from the rest pose. */
 const OVERLAYS = ['punch', 'shoot', 'hit', 'relaxed'];
+/** Mixamo rigs: the overlays leave the legs and hips to the gait underneath (a recoil must not stop his walk). */
+const LOWER_BODY = /^mixamorig\w*?(Hips|UpLeg|Leg|Foot|ToeBase|Toe_End)\./;
 /** Seconds to draw the gun, or put it away. */
 const DRAW_TIME = 0.35;
 const FADE = 0.2;
@@ -34,6 +36,8 @@ export interface Prepared {
   gltf: GLTF;
   clips: Map<string, THREE.AnimationClip>;
   stride: Record<'walk' | 'run', number>;
+  /** Metres per cycle of every travelling loop (Mixamo builds), by clip name. */
+  strides: Record<string, number>;
 }
 
 /** Loads every thug once; enemies then take cheap clones (skeleton, materials and mixer of their own). */
@@ -92,7 +96,7 @@ function prepare(gltf: GLTF): Prepared {
       const delta = new THREE.AnimationClip(
         clip.name,
         clip.duration,
-        clip.tracks.filter((t) => t.name.endsWith('.quaternion')).map((t) => t.clone()),
+        clip.tracks.filter((t) => t.name.endsWith('.quaternion') && !LOWER_BODY.test(t.name)).map((t) => t.clone()),
       );
       THREE.AnimationUtils.makeClipAdditive(delta);
       clips.set(clip.name, delta);
@@ -101,13 +105,15 @@ function prepare(gltf: GLTF): Prepared {
     }
   }
   let stride = { ...DEFAULT_STRIDE };
+  let strides: Record<string, number> = {};
   gltf.scene.traverse((o) => {
     const d = o.userData as Record<string, unknown>;
     if (typeof d['stride_walk'] === 'number' && typeof d['stride_run'] === 'number') {
       stride = { walk: d['stride_walk'], run: d['stride_run'] };
     }
+    if (typeof d['strides'] === 'string') strides = JSON.parse(d['strides']) as Record<string, number>;
   });
-  return { gltf, clips, stride };
+  return { gltf, clips, stride, strides };
 }
 
 /**
@@ -172,41 +178,60 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   };
 
   // Gun away (arms hanging) or out (spec 0024). Gunmen start with it out until the game says otherwise.
+  // Hand-rigged models blend a `relaxed` overlay in; Mixamo ones have whole relaxed clips (idle_relaxed,
+  // walk_relaxed) that stand in for their armed twins.
   const relaxed = action('relaxed');
   relaxed?.setEffectiveWeight(0).play();
+  const calmClips = thug.clips.has('idle_relaxed');
   const gun = model.getObjectByName('gun');
   let relaxedTarget = 0;
+  let calm = false;
+  let calmFor = 0;
   h.setArmed = relaxed
     ? (armed: boolean) => {
         relaxedTarget = armed ? 0 : 1;
         // Out of sight as soon as he puts it away; back in his hand as he starts to draw.
         if (gun && armed) gun.visible = true;
       }
-    : undefined;
+    : calmClips
+      ? (armed: boolean) => {
+          calm = !armed;
+          calmFor = 0;
+          if (gun && armed) gun.visible = true;
+        }
+      : undefined;
 
   let current: THREE.AnimationAction | undefined;
   let state: MotionState | undefined;
+  let playingCalm = false;
+  const strideOf = (clip: string, s: 'walk' | 'run') => thug.strides[clip] ?? thug.stride[s];
   h.animate = (dt: number, m: Motion) => {
     if (relaxed && relaxed.weight !== relaxedTarget) {
       const step = dt / DRAW_TIME;
       relaxed.setEffectiveWeight(relaxedTarget > relaxed.weight ? Math.min(1, relaxed.weight + step) : Math.max(0, relaxed.weight - step));
       if (gun && relaxed.weight > 0.5) gun.visible = false;
     }
-    if (m.state !== state) {
-      const next = baseAction(m.state) ?? baseAction('idle');
+    if (calm) {
+      calmFor += dt;
+      if (gun && calmFor > DRAW_TIME / 2) gun.visible = false;
+    }
+    if (m.state !== state || calm !== playingCalm) {
+      const relaxedClip = calm && m.state !== 'death' ? baseAction(`${m.state}_relaxed` as MotionState) : undefined;
+      const next = relaxedClip ?? baseAction(m.state) ?? baseAction('idle');
       if (next && next !== current) {
         const gaits: MotionState[] = ['walk', 'run'];
         const phase = current && state && gaits.includes(state) && gaits.includes(m.state) ? current.time / current.getClip().duration : 0;
         next.reset();
         next.time = phase * next.getClip().duration;
-        next.fadeIn(FADE).play();
-        current?.fadeOut(FADE);
+        next.fadeIn(m.state !== state ? FADE : DRAW_TIME).play();
+        current?.fadeOut(m.state !== state ? FADE : DRAW_TIME);
         current = next;
       }
       state = m.state;
+      playingCalm = calm;
     }
     if (current && (m.state === 'walk' || m.state === 'run')) {
-      current.timeScale = m.speed / (thug.stride[m.state] / current.getClip().duration);
+      current.timeScale = m.speed / (strideOf(current.getClip().name, m.state) / current.getClip().duration);
     } else if (current) {
       current.timeScale = 1;
     }

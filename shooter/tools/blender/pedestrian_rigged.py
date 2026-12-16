@@ -12,6 +12,8 @@ Roles and clips (30 fps, in place; walk/run strides stored on the rig as extras,
   smoker    a cigarette in the right hand (ember material "Ember"), left hand in the pocket
                                  smoke (an 8 s loop: a drag, then the hand comes down), walk, run
   sitter    sits against a wall, knees up      sit (breathing; now and then a hand held out), cower
+  staff     hotel staff (spec 0026), arms free  idle, walk, run, desk (hands on a counter, writes in the register,
+                                 looks up), attend (hands behind the back, weight shifts, a glance round), sit_chair
 Shares thug_rigged.py's measuring, skeleton, skinning and animation helpers (copied, Blender scripts run alone).
 """
 
@@ -29,7 +31,7 @@ NAME, ROLE = ARGS[0], ARGS[1]
 COAT = "--coat" in sys.argv
 OUT = os.path.abspath(ARGS[2])
 PREVIEW = os.path.abspath(ARGS[3]) if len(ARGS) > 3 else None
-assert ROLE in ("walker", "umbrella", "smoker", "sitter"), ROLE
+assert ROLE in ("walker", "umbrella", "smoker", "sitter", "staff"), ROLE
 WEAPON = "none"
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPS = 30
@@ -162,7 +164,8 @@ def nearest(p, bones, power=6):
 def weigh(p):
     side = "R" if p.x > 0 else "L"
     a = abs(p.x)
-    if p.z > SH_Z - 0.19 * K and (a > CHEST_HW + 0.01 or (a > SH_X + 0.03 and p.z > SH_Z - 0.057 * K)):
+    # The arm starts at a slanted line through the armpit (spec 0028), so the shoulder cap goes with the arm.
+    if a > 0.75 * SH_X and p.z > SH_Z - 0.24 * K and a + p.z > CHEST_HW + SH_Z - 0.087 * K:
         return nearest(p, ("chest", f"shoulder_{side}", f"upperarm_{side}", f"forearm_{side}", f"hand_{side}"))
     if p.z > 0.538 * H:
         if p.z < 0.59 * H:
@@ -186,7 +189,7 @@ for v in body.data.vertices:
         W[v.index, col[b]] = w
 edges = np.array([e.vertices[:] for e in body.data.edges])
 deg = np.bincount(edges.ravel(), minlength=V).astype(float)[:, None]
-for _ in range(4):
+for _ in range(2):  # a narrow seam, not a blur between arm and torso (spec 0028)
     acc = np.zeros_like(W)
     np.add.at(acc, edges[:, 0], W[edges[:, 1]])
     np.add.at(acc, edges[:, 1], W[edges[:, 0]])
@@ -282,15 +285,10 @@ for side in "RL":
     reach_arm(side, sh_tail, tgt, pole, hd)
 bpy.ops.object.mode_set(mode="OBJECT")
 bpy.context.view_layer.update()
-with bpy.context.temp_override(object=body, active_object=body):
-    bpy.ops.object.modifier_apply(modifier="Armature")
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.mode_set(mode="POSE")
-bpy.ops.pose.select_all(action="SELECT")
-bpy.ops.pose.armature_apply(selected=False)
-bpy.ops.object.mode_set(mode="OBJECT")
-mod = body.modifiers.new("Armature", "ARMATURE")
-mod.object = rig
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rebind  # noqa: E402  (spec 0029: the file is bound to the unposed mesh, so the arms bend once)
+
+BIND_SHIFT = rebind.bake_rest(body, rig)
 
 
 # =========================================================================== props, parented to the right hand
@@ -542,6 +540,9 @@ def walks(travel_walk=0.66, swing=0.32):
         free = {s for s, _ in FREE_ARMS}
         STRIDE["walk"] = mocap.retarget(rig, os.path.join(mocap.CMU, "16_15.bvh"), "walk", period_guess=1.1, arms=free, actions=ACTIONS)
         STRIDE["run"] = mocap.retarget(rig, os.path.join(mocap.CMU, "16_36.bvh"), "run", period_guess=0.7, arms=free, actions=ACTIONS)
+        import armswing  # noqa: E402
+
+        armswing.swing(rig, ACTIONS, "run", sides=free)  # spec 0029: a runner's arms, the umbrella hand left alone
     else:
         SWING = swing
         gait("walk", 32, travel=travel_walk, stance=0.6, lift=0.08, hips_drop=0.04, bob=0.012, lean=0.03)
@@ -551,9 +552,55 @@ def walks(travel_walk=0.66, swing=0.32):
     FREE_ARMS = []
 
 
-if ROLE in ("walker", "umbrella"):
+if ROLE in ("walker", "umbrella", "staff"):
     clip("idle", 90, lambda t: idle_pose(t), step=3)
     walks()
+if ROLE == "staff":
+    COUNTER = 1.02  # the front desk's top, metres
+
+    def desk_body(t):
+        # 0-0.18 waiting, 0.2-0.66 head down writing, 0.7-0.92 looks up (at whoever is at the desk), then back.
+        p = idle_pose(t * 3)
+        down = smooth(0.18, 0.24, t) * (1 - smooth(0.64, 0.7, t))
+        p["spine"] = (-0.06 - 0.05 * down, 0, 0)
+        p["chest"] = (-0.05 - 0.05 * down, 0, 0)
+        glance = 0.18 * smooth(0.72, 0.78, t) * (1 - smooth(0.86, 0.92, t))
+        p["head"] = (0.04 - 0.3 * down, 0, glance)
+        return p
+
+    def desk_arms(t):
+        down = smooth(0.18, 0.24, t) * (1 - smooth(0.64, 0.7, t))
+        for side, sx in (("R", 1), ("L", -1)):
+            sh = rig.pose.bones[f"upperarm_{side}"].head.copy()
+            tgt = Vector((sx * 0.19 * K, BELLY_FRONT + 0.26 * K, COUNTER + 0.02))
+            hd = Vector((-sx * 0.3, 1, -0.35))
+            if side == "R":
+                # The pen: small loops along the line, moving right, back at the end of each line.
+                ph = (t - 0.2) / 0.46
+                if 0 <= ph <= 1:
+                    line = (ph * 4) % 1
+                    tgt = tgt + Vector(((-0.07 + 0.14 * line) * K * down, 0.04 * K * down, 0.012 * K * math.sin(ph * 90) * down))
+                hd = hd.lerp(Vector((-0.2, 1, -0.8)), down)
+            else:
+                tgt = tgt + Vector((0.04 * K * down, 0.02 * K * down, 0))
+            reach_arm(side, sh, tgt, Vector((sx * 1.0, -0.6, -0.4)), hd)
+
+    def attend_body(t):
+        p = idle_pose(t * 2)
+        p["hips"] = (0, 0, 0.035 * math.sin(2 * math.pi * t))  # weight from foot to foot
+        look = 0.3 * smooth(0.4, 0.47, t) * (1 - smooth(0.58, 0.66, t)) - 0.2 * smooth(0.78, 0.84, t) * (1 - smooth(0.9, 0.97, t))
+        p["head"] = (0.0, 0, look)
+        p["chest"] = (p["chest"][0] - 0.03, 0, 0)  # straight-backed
+        return p
+
+    def behind_back(t):
+        for side, sx in (("R", 1), ("L", -1)):
+            sh = rig.pose.bones[f"upperarm_{side}"].head.copy()
+            tgt = Vector((sx * 0.05 * K, TORSO_Y - 0.19 * K, HIPS_Z + 0.03 * K))
+            reach_arm(side, sh, tgt, Vector((sx * 0.6, -1.0, -0.2)), Vector((-sx * 1.0, -0.2, -0.3)))
+
+    clip("desk", 300, desk_body, step=3, post=desk_arms)
+    clip("attend", 240, attend_body, step=4, post=behind_back)
 elif ROLE == "smoker":
     hang_r = hang(1)
     to_mouth = MOUTH + Vector((0.02 * K, 0.02 * K, -0.02 * K))
@@ -579,7 +626,7 @@ elif ROLE == "smoker":
 
     clip("smoke", 240, smoke_body, step=4, post=smoke_arm)
     walks(0.64)
-else:  # sitter, against a wall behind him (-Y)
+elif ROLE == "sitter":  # against a wall behind him (-Y)
     SEAT = -(HIPS_Z - 0.14 * K)
 
     def sit_pose(t, cower=0.0):
@@ -622,7 +669,7 @@ else:  # sitter, against a wall behind him (-Y)
 
 # Sitting on a chair at a table (spec 0025, the Last Call): the seat 0.46 m up, forearms on a 0.75 m table, and now
 # and then the right hand comes up to the mouth (a drink, or a drag on the cigarette).
-if ROLE in ("walker", "smoker"):
+if ROLE in ("walker", "smoker", "staff"):
     CHAIR = -(HIPS_Z - 0.58)
 
     def chair_pose(t):
@@ -677,7 +724,9 @@ for ob in [rig, body] + attached:
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_image_format="AUTO",
                           export_extras=True, export_animations=True, export_animation_mode="NLA_TRACKS",
-                          export_frame_range=False, export_anim_slide_to_zero=True, export_force_sampling=True)
+                          export_frame_range=False, export_anim_slide_to_zero=True, export_force_sampling=True,
+                          export_attributes=True)
+rebind.rebind_unposed(OUT, BIND_SHIFT)
 print(f"Exported {OUT} ({os.path.getsize(OUT) / 1e6:.2f} MB)")
 
 # =========================================================================== previews

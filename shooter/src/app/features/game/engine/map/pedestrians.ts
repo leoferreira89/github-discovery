@@ -14,12 +14,14 @@ import { collisionBoxes, CURB, FRONT, SIDE_STREET, SUBWAY, SUBWAY_BOX, subwayFlo
  *
  * Models: tools/blender/pedestrian_rigged.py (`pnpm model:pedestrians`). Until they load, nobody is out.
  */
-export type PedRole = 'walker' | 'umbrella' | 'smoker' | 'sitter';
+export type PedRole = 'walker' | 'umbrella' | 'smoker' | 'sitter' | 'staff' | 'bar';
 
 export interface PedSpec {
   name: string;
   role: PedRole;
   url: string;
+  /** Only ever inside (the Riverside's people, spec 0026): never sent out walking the street. */
+  indoor?: boolean;
 }
 
 export const PEDESTRIANS: readonly PedSpec[] = [
@@ -31,6 +33,18 @@ export const PEDESTRIANS: readonly PedSpec[] = [
   { name: 'cabbie', role: 'smoker', url: 'models/ped_cabbie_smoker.glb' },
   { name: 'singer', role: 'smoker', url: 'models/ped_singer_smoker.glb' },
   { name: 'vagrant', role: 'sitter', url: 'models/ped_vagrant_sitter.glb' },
+  // The Riverside Hotel's night (spec 0026).
+  { name: 'clerk', role: 'staff', url: 'models/ped_clerk_staff.glb', indoor: true },
+  { name: 'bellhop', role: 'staff', url: 'models/ped_bellhop_staff.glb', indoor: true },
+  { name: 'operator', role: 'staff', url: 'models/ped_operator_staff.glb', indoor: true },
+  { name: 'lady', role: 'smoker', url: 'models/ped_lady_smoker.glb', indoor: true },
+  { name: 'maid', role: 'walker', url: 'models/ped_maid_walker.glb', indoor: true },
+  // The Last Call's regulars (2026-12-16): drinking, talking, the drunk at the dartboard.
+  { name: 'commuter', role: 'bar', url: 'models/ped_commuter_bar.glb', indoor: true },
+  { name: 'gent', role: 'bar', url: 'models/ped_gent_bar.glb', indoor: true },
+  { name: 'cabbie', role: 'bar', url: 'models/ped_cabbie_bar.glb', indoor: true },
+  { name: 'singer', role: 'bar', url: 'models/ped_singer_bar.glb', indoor: true },
+  { name: 'vagrant', role: 'bar', url: 'models/ped_vagrant_bar.glb', indoor: true },
 ];
 
 /** Where someone stands or sits, and who (yaw as three.js: forward = (-sin, -cos); 0 faces north, π south). */
@@ -362,6 +376,11 @@ export class Pedestrians {
     return this.peds.filter((p) => !p.gone).length;
   }
 
+  /** Everyone out on the street (for the dogs to keep clear of). */
+  everyone(out: { x: number; z: number }[]): void {
+    for (const p of this.peds) if (!p.gone) out.push(p.pos);
+  }
+
   /** People in the road, for the cars to stop for. */
   positions(out: { x: number; z: number }[]): void {
     for (const p of this.peds) if (!p.gone && Math.abs(p.pos.z) < CURB + 0.5) out.push(p.pos);
@@ -572,7 +591,7 @@ export class Pedestrians {
   }
 
   private walkerSpecs(): PedSpec[] {
-    return PEDESTRIANS.filter((s) => (s.role === 'walker' || s.role === 'umbrella') && this.ready.has(key(s)));
+    return PEDESTRIANS.filter((s) => (s.role === 'walker' || s.role === 'umbrella') && !s.indoor && this.ready.has(key(s)));
   }
 
   /** A walker at a route's end (out of sight), or anywhere along it when the street first fills. */
@@ -674,7 +693,7 @@ export class Pedestrians {
       yaw: 0,
       pending: 0,
       smokeT: 0,
-      head: root.getObjectByName('head'),
+      head: root.getObjectByName('head') ?? root.getObjectByName('mixamorigHead'),
       gone: false,
     };
     this.peds.push(p);

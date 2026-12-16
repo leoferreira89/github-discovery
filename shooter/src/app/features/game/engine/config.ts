@@ -24,17 +24,27 @@ export const CONFIG = {
     airJumpRatio: 0.74,
     /** Moving while aiming (right mouse) is a walk. */
     aimWalkSpeed: 2.2,
+    /** Walking straight to his left or right is a sidestep (spec 0030), slower than a walk. */
+    strafeSpeed: 4.5,
     crouchSpeed: 1.6,
+    /** Up and down a ladder, m/s (the climb clip covers 0.58 m a cycle at about this pace). */
+    climbSpeed: 0.9,
     /** Q: forward shootdodge in the direction of travel. Length matches the dive clip (launch, fly, land, get up). */
-    dive: { speed: 8, jumpSpeed: 5, gravityScale: 0.45, duration: 2.0, slideDamp: 5 },
+    dive: { speed: 4.8, jumpSpeed: 3.9, gravityScale: 0.45, duration: 2.0, slideDamp: 5 },
     maxHealth: 100,
     regenDelay: 4,
     regenPerSecond: 5,
   },
   camera: {
-    pivotHeight: 1.6,
-    hip: { distance: 4.2, shoulder: 0.9, fov: 70 },
-    aim: { distance: 2.7, shoulder: 0.75, fov: 48 },
+    /** Height of the middle of Thomas's head. */
+    headHeight: 1.72,
+    /**
+     * Where his head sits on screen: this fraction of the view's height below the crosshair and as far to its left
+     * (just off it), at any zoom.
+     */
+    headOffset: 0.025,
+    hip: { distance: 4.2, fov: 70 },
+    aim: { distance: 2.7, fov: 48 },
     sensitivity: 0.0022,
     maxPitch: 1.2,
     collisionPadding: 0.25,

@@ -34,6 +34,12 @@ VOICES = {
     "vagrant": ("kok_am_echo.wav", 0.5, 0.45, 0.75),
     "morelli": ("kok_am_santa.wav", 0.45, 0.5, 0.65),
     "barman": ("old_man.wav", 0.4, 0.5, 0.6),
+    # The Riverside's people (spec 0026).
+    "clerk": ("kok_bm_lewis.wav", 0.4, 0.5, 0.6),
+    "bellhop": ("kok_am_puck.wav", 0.55, 0.45, 0.75),
+    "lady": ("kok_bf_isabella.wav", 0.5, 0.45, 0.7),
+    "operator": ("kok_bm_george.wav", 0.4, 0.5, 0.6),
+    "maid": ("woman2.wav", 0.55, 0.45, 0.7),
 }
 
 
@@ -52,7 +58,10 @@ def lines():
     # The man in the doorway's conversation (chapter1 vagrantTalk: he('…')), in his street voice (spec 0024).
     ch = open(CHAPTER1_TS, encoding="utf-8").read()
     # And the Last Call's barman's (barmanTalk), spec 0025.
-    for who, fn in (("vagrant", "private vagrantTalk"), ("barman", "private barmanTalk")):
+    # And the Riverside's (spec 0026).
+    for who, fn in (("vagrant", "private vagrantTalk"), ("barman", "private barmanTalk"), ("clerk", "private clerkTalk"),
+                    ("bellhop", "private bellhopTalk"), ("lady", "private ladyTalk"), ("operator", "private operatorTalk"),
+                    ("maid", "private maidTalk")):
         talk = ch[ch.index(fn):]
         talk = talk[: talk.index("\n  }\n")]
         said = [re.sub(r"\\(.)", r"\1", m.group(1)[1:-1]) for m in re.finditer(r"\bhe\(\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", talk)]

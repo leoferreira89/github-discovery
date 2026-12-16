@@ -60,10 +60,22 @@ is teleported in and out (`ROOM_DOORS` in `rooms/index.ts`), and the room sets i
   dresser against the partition, the wardrobe in the corner with half its hangers bare and the suitcase still on top.
   Interactions: kettle, paper, radio, front door, wardrobe, dresser ($12).
 
+## The jukebox
+The Last Call's five songs (STORYLINE's: "Eleven Forty-Seven", "Delancey Street Shuffle", "Last Train to Eastfield",
+"Neon and Rain", "One More Before the Tone") are made on this machine by `tools/audio/gen_jukebox.py` with ACE-Step
+1.5, the local music model the menu theme came from, at the menu's settings (50-step SFT model, shift 3, guidance 7,
+instrumental), from VESPER's descriptions: worn 1930s jazz and blues records. Two takes each go to
+`tools/audio/takes/jukebox/` (ignored by git, for listening); take 1 is in as `public/audio/music/juke_<song>.ogg`, and
+`--use song=2` swaps a take in.
+
+[E] at the jukebox (with $5) opens its song list; a pick costs $5 and plays the song through. While it plays the
+machine's tubes run through their colours, its light pulses and the record turns, and the bar's talk drops under the
+music. The song is louder near the machine; out on the street it comes through the wall, low and muffled (a 650 Hz
+low-pass), near the door, and is gone down the street. A new pick cuts the song before; restarting the chapter stops it.
+
 ## Voices
 New THOMAS / THOMAS_READS lines voiced with `tools/audio/gen_thomas.py`; the barman with `gen_street.py` (voice
 "barman").
 
 ## Not done
-- The jukebox has no recorded songs yet: it shows the song's name. The bar's murmur is the room's sound.
 - The back room's card-table guard stands rather than sits.

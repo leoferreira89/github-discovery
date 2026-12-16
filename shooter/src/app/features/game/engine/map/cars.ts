@@ -5,9 +5,38 @@ import { ResourceBag } from './kit';
 
 /** Built by tools/blender/cars.py (pnpm model cars). */
 export const CARS_MODEL_URL = 'models/cars.glb';
+/** Cars made from ChatGPT three-view sheets: Hunyuan3D shape + paint, then tools/blender/car_painted.py. */
+const HY_CARS = ['car_sedan', 'car_coupe', 'car_wagon', 'car_taxi', 'car_pickup', 'car_hatch'] as const;
+const hyCarUrl = (name: string): string => `models/hy/${name}.glb`;
 
-/** Car prop variant → model (spec 0010). */
-export const CAR_MODELS = ['car_sedan', 'car_hatch', 'car_wagon', 'car_taxi'] as const;
+/** Cars that drive: the traffic fleet. */
+export const CAR_MODELS = ['car_sedan', 'car_coupe', 'car_wagon', 'car_taxi', 'car_pickup'] as const;
+/** Parked car prop variant → model (spec 0010); the last one has had its wheels stolen. */
+export const PARKED_CAR_MODELS = [...CAR_MODELS, 'car_hatch'] as const;
+/** Variant of the stripped hatchback, up on blocks. */
+export const WRECK_VARIANT = PARKED_CAR_MODELS.indexOf('car_hatch');
+/** The scripted sedan from cars.glb, kept for the story's black car (its paint, lights and plates are separate). */
+export const SCRIPTED_SEDAN = 'car_sedan_scripted';
+
+/**
+ * Two stacks of cinder blocks under the corners the thieves took (the hatchback's shape came out with its
+ * front-left and rear-right wheels missing). Front is −z.
+ */
+function cinderBlocks(bag: ResourceBag): THREE.Group {
+  const g = new THREE.Group();
+  const geo = bag.track(new THREE.BoxGeometry(0.39, 0.19, 0.19));
+  const mat = bag.track(new THREE.MeshStandardMaterial({ color: 0x77736c, roughness: 0.95 }));
+  for (const [x, z] of [[-0.6, -1.22], [0.6, 1.25]] as const) {
+    for (let i = 0; i < 2; i++) {
+      const b = new THREE.Mesh(geo, mat);
+      b.position.set(x, 0.095 + i * 0.19, z);
+      b.rotation.y = (i ? Math.PI / 2 : 0) + (x > 0 ? 0.12 : -0.08);
+      b.castShadow = b.receiveShadow = true;
+      g.add(b);
+    }
+  }
+  return g;
+}
 
 /** Blurred rounded rectangle (white = shadow), for the plane under each car. */
 function contactShadowTexture(): THREE.CanvasTexture {
@@ -39,12 +68,24 @@ export function loadCarModels(
   isDisposed: () => boolean,
 ): Promise<THREE.Object3D | null> {
   const draco = new DRACOLoader().setDecoderPath('draco/');
-  return new GLTFLoader()
-    .setDRACOLoader(draco)
-    .loadAsync(CARS_MODEL_URL)
-    .then((gltf) => {
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  // Each painted car replaces its scripted one; a missing file keeps the scripted car (or none, for the new types).
+  const painted = Promise.all(HY_CARS.map((name) => loader.loadAsync(hyCarUrl(name)).catch(() => null)));
+  return Promise.all([loader.loadAsync(CARS_MODEL_URL), painted])
+    .then(([gltf, hy]) => {
       if (isDisposed()) return null;
-      const models = CAR_MODELS.map((name) => gltf.scene.getObjectByName(name));
+      const sedan = gltf.scene.getObjectByName('car_sedan');
+      if (sedan) sedan.name = SCRIPTED_SEDAN;
+      HY_CARS.forEach((name, i) => {
+        const car = hy[i]?.scene.getObjectByName(name);
+        if (!car) {
+          if (name === 'car_sedan' && sedan) gltf.scene.add(Object.assign(sedan.clone(), { name }));
+          return;
+        }
+        gltf.scene.getObjectByName(name)?.removeFromParent();
+        gltf.scene.add(car);
+      });
+      const models = PARKED_CAR_MODELS.map((name) => gltf.scene.getObjectByName(name));
       gltf.scene.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = true;
@@ -74,6 +115,7 @@ export function loadCarModels(
         shadow.position.y = 0.012;
         shadow.renderOrder = 1;
         root.add(car, shadow);
+        if (variant % models.length === WRECK_VARIANT) root.add(cinderBlocks(bag));
       }
       return gltf.scene;
     })

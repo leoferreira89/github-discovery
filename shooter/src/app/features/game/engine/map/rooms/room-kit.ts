@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Aabb } from '../../collision';
 import { ResourceBag } from '../kit';
 import type { ShootableLight } from '../lights';
-import { canvas, glassTexture, nightTexture, rainOnGlassTexture, tex } from '../office';
+import { canvas, glassTexture, nightTexture, rainOnGlassTexture, tex } from '../office-textures';
 
 /**
  * Building blocks for the rooms off Delancey Street (spec 0025): the Last Call, the Eye's back room, the tenement flat.

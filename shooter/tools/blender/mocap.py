@@ -10,6 +10,9 @@ the hips sway and the chest counters them). One cycle is cut from the take, turn
 made to loop exactly (the end eased back onto the start), and kept in place: the distance it covers is returned as the
 stride (metres per cycle), which the game uses to match the feet to the ground speed.
 
+Mixamo FBX files (tools/mocap/mixamo, mixamo.com; free to use in games, not to resell as files) load the same way:
+their joints are renamed to the CMU names, and as each is already one looping cycle, kind="loop" takes it whole.
+
 Arms are left alone by default (arms=False; or name the sides that swing): the rigs hold guns, and the game lays its arm holds (pistol, unarmed,
 relaxed) over the base clips as deltas from the rest pose.
 
@@ -25,6 +28,9 @@ from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CMU = os.path.join(HERE, "..", "mocap", "cmu")
+MIXAMO = os.path.join(HERE, "..", "mocap", "mixamo")
+# Mixamo joint -> CMU joint, where the names differ (the rest match once the "mixamorig:" prefix is gone).
+MIXAMO_AS_CMU = {"Spine2": "Spine1", "Spine1": "_spine_mid", "Neck": "Neck1"}
 
 # Our bone: (CMU joint at its head, CMU joint at its tail). A joint ending in "/end" is that bone's tail.
 LIMBS = {
@@ -60,23 +66,39 @@ def load(path):
     mode = active.mode if active else "OBJECT"
     if active and mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.ops.import_anim.bvh(filepath=path, global_scale=1.0, frame_start=0, use_fps_scale=False, rotate_mode="NATIVE",
-                            axis_forward="-Z", axis_up="Y")
-    src = next(o for o in bpy.data.objects if o not in before)
+    scene = bpy.context.scene
+    fbx = path.lower().endswith(".fbx")
+    if fbx:
+        bpy.ops.import_scene.fbx(filepath=path, ignore_leaf_bones=False, automatic_bone_orientation=False)
+        ft = scene.render.fps_base / scene.render.fps
+    else:
+        bpy.ops.import_anim.bvh(filepath=path, global_scale=1.0, frame_start=0, use_fps_scale=False,
+                                rotate_mode="NATIVE", axis_forward="-Z", axis_up="Y")
+        with open(path, encoding="utf-8") as fh:
+            ft = next(float(l.split(":")[1]) for l in fh if l.startswith("Frame Time"))
+    new = [o for o in bpy.data.objects if o not in before]
+    src = next(o for o in new if o.type == "ARMATURE")
     act = src.animation_data.action
     f0, f1 = (int(v) for v in act.frame_range)
-    with open(path, encoding="utf-8") as fh:
-        ft = next(float(l.split(":")[1]) for l in fh if l.startswith("Frame Time"))
-    scene = bpy.context.scene
-    joints = {pb.name: [] for pb in src.pose.bones}
-    joints.update({f"{pb.name}/end": [] for pb in src.pose.bones})
+
+    def jname(n):
+        n = n.split(":")[-1]
+        return MIXAMO_AS_CMU.get(n, n) if fbx else n
+
+    joints = {jname(pb.name): [] for pb in src.pose.bones}
+    joints.update({f"{jname(pb.name)}/end": [] for pb in src.pose.bones})
     mw = src.matrix_world
     for f in range(f0, f1 + 1):
         scene.frame_set(f)
         for pb in src.pose.bones:
-            joints[pb.name].append(mw @ pb.head)
-            joints[f"{pb.name}/end"].append(mw @ pb.tail)
-    bpy.data.objects.remove(src, do_unlink=True)
+            joints[jname(pb.name)].append(mw @ pb.head)
+            joints[f"{jname(pb.name)}/end"].append(mw @ pb.tail)
+    if fbx:  # its end joints are bones of their own
+        for end, of in (("HeadTop_End", "Head"), ("RightToe_End", "RightToeBase"), ("LeftToe_End", "LeftToeBase")):
+            if end in joints:
+                joints[f"{of}/end"] = joints[end]
+    for o in new:
+        bpy.data.objects.remove(o, do_unlink=True)
     # Put things back as the caller had them (the import made the take active, and in object mode).
     if active:
         bpy.context.view_layer.objects.active = active
@@ -132,14 +154,37 @@ def _frame(up, lat):
     return Matrix((x, y, z)).transposed()
 
 
+def mirrored(j):
+    """The take mirrored left to right (x flipped, Left and Right joints swapped): a strafe right becomes a strafe left."""
+    swap = lambda n: n.replace("Right", "\0").replace("Left", "Right").replace("\0", "Left")
+    return {swap(n): [Vector((-p.x, p.y, p.z)) for p in ps] for n, ps in j.items()}
+
+
 def retarget(rig, path, name, kind="cycle", fps=30, period_guess=1.1, seconds=3.0, arms=False, actions=None,
-             crouch=0.0):
+             crouch=0.0, mirror=False):
     """Keys action `name` on `rig` from the BVH take at `path`; returns the stride (m per cycle; 0 for 'still').
-    kind 'cycle' cuts one gait cycle; 'still' the quietest `seconds` (an idle). `actions` gets (name, act, frames).
+    kind 'cycle' cuts one gait cycle; 'still' the quietest `seconds` (an idle); 'loop' takes it whole (Mixamo);
+    'tail' the last half second, held (where a transition ends up: stand to crouch); 'air' only the frames with both
+    feet off the ground (a jump: the game does the takeoff, the rise and the landing; the hips stay at their height).
+    `actions` gets (name, act, frames).
     `arms`: False (leave them), True (both), or the sides to move, e.g. {"L"} (the other hand holds something)."""
     sides = {"R", "L"} if arms is True else set(arms or ())
     j, ft = load(path)
-    a, b = find_cycle(j, ft, period_guess) if kind == "cycle" else find_still(j, ft, seconds)
+    if mirror:
+        j = mirrored(j)
+    n = len(j["Hips"])
+    if kind == "loop":  # already one cycle (Mixamo): the whole take
+        a, b = 0, n - 1
+    elif kind == "once":  # a one-off move (punch, shot): the whole take, not looped
+        a, b = 0, n - 1
+    elif kind == "tail":
+        a, b = max(0, n - 1 - round(0.5 / ft)), n - 1
+    elif kind == "air":
+        feet = [min(j["LeftToeBase"][i].z, j["RightToeBase"][i].z) for i in range(n)]
+        up = [i for i in range(n) if feet[i] > min(feet) + 0.08]
+        a, b = max(0, up[0] - 1), min(n - 1, up[-1] + 1)
+    else:
+        a, b = find_cycle(j, ft, period_guess) if kind == "cycle" else find_still(j, ft, seconds)
     span = (b - a) * ft
     frames = max(2, round(span * fps))
 
@@ -165,13 +210,17 @@ def retarget(rig, path, name, kind="cycle", fps=30, period_guess=1.1, seconds=3.
         p = j[joint][i].lerp(j[joint][i + 1], u)
         return turn @ ((p - j["Hips"][a]) * s)
 
+    looped = kind not in ("air", "once")
     root0, root1 = at("Hips", 0), at("Hips", span)
     drift = _flat(root1 - root0)
-    stride = drift.length if kind == "cycle" else 0.0
+    stride = drift.length if kind in ("cycle", "loop") else 0.0
+    print(f"MOCAP {name}: travels ({drift.x:+.2f}, {drift.y:+.2f}) m per cycle (+x his right, +y forward)")
 
     # Ground: the lowest the ankles go in the cut lands on our rest ankle height.
     ankle_rest = bones["foot_R"].head_local.z
     low = min(min(at("RightFoot", k * span / frames).z, at("LeftFoot", k * span / frames).z) for k in range(frames + 1))
+    if kind == "air":  # in the air nothing touches the ground: the hips keep the take's height at its start
+        low = min(at("RightFoot", 0).z, at("LeftFoot", 0).z)
     lift = ankle_rest - bones["hips"].head_local.z - low - crouch
 
     def pose_at(t):
@@ -179,14 +228,16 @@ def retarget(rig, path, name, kind="cycle", fps=30, period_guess=1.1, seconds=3.
         k = t / span
         root = at("Hips", t)
         place = root - drift * k - Vector((root0.x, root0.y, 0))
-        # The loop seam: what the hips do differs at the end by (end - start); ease that out along the cut.
-        seam = (at("Hips", span) - drift) - at("Hips", 0)
-        place -= seam * k
+        if looped:  # the loop seam: the hips differ at the end by (end - start); ease that out along the cut
+            seam = (at("Hips", span) - drift) - at("Hips", 0)
+            place -= seam * k
+        if kind == "air":
+            place.z = 0.0
         rel = {}
         for jn in {jj for pair in LIMBS.values() for jj in pair} | {"Hips"}:
             d0 = at(jn, 0) - at("Hips", 0)
             d1 = at(jn, span) - at("Hips", span)
-            rel[jn] = at(jn, t) - root + (d0 - d1) * k
+            rel[jn] = at(jn, t) - root + ((d0 - d1) * k if looped else Vector())
         return place, rel
 
     act = bpy.data.actions.new(name)
@@ -198,7 +249,7 @@ def retarget(rig, path, name, kind="cycle", fps=30, period_guess=1.1, seconds=3.
     hips_rest = bones["hips"].matrix_local.to_3x3()
 
     for f in range(frames + 1):
-        t = f / frames * span if f < frames else 0.0  # last frame = first: an exact loop
+        t = f / frames * span if f < frames or not looped else 0.0  # loops: last frame = first, exactly
         place, rel = pose_at(t)
         for pb in pbs:
             pb.rotation_quaternion = (1, 0, 0, 0)

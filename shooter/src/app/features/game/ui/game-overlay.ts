@@ -1,4 +1,4 @@
-import { afterRenderEffect, Component, computed, ElementRef, inject, output, viewChild } from '@angular/core';
+import { afterRenderEffect, Component, computed, effect, ElementRef, inject, output, signal, viewChild } from '@angular/core';
 import type { Attribute, Skill } from '../engine/progression';
 import { GameStore } from '../state/game-store';
 import { CaseFile } from './case-file';
@@ -24,8 +24,19 @@ export class GameOverlay {
     return p ? p.statPoints + p.skillPoints : 0;
   });
   private readonly playButton = viewChild<ElementRef<HTMLButtonElement>>('playButton');
+  /**
+   * Esc on the pause screen closes it, but a browser won't let Esc capture the mouse again: the street waits for a
+   * click instead (Esc again brings the screen back).
+   */
+  protected readonly resumePrompt = signal(false);
+  /** When the pause screen came up: the Esc that released the mouse can reach the page too, and must not close it. */
+  private pausedAt = 0;
 
   constructor() {
+    effect(() => {
+      if (this.store.gameStatus() === 'paused') this.pausedAt = performance.now();
+      this.resumePrompt.set(false);
+    });
     // Move focus to the primary action whenever an overlay screen appears.
     afterRenderEffect(() => {
       this.store.gameStatus();
@@ -36,7 +47,15 @@ export class GameOverlay {
 
   /** Tab opens the case file from play (the engine) and Tab closes it, straight back to the street; Esc closes it to the pause screen. */
   protected onKey(e: KeyboardEvent): void {
-    if (this.store.gameStatus() !== 'paused' || !this.store.caseFileOpen() || e.repeat) return;
+    if (this.store.gameStatus() !== 'paused' || e.repeat) return;
+    if (!this.store.caseFileOpen()) {
+      if (e.code !== 'Escape' || performance.now() - this.pausedAt < 300) return;
+      // After the other handlers: the controls list uses Esc to cancel a key change (and prevents the default).
+      setTimeout(() => {
+        if (!e.defaultPrevented) this.resumePrompt.update((v) => !v);
+      });
+      return;
+    }
     if (e.code === 'Escape') {
       e.preventDefault();
       this.store.caseFileOpen.set(false);
