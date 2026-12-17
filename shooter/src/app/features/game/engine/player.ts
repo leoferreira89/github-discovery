@@ -290,6 +290,12 @@ export class Player {
     }
   }
 
+  /** Puts his trench coat on or takes it off (the rigged model's two bodies; spec 0037: he wakes without it). */
+  setCoat(on: boolean): void {
+    this.model.coat = on;
+    this.model.setCoat?.(on);
+  }
+
   /** Turns him to face `facing` (his yaw), where he stands: at the sink, say (spec 0037). */
   face(facing: number): void {
     this.facing = facing;

@@ -119,6 +119,159 @@ bpy.context.view_layer.update()
 rx, ry, rz = (bone_w("mixamorig:Head"))
 print(f"RIG turned {math.degrees(turn):+.0f} deg, scaled x{k:.3f}; head at ({rx:+.2f}, {ry:+.2f}, {rz:.2f})")
 
+# =========================================================================== the shirt-sleeves body (spec 0037)
+# A second body on the same skeleton: Thomas without his coat (he wakes in shirt sleeves and puts the coat on). The
+# game shows one of "Thomas" / "ThomasShirt" at a time (thomas-model.ts). The mesh is images/hunyuan/thomas4_baked.glb
+# (Hunyuan3D-2mv from thomas4_front/back.png, 2.1 paint, thug_painted.py): 1.86 m, feet at 0, facing -Y. It is turned
+# to face +Y like the rig, its shins put over the coat body's shins, and given the coat body's skin weights (nearest
+# face), with each side's leg and arm bones kept off the other side.
+SHIRT_SRC = os.path.join(HERE, "images", "hunyuan", "thomas4_baked.glb")
+
+
+def shirt_body():
+    if not os.path.exists(SHIRT_SRC):
+        print(f"SHIRT skipped: no {SHIRT_SRC}")
+        return None
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=SHIRT_SRC)
+    new = [o for o in bpy.data.objects if o not in before]
+    sh = next(o for o in new if o.type == "MESH")
+    for o in new:
+        if o is not sh:
+            bpy.data.objects.remove(o, do_unlink=True)
+    sh.name = "ThomasShirt"
+    sh.data.name = "ThomasShirt"
+    sh.parent = None
+    mat = sh.data.materials[0]
+    mat.name = "ThomasShirtBody"
+    for n in mat.node_tree.nodes:
+        if n.type == "TEX_IMAGE" and n.image:
+            n.image.name = "thomas_shirt_albedo"
+    rest = rig.data.pose_position
+    rig.data.pose_position = "REST"  # the coat body in its bind pose
+    bpy.context.view_layer.update()
+
+    def world(o):
+        ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        return [ev.matrix_world @ v.co for v in ev.data.vertices]
+
+    coat = world(body)
+    # Face +Y like the rig, and the same height.
+    sh.matrix_world = Matrix.Rotation(math.pi, 4, "Z") @ sh.matrix_world
+    bpy.context.view_layer.update()
+    shv = world(sh)
+    czs = [v.z for v in coat]
+    szs = [v.z for v in shv]
+    s = (max(czs) - min(czs)) / (max(szs) - min(szs))
+
+    def shins(vs, z0):  # the middle of the lower legs (below the coat's hem on both bodies), where the bones are
+        b = [v for v in vs if z0 + 0.1 < v.z < z0 + 0.45]
+        return Vector(((min(v.x for v in b) + max(v.x for v in b)) / 2, (min(v.y for v in b) + max(v.y for v in b)) / 2, 0))
+
+    hc, hs = shins(coat, min(czs)), shins([v * s for v in shv], min(szs) * s)
+    off = Vector((hc.x - hs.x, hc.y - hs.y, min(czs) - min(szs) * s))
+    sh.matrix_world = Matrix.Translation(off) @ Matrix.Diagonal((s, s, s, 1)) @ sh.matrix_world
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    sh.select_set(True)
+    bpy.context.view_layer.objects.active = sh
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    print(f"SHIRT scaled x{s:.3f}, moved ({off.x:+.3f}, {off.y:+.3f}, {off.z:+.3f}); {len(sh.data.polygons)} faces")
+
+    # Skin weights from the coat body: nearest face, interpolated, vertex groups by name.
+    dt = sh.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = body
+    dt.use_object_transform = True
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    with bpy.context.temp_override(object=sh, active_object=sh, selected_objects=[sh]):
+        bpy.ops.object.datalayout_transfer(modifier=dt.name)
+        bpy.ops.object.modifier_apply(modifier=dt.name)
+
+    # The coat's skirt and sleeves carry both sides' weights where the shirt's legs and arms are apart: take each
+    # side's leg bones off the other leg (below the crotch) and each arm's off the other side (outside the chest).
+    hips = bone_w(HIPS)
+    crotch = bone_w("mixamorig:LeftUpLeg").z - 0.06
+    chest = abs(bone_w("mixamorig:RightArm").x - hips.x) * 0.8
+    groups = {g.index: g.name for g in sh.vertex_groups}
+    cleaned = 0
+    for v in sh.data.vertices:
+        dx = v.co.x - hips.x
+        if abs(dx) < 0.02:
+            continue
+        other = "Left" if dx > 0 else "Right"  # his right is +X
+        drop = []
+        for g in v.groups:
+            n = groups[g.group]
+            if not n.startswith("mixamorig:" + other) or g.weight == 0:
+                continue
+            leg = any(p in n for p in ("UpLeg", "Leg", "Foot", "ToeBase"))
+            if (leg and v.co.z < crotch) or (not leg and abs(dx) > chest):
+                drop.append(g.group)
+        for gi in drop:
+            sh.vertex_groups[gi].remove([v.index])
+            cleaned += 1
+    # The thighs sit under the coat's skirt, whose weights (hips, both legs, the hem) step the trousers at the hem
+    # line and hang an apron between the legs when he sits. From the crotch to the knee, weight them to the leg bones
+    # instead: each thigh to its own UpLeg, easing into Hips at the top and into the knee (Leg) at the bottom, half and
+    # half on the inside seam; blended back into the transferred weights above the hip joint and below the knee.
+    def grp(n):
+        return sh.vertex_groups.get(n) or sh.vertex_groups.new(name=n)
+
+    joints = {s: (bone_w(f"mixamorig:{s}UpLeg"), bone_w(f"mixamorig:{s}Leg")) for s in ("Left", "Right")}
+    hip_z = (joints["Left"][0].z + joints["Right"][0].z) / 2
+    knee_z = (joints["Left"][1].z + joints["Right"][1].z) / 2
+
+    def ramp(x, a, b):
+        t = min(1.0, max(0.0, (x - a) / (b - a)))
+        return t * t * (3 - 2 * t)
+
+    thighs = 0
+    for v in sh.data.vertices:
+        z, dx = v.co.z, v.co.x - hips.x
+        if z > hip_z + 0.02 or z < knee_z - 0.2 or abs(dx) > 0.3:
+            continue
+        own = ramp(z, hip_z + 0.02, hip_z - 0.1) * ramp(z, knee_z - 0.2, knee_z - 0.1)  # 1 on the thigh and knee
+        if own <= 0:
+            continue
+        side = 0.5 + 0.5 * ramp(abs(dx), 0.0, 0.04)
+        near, far = ("Right", "Left") if dx > 0 else ("Left", "Right")
+        top = ramp(z, hip_z - 0.14, hip_z)  # into the hips
+        knee = ramp(z, knee_z + 0.16, knee_z - 0.1)  # into the knee: wide, as Mixamo's knee pivot sits ~15 cm in front of the shin
+        w = {f"mixamorig:{near}UpLeg": side, f"mixamorig:{far}UpLeg": 1 - side}
+        w = {n: x * (1 - top) * (1 - knee) for n, x in w.items()}
+        w[HIPS] = top
+        w[f"mixamorig:{near}Leg"] = knee * side
+        w[f"mixamorig:{far}Leg"] = knee * (1 - side)
+        old = {groups[g.group]: g.weight for g in v.groups}
+        tot = sum(old.values()) or 1.0
+        for n in set(old) | set(w):
+            x = (1 - own) * old.get(n, 0.0) / tot + own * w.get(n, 0.0)
+            if x > 1e-4:
+                grp(n).add([v.index], x, "REPLACE")
+            elif n in old:
+                grp(n).remove([v.index])
+        thighs += 1
+    print(f"SHIRT thighs reweighted: {thighs} vertices (hip joint z {hip_z:.2f}, knee z {knee_z:.2f})")
+    with bpy.context.temp_override(object=sh, active_object=sh, selected_objects=[sh]):
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+        bpy.ops.object.vertex_group_limit_total(limit=4)
+    print(f"SHIRT weights from the coat body; {cleaned} other-side weights dropped")
+
+    sh.parent = rig
+    sh.matrix_parent_inverse = rig.matrix_world.inverted()
+    am = sh.modifiers.new("Armature", "ARMATURE")
+    am.object = rig
+    rig.data.pose_position = rest
+    bpy.context.view_layer.update()
+    return sh
+
+
+shirt = shirt_body()
+
 # The hips' location channel that is (mostly) world up.
 hb = rig.data.bones[HIPS]
 basis = rig.matrix_world.to_3x3() @ hb.matrix_local.to_3x3()
@@ -753,8 +906,9 @@ print("STRIDE", {k: round(v, 3) for k, v in STRIDE.items()}, "metres per cycle")
 rig["strides"] = json.dumps({k: round(v, 4) for k, v in STRIDE.items()})  # read by the game (thomas-model.ts)
 
 bpy.ops.object.select_all(action="DESELECT")
-for ob in (rig, body, mount, pistol_mount, muzzle):
-    ob.select_set(True)
+for ob in (rig, body, shirt, mount, pistol_mount, muzzle):
+    if ob:
+        ob.select_set(True)
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_image_format="AUTO",
                           export_animations=True, export_animation_mode="NLA_TRACKS", export_frame_range=False,

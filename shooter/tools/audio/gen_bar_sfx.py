@@ -95,6 +95,7 @@ SOUNDS = {
     "apartment/pickup": ("a telephone receiver lifted off its cradle, a plastic click and rattle", 0.8, 1, False),
     "apartment/chain": ("a door security chain being slid along its track and unhooked, a metal rattle", 1.5, 1, False),
     "apartment/lock": ("a key turning in an old door lock, a heavy metal click", 1.2, 1, False),
+    "apartment/coat_on": ("someone putting on a heavy leather jacket, clothes rustling and leather creaking, close up, indoors", 2, 1, False),
     # Message 3's caller: dry, for gen_opening.py to put through the machine's tape (it writes sfx/apartment/breath.ogg).
     "apartment/breath": ("a person breathing slowly and heavily into a telephone receiver, close up, quiet room", 4, 1, False),
 }

@@ -105,6 +105,8 @@ export const APARTMENT_SPOTS = {
 export interface Apartment extends Room {
   /** The nightstand's drawer slides open (the .38 taken). */
   openDrawer(): void;
+  /** He puts the coat on: it goes from the armchair. */
+  takeCoat(): void;
   /** The keys and the transfer go into his pocket. */
   takeKeys(): void;
   /** The machine's red light stops blinking once the messages have played. */
@@ -219,7 +221,7 @@ export function buildApartment(bag: ResourceBag): Apartment {
   const pocket = buildKitchenTable(k, bag, m);
   // The office's armchair, turned to the radio, his wet coat thrown over it (fitted to that chair).
   office.prop('armchair', ARMCHAIR.x, ARMCHAIR.z, armchairYaw());
-  hy.prop('coat', ARMCHAIR.x, ARMCHAIR.z, armchairYaw(), 0, false);
+  const coatProp = hy.prop('coat', ARMCHAIR.x, ARMCHAIR.z, armchairYaw(), 0, false);
   buildSideTable(k, m);
   // The phone (its x < 0 half) and the answering machine (x > 0), facing the room; its red lamp is the mesh "light".
   hy.prop('phone', SIDE_TABLE.x, SIDE_TABLE.z, 0, 0.7, false);
@@ -234,7 +236,11 @@ export function buildApartment(bag: ResourceBag): Apartment {
   // ------------------------------------------------------------ light
   // The street's cold light through the living-room window, a dim fill. Neither is shootable or casts shadows.
   k.addLight(new THREE.PointLight(0x6a88ff, 2, 6, 1.4), -2.0, 2.2, N + 0.5);
-  k.addLight(new THREE.PointLight(0x8a7a6a, 0.6, 10, 1), 0, H - 0.2, 0);
+  k.addLight(new THREE.PointLight(0x8a7a6a, 0.9, 10, 1), 0, H - 0.2, 0);
+  // The living room's own light: a pendant over the kitchen table and a bare ceiling bulb by the armchair, both warm,
+  // left on when he came in. Their shades and bulbs held under the bloom threshold, like the bedside lamp's.
+  buildPendant(k, TABLE.x, TABLE.z, 2.05, 3, 6);
+  buildPendant(k, -1.0, -1.0, H - 0.22, 3, 8); // short, above the camera
   // The lamp's spill over the bed, soft and high, so the bedroom reads without the lamp itself being hot.
   k.addLight(new THREE.PointLight(0xffc887, 0.5, 4, 2), 3.3, 1.9, -1.2);
 
@@ -279,6 +285,9 @@ export function buildApartment(bag: ResourceBag): Apartment {
     openDrawer: () => {
       drawerTarget = 0.25;
     },
+    takeCoat: () => {
+      coatProp.visible = false;
+    },
     takeKeys: () => {
       for (const p of pocket) p.visible = false;
     },
@@ -289,6 +298,7 @@ export function buildApartment(bag: ResourceBag): Apartment {
       drawerOpen = drawerTarget = 0;
       slideDrawer();
       for (const p of pocket) p.visible = true;
+      coatProp.visible = true;
       heard = false;
     },
   };
@@ -313,6 +323,20 @@ function buildBed(k: RoomKit, m: Mats): void {
 }
 
 /** The bedside lamp on the nightstand: the room's key light, the only shadow caster, and shootable. */
+/** A hanging lamp: a cord from the ceiling, a dark tin shade, a dim bulb, and a warm light just under it. */
+function buildPendant(k: RoomKit, x: number, z: number, y: number, intensity: number, distance: number): void {
+  const base = k.piece(x, z);
+  const cord = k.bag.track(new THREE.MeshBasicMaterial({ color: 0x111111 }));
+  k.rod(base, cord, 0.006, H - y - 0.1, 0, y + 0.1, 0);
+  const shade = k.rod(base, k.std(0x2e3a30, 0.6, 0.4, { side: THREE.DoubleSide }), 0.16, 0.12, 0, y - 0.02, 0, 0.03);
+  shade.castShadow = false;
+  const bulb = new THREE.Mesh(k.ball, k.bag.track(new THREE.MeshBasicMaterial({ color: 0xa88850 })));
+  bulb.scale.setScalar(0.05);
+  base.add(bulb);
+  bulb.position.set(0, y - 0.04, 0);
+  k.addLight(new THREE.PointLight(0xffcf96, intensity, distance, 1.2), x, y - 0.12, z);
+}
+
 function buildBedsideLamp(k: RoomKit, m: Mats): ShootableLight {
   const lx = NIGHTSTAND.x + 0.08;
   const lz = NIGHTSTAND.z - 0.12;

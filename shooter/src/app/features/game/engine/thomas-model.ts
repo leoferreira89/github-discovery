@@ -84,6 +84,17 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       meshes.push(o);
     }
   });
+  // Two bodies on one skeleton (thomas_rigged.py): "Thomas" in the trench coat, "ThomasShirt" in shirt sleeves.
+  const coatBody = model.getObjectByName('Thomas');
+  const shirtBody = model.getObjectByName('ThomasShirt');
+  if (coatBody && shirtBody) {
+    h.setCoat = (on: boolean) => {
+      h.coat = on;
+      coatBody.visible = on;
+      shirtBody.visible = !on;
+    };
+    h.setCoat(h.coat ?? true);
+  }
   const muzzle = model.getObjectByName('muzzle');
   const gunMount = model.getObjectByName('gun_mount');
 

@@ -164,6 +164,8 @@ export const APARTMENT_SFX = {
   pickup: apt('pickup'),
   chain: apt('chain'),
   lock: apt('lock'),
+  /** He takes his wet leather coat off the armchair and shrugs it on. */
+  coatOn: apt('coat_on'),
   /** A neighbour's radio through the wall: duck it while the Health Board's bulletin plays. */
   radioLoop: apt('radio_loop'),
   /** Wet steps in the rain, about 2.4 s, over the fade to Delancey. */
@@ -183,6 +185,7 @@ export const APARTMENT_SFX_LEVEL: Record<keyof typeof APARTMENT_SFX, number> = {
   pickup: 0.6,
   chain: 0.6,
   lock: 0.6,
+  coatOn: 0.6,
   radioLoop: 0.1,
   stepsRain: 0.7,
 };

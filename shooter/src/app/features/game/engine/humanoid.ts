@@ -49,6 +49,10 @@ export interface Humanoid {
   setGrip?: (grip: Grip) => void;
   /** The grip last set with setGrip. */
   grip?: Grip;
+  /** Whether he wears the trench coat (rigged Thomas: the coat body, or the shirt-sleeves one). Default true. */
+  coat?: boolean;
+  /** Puts the coat on or takes it off (rigged Thomas only; before the model loads it is remembered in coat). */
+  setCoat?: (on: boolean) => void;
   materials: THREE.MeshStandardMaterial[];
   /** Meshes to raycast against for hits. */
   hitMeshes: THREE.Mesh[];

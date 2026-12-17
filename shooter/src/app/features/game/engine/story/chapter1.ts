@@ -739,6 +739,7 @@ export class Chapter1 {
     // The game opens in his apartment (spec 0037), at 23:47, with somebody else's blood on his hands.
     setLateEdition(false); // tonight's ordinary Herald on the stand, until the late edition (spec 0037)
     host.enterRoom('apartment', { ...APARTMENT_SPOTS.arrive, yaw: STAND_UP.view });
+    host.player.setCoat(false); // in his shirt sleeves: the coat is over the armchair
     const seat = STAND_UP.seat;
     host.player.standUp(APARTMENT_ORIGIN.x + seat.x, APARTMENT_ORIGIN.z + seat.z, seat.facing, STAND_UP.seconds, STAND_UP.forward);
     this.setObjective(OBJECTIVES.wash);
@@ -1792,7 +1793,8 @@ export class Chapter1 {
       this.host.pocket({ kind: 'ammo', weapon: 'pistol', amount: 12 });
       this.thought('gun');
     });
-    add('aptCoat', A.coat, 0.9, () => 'YOUR COAT', () => this.thought('coat'));
+    // The coat: he puts it on, under a short fade, and the one over the armchair is gone.
+    add('aptCoat', A.coat, 0.9, () => (this.homeBusy || this.seen.has('coat') ? null : 'PUT ON YOUR COAT'), () => this.putOnCoat());
     add('aptTable', A.table, 1.0, () => (this.found.has('transfer') ? null : 'YOUR KEYS'), () => {
       this.host.apartment.takeKeys();
       this.host.sounds.play(pick(SFX.pickup), 0.5);
@@ -1809,10 +1811,11 @@ export class Chapter1 {
       this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag')));
       this.later(25, () => (this.bulletin = false));
     });
-    // The front door: not with blood on him, not without the .38.
+    // The front door: not with blood on him, not without the .38; his coat on, on the way out if need be.
     add('aptDoor', A.frontDoor, 0.9, () => (this.home && !this.homeBusy ? 'THE FRONT DOOR' : null), () => {
       if (!this.seen.has('washed')) return this.thought('doorBlood');
       if (!this.host.owns('pistol')) return this.thought('doorGun');
+      if (!this.seen.has('coat')) return this.putOnCoat(() => this.leaveHome()); // not out in his shirt sleeves
       this.leaveHome();
     });
   }
@@ -1873,6 +1876,18 @@ export class Chapter1 {
    * Out of his door (spec 0037): the lock and the chain, Mrs. Abernathy through the door of 4D, then over black "GARNET
    * STREET → DELANCEY", his steps in the rain, and Delancey's west end under the CHAPTER ONE card.
    */
+  /** He takes the coat off the armchair and puts it on (spec 0037). */
+  private putOnCoat(then?: () => void): void {
+    this.seen.add('coat');
+    this.host.sounds.play(APT_SFX('coat_on'), 0.6, 0, 0);
+    this.host.fade('', 1, () => {
+      this.host.player.setCoat(true);
+      this.host.apartment.takeCoat();
+      if (then) return then();
+      this.thought('coat');
+    });
+  }
+
   private leaveHome(): void {
     this.home = false;
     this.homeBusy = true;
