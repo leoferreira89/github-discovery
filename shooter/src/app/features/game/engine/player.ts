@@ -188,11 +188,11 @@ export class Player {
       else if (dy > 0 && res.y - sy < dy * 0.5) this.velocityY = 0; // head hit something
     } else {
       const flat = { x: this.position.x, z: this.position.z };
-      resolveAgainstWorld(flat, P.radius, boxes, CONFIG.arenaHalfSize, this.position.y + 0.05, P.height);
+      resolveAgainstWorld(flat, P.bodyRadius, boxes, CONFIG.arenaHalfSize, this.position.y + 0.05, P.height);
       this.position.x = flat.x;
       this.position.z = flat.z;
 
-      const ground = groundHeightAt(flat, P.radius, boxes, this.position.y);
+      const ground = groundHeightAt(flat, P.bodyRadius, boxes, this.position.y);
       if (this.position.y <= ground) {
         this.position.y = ground;
         this.velocityY = 0;

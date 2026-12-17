@@ -16,6 +16,8 @@ export const CONFIG = {
   },
   player: {
     radius: 0.45,
+    /** His body against furniture and walls (the capsule): his shoulders, not the 0.45 hit circle, so he can step up to a table. */
+    bodyRadius: 0.28,
     height: 1.8,
     walkSpeed: 3,
     /** Walking with a long gun is slower: the rifle walk clip's own pace is 1.3 m/s. */

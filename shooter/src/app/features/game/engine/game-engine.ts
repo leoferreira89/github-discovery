@@ -316,7 +316,7 @@ export class GameEngine {
       for (const { kind, root } of this.arena.looseProps) physics.addLoose(kind, root);
       const P = CONFIG.player;
       const pp = this.player.position;
-      this.player.setCharacter(physics.addCharacter(P.radius, P.height, pp.x, pp.y, pp.z));
+      this.player.setCharacter(physics.addCharacter(P.bodyRadius, P.height, pp.x, pp.y, pp.z));
       for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, 0, e.position.z);
       this.physics = physics;
     } catch (err) {

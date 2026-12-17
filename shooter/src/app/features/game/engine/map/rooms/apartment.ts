@@ -12,12 +12,12 @@ import { buildStreetView } from './street-view';
  *                 living window (Garnet St)                bedroom window
  *   ┌──────────────▓▓▓▓▓▓▓▓───────────────────┬─────────────▓▓▓▓──────────┐ z -3.5
  *   │ icebox                  radio    [phone]│ wardrobe     ┌───bed────┐│
- *   │ sink+counter                  ☐ armchair│              │          ││
- *   │ stove                          (coat)   ·  doorway     └──────────┘│
+ *   │ sink+counter  kitchen table   ☐ armchair│ dresser      │          ││
+ *   │ stove         (keys, transfer) (coat)   ·  doorway     └──────────┘│
  *   │                   [TV] (faces the sofa) ·        ✕spawn   [nightst.]│ ← lamp
  *   │                                         ├─────────┬──▒bath door▒───┤ z 1.0
- *   │    kitchen table + 2 chairs             │  entry  │ toilet    sink │
- *   │    (keys, transfer)                     │  hall   │       (mirror) │ ← bulb
+ *   │                                         │  entry  │ toilet    sink │
+ *   │ bookshelf                               │  hall   │       (mirror) │ ← bulb
  *   │               rug                       │         │ ═══ tub ═══    │
  *   │              sofa      desk             │         │                │
  *   └─────────────────────────────────────────┴──▒door▒─┴────────────────┘ z 3.5
@@ -62,7 +62,7 @@ const NIGHTSTAND = { x: 4.2, z: -0.85 };
 const ARMCHAIR = { x: 0.2, z: -1.6 };
 const SIDE_TABLE = { x: 1.05, z: -3.1 };
 const RADIO = { x: -0.7, z: N + 0.25 };
-const TABLE = { x: -3.0, z: 1.9 };
+const TABLE = { x: -2.45, z: -1.6 };
 const SINK = { x: 4.25, z: 2.25 };
 /**
  * The TV (spec 0037 §1b): out in the living room between the radio and the kitchen table, facing south across the rug to
@@ -111,6 +111,7 @@ const APARTMENT_PROPS = {
   towel_bar: [0.62, 0.17, 0.67], // the bar at its top, the towel hanging to its base
   dresser: [0.95, 0.48, 0.86],
   chair_clothes: [0.48, 0.52, 0.9],
+  plant: [0.67, 0.55, 1.2], // the rubber plant by the front door (its pot ~0.4 across)
   fedora: [0.3, 0.31, 0.16], // its origin the brim's underside; hung by the crown, 0.10 up inside it
 } as const satisfies PropSizes<string>;
 /** The apartment's props, placed by name. */
@@ -138,7 +139,7 @@ export const APARTMENT_SPOTS = {
   phone: at(1.0, -2.55),
   radio: at(-0.7, -2.8),
   /** The kitchen table: the keys and the bus transfer. */
-  table: at(-3.0, 1.45),
+  table: at(TABLE.x, TABLE.z - 0.5),
   /**
    * The TV (spec 0037 §1b): TURN ON THE TV, at the set's front right where its knobs are (straight in front it would
    * share its reach with the table's YOUR KEYS); 2 m from the table's, 2.3 from the coat's.
@@ -260,7 +261,13 @@ export function buildApartment(bag: ResourceBag): Apartment {
   buildRadio(k, hy);
   const tv = buildTv(k, bag, hy.prop('tv', TV.x, TV.z, 0));
   buildDesk(k, hy);
+  buildBookshelf(k);
   buildFloorLamp(k, hy);
+  // A rubber plant in a chipped green pot, on the wall just past the front door (west of it). Only the pot is solid.
+  const PLANT = { x: FRONT_DOOR_X - APARTMENT_PROPS.door[0] / 2 - 0.1 - 0.38, z: S - 0.035 - APARTMENT_PROPS.plant[1] / 2 };
+  hy.prop('plant', PLANT.x, PLANT.z, Math.PI, 0, false);
+  k.solidAt(PLANT.x, PLANT.z, 0.4, 0.4, 0.5);
+  k.addLight(new THREE.PointLight(0xffc887, 1.8, 3, 2), PLANT.x + 0.2, 1.9, PLANT.z - 0.8); // enough to read its leaves by the door
   // The two-seater against the south wall west of the desk (x -2.45..-0.85), clear of the skirting, facing the room.
   hy.prop('sofa', -1.65, S - 0.035 - APARTMENT_PROPS.sofa[1] / 2, Math.PI);
   const rug = k.block(g, k.std(0x4a2a26, 0.98), 1.7, 0.008, 1.5, -1.65, 0, 1.85); // between the TV and the sofa
@@ -585,6 +592,77 @@ function buildDesk(k: RoomKit, hy: Hy): void {
   for (let i = 0; i < 3; i++) k.block(k.group, k.std(0xe0d8c0, 0.9), 0.2, 0.004, 0.28, dx - 0.2 + i * 0.03, top + i * 0.004, dz + 0.02).rotation.y = i * 0.2;
   k.rod(k.group, k.std(0xcfe0e8, 0.05, 0.1, { transparent: true, opacity: 0.35 }), 0.035, 0.1, dx + 0.3, top, dz);
   hy.prop('kitchen_chair', dx, dz - 0.6, 0);
+}
+
+/**
+ * A tall bookcase against the kitchen's west wall, south of the kitchenette, its shelves to the room: paperbacks and
+ * cloth spines, a few lying flat, a gap where he took one, a bottle of rye.
+ */
+function buildBookshelf(k: RoomKit): void {
+  const BW = 0.95;
+  const BD = 0.32;
+  const BH = 1.95;
+  const T = 0.025;
+  const p = k.piece(Wst + 0.035 + BD / 2, 2.35, Math.PI / 2); // its +z (the open front) to the room, east
+  const wood = k.std(0x3e2a1a, 0.62);
+  k.block(p, wood, T, BH, BD, -BW / 2 + T / 2, 0, 0);
+  k.block(p, wood, T, BH, BD, BW / 2 - T / 2, 0, 0);
+  k.block(p, wood, BW, T, BD, 0, BH - T, 0);
+  k.block(p, wood, BW - 2 * T, 0.08, 0.02, 0, 0, BD / 2 - 0.02); // the kick board
+  k.block(p, k.std(0x2a1c12, 0.8), BW - 2 * T, BH, 0.01, 0, 0, -BD / 2 + 0.005); // the back
+  const shelves = [0.08, 0.46, 0.84, 1.22, 1.6];
+  for (const y of shelves) k.block(p, wood, BW - 2 * T, T, BD - 0.02, 0, y, 0.01);
+  // The spines: a seeded scatter, so the room is the same every night.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const colours = [0x5a1e1a, 0x1e2e44, 0x2c3a24, 0x6a5232, 0x2a2420, 0x7a6a4a, 0x4a2a3a, 0x8a7a5a, 0x3a1a12, 0x24343a];
+  const mats = colours.map((c) => k.std(c, 0.85));
+  const cream = k.std(0xd8ccb0, 0.9);
+  shelves.forEach((y0, row) => {
+    const base = y0 + T;
+    const room = (row < 4 ? shelves[row + 1] : BH - T) - base;
+    let x = -BW / 2 + T + 0.01;
+    const end = BW / 2 - T - (row === 4 ? 0.2 : 0.01); // the top shelf keeps its end for the bottle
+    while (x < end - 0.03) {
+      const r = rnd();
+      if (r < 0.06 && row !== 0) { // a gap
+        x += 0.06 + rnd() * 0.08;
+        continue;
+      }
+      const mat = mats[Math.floor(rnd() * mats.length)];
+      if (r < 0.14 && end - x > 0.24) { // a stack lying flat
+        const n = 2 + Math.floor(rnd() * 3);
+        let yy = base;
+        for (let i = 0; i < n; i++) {
+          const bh = 0.025 + rnd() * 0.02;
+          k.block(p, mats[Math.floor(rnd() * mats.length)], 0.2 + rnd() * 0.04, bh, 0.15 + rnd() * 0.06, x + 0.11, yy, 0.03).rotation.y = (rnd() - 0.5) * 0.15;
+          yy += bh;
+        }
+        x += 0.25;
+        continue;
+      }
+      const bw = 0.018 + rnd() * 0.035;
+      const bh = Math.min(room - 0.03, 0.17 + rnd() * 0.12);
+      const bd = 0.15 + rnd() * 0.08;
+      if (x + bw > end) break;
+      const book = k.block(p, mat, bw, bh, bd, x + bw / 2, base, BD / 2 - 0.02 - bd / 2);
+      if (rnd() < 0.08) { // leaning on its neighbour
+        book.rotation.z = -0.22;
+        book.position.x += 0.02;
+        x += 0.03;
+      }
+      if (rnd() < 0.3) k.block(p, cream, bw + 0.001, 0.012, 0.002, x + bw / 2, base + bh * (0.7 + rnd() * 0.15), BD / 2 - 0.02 + 0.001); // a title band
+      x += bw + 0.002;
+    }
+  });
+  // On the top shelf, past the books: a bottle of rye.
+  const ry = shelves[4] + T;
+  const glass = k.std(0x3a2410, 0.15, 0.1, { transparent: true, opacity: 0.8 });
+  k.rod(p, glass, 0.04, 0.2, BW / 2 - 0.1, ry, 0.06);
+  k.rod(p, glass, 0.015, 0.06, BW / 2 - 0.1, ry + 0.2, 0.06);
+  k.solid(Wst, Wst + 0.035 + BD, 2.35 - BW / 2, 2.35 + BW / 2, 0, BH);
+  // The pendant went with the table to the window: a little warm spill so the spines read in the dark corner.
+  k.addLight(new THREE.PointLight(0xffc887, 0.7, 3.2, 2), Wst + 1.3, 2.2, 2.35);
 }
 
 // ---------------------------------------------------------------- the walls' dressing (spec 0038)
@@ -1187,28 +1265,36 @@ function buildBedroomDressing(k: RoomKit, m: Mats, hy: Hy): THREE.Object3D {
   k.plane(g, k.std(0xa89c84, 0.92), 0.3, 0.24, E - 0.003, 1.72, PZ - 0.55, -Math.PI / 2);
   k.plane(g, k.std(0x1a1410, 0.9), 0.006, 0.006, E - 0.004, 1.82, PZ - 0.55, -Math.PI / 2); // the nail hole
 
-  // The dresser against the bathroom partition, its back clear of the skirting; the mirror over it; his pockets on top.
+  // The dresser against the west partition, between the wardrobe and the doorway, facing the bed; the mirror over it;
+  // his pockets on top. (Against the bathroom partition it stood in the doorway's way: the doorway is 1.0 m, he is 0.9.)
   const [, dd, dh] = APARTMENT_PROPS.dresser;
-  const D = { x: 2.38, z: PART_Z - 0.06 - 0.032 - dd / 2 };
-  hy.prop('dresser', D.x, D.z, Math.PI);
-  k.block(g, m.darkWood, 0.66, 0.56, 0.025, D.x, 1.17, PART_Z - 0.06 - 0.0125);
-  k.plane(g, k.std(0x3a4246, 0.08, 0.9), 0.6, 0.5, D.x, 1.45, PART_Z - 0.06 - 0.026, Math.PI);
+  const wallX = PART_X + 0.06;
+  const D = { x: wallX + 0.032 + dd / 2, z: -1.55 };
+  hy.prop('dresser', D.x, D.z, Math.PI / 2);
+  k.block(g, m.darkWood, 0.025, 0.56, 0.66, wallX + 0.0125, 1.17, D.z);
+  k.plane(g, k.std(0x9aa4a8, 0.25, 0.3), 0.6, 0.5, wallX + 0.026, 1.45, D.z, Math.PI / 2);
   const top = dh + 0.002;
+  /** Along the dresser's width (`a`, north to south) and out from the wall (`b`). */
+  const on = (a: number, b: number): [number, number] => [D.x + b, D.z + a];
   const china = k.std(0xe8e2d4, 0.35);
-  k.rod(g, china, 0.04, 0.09, D.x - 0.33, top, D.z + 0.04); // the shaving mug
-  k.rod(g, k.std(0x2a2018, 0.5), 0.016, 0.06, D.x - 0.33, top + 0.09, D.z + 0.04); // the brush in it
-  k.sphere(g, k.std(0xc8bca0, 0.95), 0.024, D.x - 0.33, top + 0.155, D.z + 0.04).castShadow = false;
-  k.rod(g, china, 0.075, 0.012, D.x - 0.02, top, D.z - 0.06); // the saucer
-  for (const [cx, cz, mat] of [[-0.03, -0.07, m.brass], [0.02, -0.04, m.chrome], [0.0, -0.09, m.brass], [0.04, -0.07, m.chrome]] as [number, number, THREE.Material][]) {
-    k.rod(g, mat, 0.011, 0.003, D.x + cx - 0.02, top + 0.012, D.z + cz).castShadow = false;
+  const mug = on(-0.33, -0.04);
+  k.rod(g, china, 0.04, 0.09, mug[0], top, mug[1]); // the shaving mug
+  k.rod(g, k.std(0x2a2018, 0.5), 0.016, 0.06, mug[0], top + 0.09, mug[1]); // the brush in it
+  k.sphere(g, k.std(0xc8bca0, 0.95), 0.024, mug[0], top + 0.155, mug[1]).castShadow = false;
+  const sau = on(-0.02, 0.06);
+  k.rod(g, china, 0.075, 0.012, sau[0], top, sau[1]); // the saucer
+  for (const [cx, cz, mat] of [[-0.01, 0.07, m.brass], [0.02, 0.04, m.chrome], [0.0, 0.09, m.brass], [0.04, 0.07, m.chrome]] as [number, number, THREE.Material][]) {
+    k.rod(g, mat, 0.011, 0.003, sau[0] + cz - 0.06, top + 0.012, sau[1] + cx).castShadow = false;
   }
-  const pack = k.block(g, k.std(0xe8e4d8, 0.7), 0.055, 0.02, 0.085, D.x + 0.22, top, D.z - 0.04); // Luckies
+  const pk = on(0.22, 0.04);
+  const pack = k.block(g, k.std(0xe8e4d8, 0.7), 0.085, 0.02, 0.055, pk[0], top, pk[1]); // Luckies
   pack.rotation.y = 0.35;
-  k.rod(g, k.std(0xa02018, 0.6), 0.016, 0.001, D.x + 0.22, top + 0.02, D.z - 0.04).castShadow = false;
-  k.block(g, k.std(0x141414, 0.4), 0.13, 0.006, 0.03, D.x + 0.34, top, D.z + 0.08).rotation.y = -0.2; // the comb
+  k.rod(g, k.std(0xa02018, 0.6), 0.016, 0.001, pk[0], top + 0.02, pk[1]).castShadow = false;
+  const cb = on(0.34, -0.08);
+  k.block(g, k.std(0x141414, 0.4), 0.03, 0.006, 0.13, cb[0], top, cb[1]).rotation.y = -0.2; // the comb
 
-  // Yesterday's clothes on a chair, between the wardrobe and the doorway, turned to the bed.
-  hy.prop('chair_clothes', 1.75, -1.5, Math.PI / 2);
+  // Yesterday's clothes on a chair against the bathroom partition, west of its door, turned to the bed.
+  hy.prop('chair_clothes', 2.45, 0.68, Math.PI);
 
   // His hat on a hook by the doorway, on the bedroom face of the bathroom partition.
   const HOOK = { x: 1.7, y: 1.7 };
