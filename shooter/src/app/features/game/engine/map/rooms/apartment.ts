@@ -52,7 +52,8 @@ const BATH_DOOR = { from: 2.9, to: 3.85 };
 const HALL_X = 2.4;
 /** The inside doorways' height (bedroom, bathroom). */
 const DOOR_H = 2.05;
-const FRONT_DOOR_X = 1.9;
+/** The front door: its right casing just clear of the hall's east wall (x 2.34): 2.34 - 0.10 - 1.04 / 2. */
+const FRONT_DOOR_X = 1.72;
 const LIV_WIN = { from: -2.8, to: -1.2, y0: 0.75, y1: 2.15 };
 const BED_WIN = { from: 2.6, to: 3.6, y0: 0.75, y1: 2.15 };
 /** How far the floor is over Garnet Street: a 4th floor (4.2 m ground floor, two of 3.3 m). */
