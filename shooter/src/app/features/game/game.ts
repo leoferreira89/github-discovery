@@ -13,13 +13,14 @@ import { ReadingOverlay } from './ui/reading-overlay';
 import { StoryHud } from './ui/story-hud';
 import { Hud } from './ui/hud';
 import { IntroOverlay } from './ui/intro-overlay';
+import { FadeCard } from './ui/fade-card';
 import { MenuAudio } from './ui/menu-audio';
 import { TitleScreen } from './ui/title-screen';
 
 /** Hosts the WebGL canvas and wires the engine to the signal store. */
 @Component({
   selector: 'app-game',
-  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, Cutscene, ComicCutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
+  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, FadeCard, Cutscene, ComicCutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
   template: `
     <canvas #canvas aria-label="Game view" role="img"></canvas>
     @switch (store.gameStatus()) {
@@ -30,7 +31,11 @@ import { TitleScreen } from './ui/title-screen';
         <app-cutscene (done)="play()" />
       }
       @case ('intro') {
-        <app-intro-overlay />
+        @if (store.fadeCard() !== null) {
+          <app-fade-card />
+        } @else {
+          <app-intro-overlay />
+        }
       }
       @case ('chapter-end') {
         <app-chapter-results (menu)="toMenu()" />

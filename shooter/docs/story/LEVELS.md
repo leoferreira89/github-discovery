@@ -152,10 +152,11 @@ late-1970s city. Most also give the cash from searching bodies something to buy.
 | # | Map | Act | When | Play | Status |
 |---|---|---|---|---|---|
 | 0 | Prologue: 23:47 | I | Night 1 | Cutscene | Built |
+| 0b | The opening: 23:47 in the apartment (spec 0037) | I | Night 1 | No combat: blood, the photograph, the machine, the call | Decided 2026-12-16 (3D) |
 | 1 | Rain on Delancey Street | I | Night 1 | Examining, stealth, combat with a reason | Built |
 | 2 | The Riverside, Room 305 | I | Night 1 | Investigation, some combat | Built |
 | 3 | Dock Seven | I | Night 1, until dawn | **Big gunfight** | Built |
-| 4 | 23:47 (the Calloway Building, 4C) | I | Night 2 | No combat: discovery | Built 2026-12-02 |
+| 4 | 23:47 (the Calloway Building, 4C) | I → II | Night 2 | No combat: discovery | Built 2026-12-02 (2D). In 3D, split by spec 0037: its first half is the opening (0b), its bulletin is Delancey's late edition, and the rest opens Act II on night 2 |
 | 5 | Eleanor's Apartment (the Whitlock) | II | Night 2 | Stealth, no shooting | Built 2026-12-02 |
 | 6 | Saint Lucan Clinic | II | Night 3 | Talking, investigating | To build |
 | 7 | The Odeon (the Narrows) | II | Night 3–4 | Talking; a hub | To build |
@@ -193,7 +194,27 @@ Lucan's can turn into one if Thomas goes loud); about half have no shooting at a
 ## Act I: The Missing Hours (a murder mystery)
 
 ### 0. Prologue: 23:47 (built)
-The intro cutscene: the alarm, the city, the agency, Hart missing three nights, the girl from room 305.
+The intro cutscene: the alarm, the city, the agency, Hart missing three nights, the girl from room 305. In 3D it gets
+slide 13, his hand with the blood on it, and then the game opens playable in the apartment (spec 0037).
+
+### 0b. The opening: the apartment (decided by the agents 2026-12-16, for the user's review; spec 0037)
+**Story job:** the hook. Quiet and horrible, and it sends him out to find Hart.
+
+**Beats:**
+- he wakes at 23:47 with blood on his hands; the objective is "Wash it off.";
+- the sink;
+- the mirror (scratches);
+- the photograph (himself and a woman he doesn't know);
+- the drawer (the .38, not fired);
+- the wet coat;
+- the bus transfer, "Linden Av";
+- the answering machine (Kowalski; a woman, "Whatever happens, don't-"; a breather);
+- the phone: the agency, Hart's tape, "Check the agency.";
+- Mrs. Abernathy through 4D's door;
+- a fade from Garnet Street to Delancey's west end.
+
+No bulletin: her name comes from the Herald's late edition on Delancey, after the Riverside. No combat. The layout
+is in spec 0037.
 
 ### 1. Rain on Delancey Street (built)
 The agency, the wanted poster, the voices behind the alley door ("Dock Seven"), the matchbook "305",
@@ -246,6 +267,17 @@ keeps its state; inside, the rain, traffic and city backdrop are switched off (`
   jukebox** plays one of five songs for **$5** (all the game's own); it's heard muffled through the wall by the door
   outside. It's a peaceful place: Thomas keeps his gun put away (`level.gd` `peaceful_areas`). No story here yet.
 - The **pawn shop** stays closed until the shop (buy and sell) is built.
+
+**The quarantine on Delancey** *(proposal, 2026-12-16; STORYLINE Section 2, "The quarantine")*. Background only:
+Thomas reads these traces without remarking on them (rule 17). Each is a "look at" thing, not a clue:
+- a faded Vesper Health Board quarantine poster on a wall;
+- the "Report the signs" health notice at the subway entrance;
+- the Herald's corner box: "Quarantine: day 2,191. No new cases.";
+- the radio's health bulletin after the tone;
+- the avenue's bridge, barricaded at the far bank;
+- the Riverside's letter stuck in the mail chute (already built).
+
+The texts are in STORYLINE Section 2.
 
 **Gameplay pass (2026-11-30, reworked 2026-12-01).** The tips on the tools now come in the yard, where
 they're first useful (the whistle and takedowns at the gate, the silenced .38, the roofs, firing over cover,
@@ -313,6 +345,11 @@ by ChatGPT in `art_source/docks/`): the plan below, simplified.
 **Needs:** docks facades and props (containers, cranes, boat, warehouse interior), the Enforcer's sprite, a dawn-tone sound.
 
 ### 4. 23:47 (Thomas's apartment: the Calloway Building, Garnet Street, 4C) (built 2026-12-02)
+*In the 3D game this chapter is split by spec 0037. The waking, the sink, the mirror, the photograph, the gun, the
+machine and the phone open the game (0b). The TV bulletin becomes the Herald's late edition on Delancey. The jacket
+and the shirt, the plate, the shoes, the list, the police call and the bed open Act II on night 2. The 2D plan
+below is kept as the reference.*
+
 **Story job:** the end of Act I. Quiet and horrible.
 
 **Layout:** a small walk-up, one floor: bedroom (bed, nightstand, the photograph), bathroom (sink,
@@ -384,7 +421,8 @@ of his light; being seen walks Thomas back to the corner); take the broom handle
 brings him); climb in at the top window; search her rooms; take the knife, notice the rug, lift the board: the
 notebook; hide in the wardrobe before the crew comes in (or try again) and listen; out of the window, up to the roof,
 and choose what to do with the notebook. Two case-board links: the notebook + the frost crate (patient 0417), the
-notebook + the photograph ("she knew me").
+notebook + the photograph ("she knew me"). That link is Thomas's honest mistake: she knew his file and Mercer, never
+him (decided by the user, 2026-12-16).
 
 ### 6. Saint Lucan Clinic (built 2026-12-09, painted 2026-12-10)
 **Built as:** `clinic_01.tscn` (see README, "The clinic and the Odeon"); what was assumed is in STORYLINE Section 11, item 15.
@@ -578,12 +616,18 @@ old laboratories with equipment under sheets, a flooded basement, a sealed lift 
 
 **Beats:**
 - Old Division Project equipment and records: Vesper is an experiment that has run for years.
+- **The Outbreak Response office** (the quarantine, STORYLINE Section 2): case-count charts dated before the first
+  case, the quarantine order, the press release "VESPER SEALED", a box of unsent condolence letters, rosters headed
+  "FEVER WARD" with "INTAKE" pencilled over it. There was never a fever.
 - **His own file:** two identities in one body, one by night and one by day.
-- **Eleanor's notes:** she was his psychiatrist, they were having an affair, she feared his two halves
-  were becoming aware of each other and tried to reach both.
-- **The recordings** (tape players to find): the day identity's violence, several murders; her last
-  tape, cut off: *"...he'll destroy everything."*
-- Thomas puts it together: **his day identity killed her.** The blood at 23:47 was hers.
+- **Eleanor's notes:** she was project staff and his body was her case, the night subject and the day
+  subject. In the margins of the day subject's pages, she was in love with **the day man, Mercer**, and they
+  were having an affair. She never met Thomas awake, and she never told either man what he was.
+- **The recordings** (tape players to find): her evenings with Mercer; then her fear once his sealed past
+  reached her; her last tape, cut off: *"I think he knows. He's been in my notes. If he's read the night
+  pages, he'll destroy everything."*
+- Thomas puts it together: **his day identity killed her**, because Mercer had found out about the
+  experiment from her notes. The blood at 23:47 was hers. The woman in his photograph was never his.
 - **Hart's note, second meaning:** Hart had found out that Thomas's body works for the Eye by day.
 
 **Mood:** horror more than action *(proposal)*: one short fight with the Eye men guarding the basement,
@@ -664,8 +708,8 @@ will not stop. Then the ending.
 - A likely boss map; Keller himself is not a fighter.
 
 ### 23. Epilogue: the loop (proposed in the storyline)
-The opening from the other side: Mercer at about 22:30, washing blood off his hands and setting the
-photograph straight on the nightstand before the switch. The apartment map, at 22:30.
+The opening from the other side: Mercer at about 22:30, washing blood off his hands, then standing the
+photograph on the nightstand, for the night man to wake up to. The apartment map, at 22:30.
 
 ---
 

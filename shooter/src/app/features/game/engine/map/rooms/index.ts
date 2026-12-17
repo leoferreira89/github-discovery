@@ -1,9 +1,11 @@
+import type { IntroShot } from '../../intro-camera';
 import { LADDER_CLIMB } from '../fire-ladder';
 import { OFFICE_SPOTS } from '../office';
 import { STORY_SPOTS } from '../story-dressing';
 import { BACKROOM_SPOTS } from './backroom';
 import { BAR_SPOTS } from './bar';
 import { FLAT_SPOTS } from './flat';
+import { APARTMENT_SPOTS } from './apartment';
 import { FLAT2_SPOTS } from './flat2';
 import { HALL_SPOTS } from './hall';
 import { HARTS_ROOM_SPOTS } from './harts-room';
@@ -13,8 +15,8 @@ import { HOTEL_SPOTS } from './hotel';
 import { HOTEL_FLOOR_SPOTS } from './hotel-floor';
 import { TUNNEL_SPOTS, YARD_HATCH } from './tunnel';
 
-/** The rooms off Delancey Street Thomas can go into (spec 0015, spec 0025). */
-export type RoomId = 'office' | 'bar' | 'backroom' | 'flat' | 'tunnel' | 'hotel' | 'hotel3' | 'shaft' | 'flat2' | 'hall' | 'hartsRoom';
+/** The rooms off Delancey Street Thomas can go into (spec 0015, spec 0025), and his own apartment (spec 0037). */
+export type RoomId = 'office' | 'bar' | 'backroom' | 'flat' | 'tunnel' | 'hotel' | 'hotel3' | 'shaft' | 'flat2' | 'hall' | 'hartsRoom' | 'apartment';
 
 /**
  * The Riverside's own fire escape, where 305's window comes down to the street (spec 0026): on the hotel's front, now
@@ -29,6 +31,32 @@ export const FIRE_ESCAPE = { x: LADDER_CLIMB.x, z: LADDER_CLIMB.z } as const;
 export const TENEMENT_DOOR = { x: -21, z: -FRONT + 2.0 } as const;
 /** Out of the street door and down the stoop, looking at the street. */
 const TENEMENT_OUT: Spot = { x: TENEMENT_DOOR.x, z: TENEMENT_DOOR.z + 0.5, yaw: Math.PI };
+
+/**
+ * Where he comes out onto Delancey from Garnet Street (spec 0037): the west end, on the north sidewalk at the avenue
+ * corner, looking east down the street towards the agency.
+ */
+export const DELANCEY_WEST: Spot = { x: -86, z: -9, yaw: -Math.PI / 2 };
+
+/**
+ * Coming onto Delancey (spec 0037), under the CHAPTER ONE card: from high over the avenue's corner, down past the lamp
+ * to over his shoulder, looking east down the street.
+ */
+export const DELANCEY_SHOT: IntroShot = {
+  duration: 6,
+  path: [
+    [-112, 20, -26],
+    [-101, 9, -17],
+    [-93, 3.4, -11],
+  ],
+  look: [
+    [-84, 2, -6],
+    [-76, 2, -6],
+    [-66, 1.7, -8],
+  ],
+  title: 'CHAPTER ONE',
+  subtitle: 'RAIN ON DELANCEY STREET',
+};
 
 export interface Spot {
   x: number;
@@ -55,6 +83,9 @@ export const ROOM_DOORS: Record<RoomId, { arrive: Spot; out: Spot }> = {
   hall: { arrive: HALL_SPOTS.fromStairs, out: TENEMENT_OUT },
   // Through the office's inner door (the chapter takes him back into the office from it).
   hartsRoom: { arrive: HARTS_ROOM_SPOTS.arrive, out: { x: STORY_SPOTS.agencyDoor.x, z: STORY_SPOTS.agencyDoor.z + 1.3, yaw: Math.PI } },
+  // His apartment on Garnet Street (spec 0037), off the map: the game opens in it, and its front door fades out to
+  // Delancey's west end (out). Coming home again would use APARTMENT_SPOTS.fromDoor.
+  apartment: { arrive: APARTMENT_SPOTS.arrive, out: DELANCEY_WEST },
 };
 
 /** How each room sounds from inside: the rain, the city, the bar's music and talk (the sound beds' levels). */
@@ -70,4 +101,5 @@ export const ROOM_SOUND: Record<RoomId, { rain: number; city: number; bar: numbe
   flat2: { rain: 0.14, city: 0.05, bar: 0 },
   hall: { rain: 0.05, city: 0.03, bar: 0 },
   hartsRoom: { rain: 0.06, city: 0.02, bar: 0 },
+  apartment: { rain: 0.16, city: 0.05, bar: 0 },
 };

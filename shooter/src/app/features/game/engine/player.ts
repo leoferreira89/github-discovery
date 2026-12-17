@@ -39,6 +39,8 @@ export class Player {
   private character: Character | null = null;
   /** On a ladder: W climbs, S goes down (off at the foot), jump lets go; `onTop` fires at the top. */
   private ladder: { x: number; z: number; facing: number; top: number; onTop: () => void } | null = null;
+  /** Getting up off the bed (spec 0037): where, which way, seconds left, and how far forward he ends up. */
+  private rise: { x: number; z: number; facing: number; left: number; forward: number } | null = null;
 
   constructor(scene: THREE.Scene) {
     this.model = buildThomas();
@@ -65,6 +67,7 @@ export class Player {
 
   reset(): void {
     this.ladder = null;
+    this.rise = null;
     this.position.set(PLAYER_START.x, 0, PLAYER_START.z);
     this.character?.teleport(PLAYER_START.x, 0, PLAYER_START.z);
     this.health = this.maxHealth;
@@ -84,6 +87,10 @@ export class Player {
   update(dt: number, input: InputController, yaw: number, faceCamera: boolean, boxes: readonly Aabb[], aiming = false): void {
     if (this.ladder) {
       this.updateClimb(dt, input);
+      return;
+    }
+    if (this.rise) {
+      this.updateRise(dt, input);
       return;
     }
     let ix = 0;
@@ -208,7 +215,7 @@ export class Player {
     }
 
     if (this.model.animate) {
-      this.motion.state = this.motionState(speed);
+      this.motion.state = this.motionState();
       this.motion.speed = speed;
       this.model.animate(dt, this.motion);
     } else {
@@ -283,9 +290,53 @@ export class Player {
     }
   }
 
+  /** Turns him to face `facing` (his yaw), where he stands: at the sink, say (spec 0037). */
+  face(facing: number): void {
+    this.facing = facing;
+    this.syncModel();
+  }
+
+  get rising(): boolean {
+    return this.rise !== null;
+  }
+
+  /**
+   * Seated on a bed's edge at (x, z), facing `facing`, he gets up (spec 0037: the stand_up clip, `seconds` long, played
+   * once; no input until it ends). The clip's root motion ends him `forward` metres ahead: he's moved there after it.
+   */
+  standUp(x: number, z: number, facing: number, seconds: number, forward: number): void {
+    this.teleport(x, z);
+    this.rise = { x, z, facing, left: seconds, forward };
+    this.facing = facing;
+    this.crouching = false;
+    this.moving = false;
+    this.syncModel();
+  }
+
+  private updateRise(dt: number, input: InputController): void {
+    const r = this.rise!;
+    input.consumeDive();
+    input.consumeCrouch();
+    input.consumeJump();
+    r.left -= dt;
+    this.position.set(r.x, 0, r.z);
+    this.facing = r.facing;
+    this.motion.state = r.left > 0 ? 'stand_up' : 'idle';
+    this.motion.speed = 0;
+    this.model.animate?.(dt, this.motion);
+    if (r.left <= 0) {
+      // On his feet: the root goes where the clip left him (the idle cross-fades in from there).
+      this.rise = null;
+      this.position.set(r.x - Math.sin(r.facing) * r.forward, 0, r.z - Math.cos(r.facing) * r.forward);
+    }
+    this.character?.teleport(this.position.x, this.position.y, this.position.z);
+    this.syncModel();
+  }
+
   /** Moves him straight to a spot on the ground (through a door, spec 0015). */
   teleport(x: number, z: number): void {
     this.ladder = null;
+    this.rise = null;
     this.position.set(x, 0, z);
     this.velocityY = 0;
     this.diving = null;
@@ -319,7 +370,7 @@ export class Player {
     this.model.dispose();
   }
 
-  private motionState(speed: number): Motion['state'] {
+  private motionState(): Motion['state'] {
     if (this.diving !== null) return this.diveDir;
     // A real jump, or a fall that lasts (not every kerb step).
     if (!this.grounded && (this.velocityY > 0 || this.airTime > 0.15)) return 'jump';

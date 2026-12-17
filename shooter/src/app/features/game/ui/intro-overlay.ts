@@ -12,6 +12,11 @@ import { GameStore } from '../state/game-store';
       <div class="rule"></div>
       <p>{{ store.introCaption().subtitle }}</p>
     </div>
+    @if (store.subtitle(); as s) {
+      @for (k of [s.id]; track k) {
+        <p class="line" aria-live="polite"><span>{{ s.speaker }}</span> {{ s.text }}</p>
+      }
+    }
     <p class="skip">Enter · Space · Click &nbsp; skip</p>
   `,
   styles: `
@@ -82,6 +87,24 @@ import { GameStore } from '../state/game-store';
       100% {
         opacity: 0;
       }
+    }
+    /* What is said under the flight (spec 0037: Thomas, coming onto Delancey), in the bottom bar. */
+    .line {
+      position: absolute;
+      left: 50%;
+      bottom: 3.2vh;
+      width: min(40rem, 56vw);
+      margin: 0;
+      transform: translateX(-50%);
+      text-align: center;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: clamp(0.7rem, 1.7vh, 0.95rem);
+      line-height: 1.4;
+    }
+    .line span {
+      color: rgb(210 70 70);
+      letter-spacing: 0.2em;
+      font-size: 0.8em;
     }
     .skip {
       position: absolute;

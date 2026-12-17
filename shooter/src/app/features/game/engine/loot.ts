@@ -37,10 +37,10 @@ export const MEDKIT_HEAL = 40;
 /** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
 export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
 /**
- * The story (spec 0031): Thomas starts with his .38 only. Morelli has Hart's silenced .32, the back room's rack the
+ * The story (spec 0031): Thomas starts with no gun at all (spec 0037): his .38 is in the nightstand drawer. Morelli has Hart's silenced .32, the back room's rack the
  * trench gun, and a dead tommy man his Thompson. Each comes loaded, with these spare rounds (plus any picked up first).
  */
-export const STORY_GUNS: readonly WeaponId[] = ['pistol'];
+export const STORY_GUNS: readonly WeaponId[] = [];
 export const STORY_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 8, shotgun: 6, thompson: 0 };
 /** A quiet takedown leaves his spare rounds all there (VESPER adds 12). */
 export const TAKEDOWN_ROUNDS = 1.5;

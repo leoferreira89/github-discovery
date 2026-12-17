@@ -115,4 +115,15 @@ describe('Arsenal', () => {
     a.reset();
     expect(a.ownedIds().length).toBe(4);
   });
+
+  it('can start with no gun at all, until the drawer (spec 0037)', () => {
+    const a = new Arsenal();
+    a.reset([]);
+    expect(a.ownedIds()).toEqual([]);
+    expect(a.owns('pistol')).toBe(false);
+    expect(a.select('pistol')).toBe(false);
+    expect(a.cycle(1)).toBe(false);
+    expect(a.grant('pistol')).toBe(true);
+    expect(a.ownedIds()).toEqual(['pistol']);
+  });
 });

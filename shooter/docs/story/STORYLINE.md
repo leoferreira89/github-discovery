@@ -82,7 +82,87 @@ The map on Hart's wall is `assets/clues/city_map.webp` (the clean one, for later
   south. **The Eastfield Works** are on the east edge, with the greenhouses.
 - **The elevated train** runs from the docks through Downtown and the edge of Old Town to Eastfield.
 - **No road or bridge leaves the city**, and beyond the edge the map is blank. Nobody remarks on it in Act I
-  (a clue in plain sight that Vesper is sealed off).
+  (a clue in plain sight that Vesper is sealed off). The reason everyone gives is the quarantine (below).
+
+### The quarantine (what everyone believes) *(confirmed by the user, 2026-12-16, with one correction from the user: the "cured" never come back)*
+The government closed Vesper on the excuse of a disease outbreak.
+- **The name:** officially **Vesper encephalitis**. Everyone calls it **the sleeping fever**, or just
+  "the fever". In the story it broke out **six years ago**.
+- **What people believe now:**
+  - **The fever year.** The fever came, and the city was sealed for everyone's safety. Everyone had it at
+    least mildly, at home, in a fever haze, so nobody remembers that year clearly: "the fever took it."
+  - **The scar.** Board nurses went door to door with "the inoculation", and the little scar behind the
+    ear is where it went in, people say, if anyone asks.
+  - **The fever wards.** The bad cases went to the fever wards at Saint Lucan Clinic. **None of them came
+    back** *(the user, 2026-12-16)*. The Board says the cured are **"cleared and released"**: immune, they can
+    no longer carry it, so they are let out beyond the cordon to start again. Families get a printed card,
+    "CLEARED · RELEASED BEYOND THE CORDON", and no letter ever comes back. Nobody in Vesper ever sees them
+    again. People think them the lucky ones. Being cleared is the only way anyone leaves Vesper.
+  - **The night schedule.** Nobody links it to the fever. It "has always been like this".
+  - **Civic duty.** The quarantine is still in force "until the all-clear". Staying in is a civic duty,
+    because leaving would carry the fever out.
+- **Who runs it:** the **Vesper Health Board** ("the Board") signs every notice. The Ministry of Public
+  Health on Civic Square ran the emergency. People believe it closed when "the worst was over", and it
+  stands empty: officially abandoned, in fact the lid on Site One.
+- **How it is kept up:**
+  - **The edges.** The bridges are barricaded at the far bank, and the roads end at Health Board
+    checkpoints: a striped barrier, a sentry box, a lamp, nobody ever seen going through. The el and the
+    trains run only inside the city.
+  - **The broadcasts.** The Board's health bulletin is read on the radio after the 23:47 tone, and again
+    before the dawn tone. It always ends the same way: "no new cases".
+  - **The health notices.** "Report the signs": sleeping out of hours, waking somewhere you don't
+    remember going, confusion, faces you can't place. These are the signs of **drift**, filed as
+    "relapse". A relapse case is taken to Saint Lucan's Ward C, and if "cured", they are "cleared and
+    released" like the rest and never seen again. It is how the Board explains people who "move away". The
+    sextons believe they bury fever dead (Section 3), and the lime trench is how an epidemic buries.
+  - **The mail.** Post addressed outside the city goes into a chute, and nobody has had an answer in years.
+- **What the outside world was told:** Vesper was lost to an incurable outbreak, and a permanent cordon
+  stands around it. The city is written off and off the maps, and its people are presumed dead. Families
+  outside were sent condolence letters. (Thomas never learns the outside's side until Act V's archives.)
+- **The truth** (Act IV and Act V): there was never a fever. The quarantine was the cover for the
+  Selection:
+  - "the inoculation" was the procedure and the implant;
+  - the "fever year" is the memory the project smoothed over (Section 4);
+  - **nobody "cleared" ever left the city.** The cleared are the people taken out of circulation: the
+    corrected (Hart), the failures in the lime trench, and the bodies in the preservation hall.
+  "Cleared and released" is the Board's word for removed.
+
+#### Quarantine traces on Delancey (texts) *(written 2026-12-16; confirmed by the user, 2026-12-16; docs only, not in code)*
+Clue-card style: a title, then what Thomas sees, in capitals. "Read" is how Thomas says it out loud. He reads the
+words and remarks on nothing (rule 17), so every read stays plain.
+
+1. **THE BOARD'S ORDER** (a faded poster on a Delancey wall)
+   - Card: *"ORDER NO. 1 · VESPER HEALTH BOARD. THE CITY IS UNDER QUARANTINE. NO PERSON SHALL LEAVE OR ENTER UNTIL
+     THE ALL-CLEAR. STAYING IN IS YOUR DUTY. PEELING AT THE CORNERS, HALF OF IT PASTED OVER BY A NEWER BILL: 'THE
+     LAST CALL · TONIGHT AT ONE · THE SECOND SET'."*
+   - Read: *"Order number one, the Vesper Health Board. The city is under quarantine. No person shall leave or enter
+     until the all-clear. Staying in is your duty. Half of it's under a bill for the second set."*
+2. **THE HEALTH NOTICE** (an enamel board at the subway entrance)
+   - Card: *"VESPER HEALTH BOARD · REPORT THE SIGNS. SLEEPING OUT OF HOURS. WAKING WHERE YOU DON'T REMEMBER GOING.
+     CONFUSION. FACES YOU CAN'T PLACE. A RELAPSE CAUGHT EARLY IS A RELAPSE CURED. REPORT IT TO SAINT LUCAN
+     CLINIC, OR TO ANY BOARD OFFICER."*
+   - Read: *"Report the signs. Sleeping out of hours. Waking where you don't remember going. Confusion. Faces you
+     can't place. A relapse caught early is a relapse cured."*
+   - Ward C is left off the notice on purpose, so that Act II's bag tag ("Saint Lucan, Ward C") and the relapse
+     files are the first time Thomas sees the name.
+3. **THE HERALD'S CORNER BOX** (on the news stand; tonight's front page)
+   - Card: *"QUARANTINE: DAY 2,191. NO NEW CASES." UNDER IT: "EL FARES TO STAY AT A NICKEL, BOARD SAYS."*
+   - Read: *"Quarantine, day two thousand one hundred and ninety-one. No new cases. And the el stays at a nickel."*
+   - Page six, inside, is the existing dock-worker story (the Herald sight in `chapter1.ts`).
+4. **THE RADIO, AFTER THE 23:47 TONE** (the Board's health bulletin; it plays before the existing radio line)
+   - Card: *"...THIS IS THE VESPER HEALTH BOARD WITH TONIGHT'S BULLETIN. THE CORDON HOLDS ON ALL BRIDGES AND ROADS. IF YOU WAKE WHERE YOU DON'T
+     REMEMBER GOING, STAY WHERE YOU ARE AND ASK FOR A BOARD OFFICER. DAY TWO THOUSAND ONE HUNDRED AND NINETY-ONE.
+     NO NEW CASES."* Then the existing line: *"...AND REMEMBER, FOLKS, THE NIGHT IS FOR LIVING..."*
+   - Read (the announcer's words, as Thomas hears them): *"This is the Vesper Health Board with tonight's
+     bulletin. The cordon holds on all bridges and roads. If you wake where you don't remember going, stay where
+     you are and ask for a Board officer. Day two thousand one hundred and ninety-one. No new cases."*
+5. **THE BRIDGE** (seen from Delancey's west end, across the water)
+   - Card: *"THE AVENUE BRIDGE, LIT ALL THE WAY ACROSS. AT THE FAR BANK, A STRIPED BARRIER, A SENTRY BOX AND A LAMP.
+     A BOARD SIGN, BIG ENOUGH TO READ FROM HERE: 'QUARANTINE CORDON · NO CROSSING · BY ORDER'."*
+   - Read: *"The avenue bridge. At the far end, the barrier, the box and the lamp. Quarantine cordon. No crossing.
+     By order."*
+6. **A passer-by** *(optional, in the PED_LINES style; the old gent's voice)*: *"Six years, no new cases. I still
+   wash my hands when I get in. Habit."*
 
 ### The night schedule (what everyone believes)
 | Time | What happens |
@@ -154,9 +234,16 @@ Names marked *(working)* are placeholders until the user approves them (see Sect
 - His identity was extracted and paired into Thomas's body. **Mercer's own original body is in
   preservation** under the city.
 - The project knows exactly what he is and uses it: by day he works for **The Eye** as a cleaner,
-  making problems disappear.
-- He kills people who become a threat to him. He has known about Thomas for a while; Thomas has no
-  idea he exists.
+  making problems disappear. He believes the Eye is a gang that pays well. Like everyone in Vesper, he
+  is **not supposed to know about the experiment**, and for years he didn't.
+- He kills people who become a threat to him.
+- **What he knew about Thomas** *(decided 2026-12-16)*: until shortly before the murder, nothing. He had
+  the same small wrongnesses everyone in Vesper ignores (things moved, a coat still wet). Then, in the last
+  weeks, he found Eleanor's notes. From them he learned three things at once:
+  - the experiment;
+  - that the night man exists;
+  - that the woman he loved had been keeping a file on him.
+  Thomas still has no idea he exists.
 - He is never seen as a separate person. He appears only through his traces:
   - notes in Thomas's handwriting;
   - things moved around the apartment;
@@ -171,10 +258,17 @@ Names marked *(working)* are placeholders until the user approves them (see Sect
 - A psychiatrist at the **Saint Lucan Clinic**, the project's public-facing medical front.
 - She is **project staff**: unpaired, one identity, living on a special permit. That is why her records
   are incomplete, and why her body is not in the preservation hall.
-- Her assignment was to monitor drifting identities. Thomas was her patient. She fell in love with the
-  night man, and **they had an affair**. She began working with both of his identities, trying to make
-  them aware of each other, and she was gathering evidence against the project for the Awakened.
-- She was murdered by Mercer, in the evening before the switch.
+- Her assignment was to follow paired people of Vesper and report on them: drift, sleep, behaviour.
+  **She knew about the experiment**; the people she followed must never know, and her rules said so.
+  Thomas and Mercer's body was one of her cases.
+- **The affair was with Mercer, the day identity** *(the user, 2026-12-16)*. She met him in the day
+  identities' free evening (about 20:00 to 22:00), and they fell in love. It broke every rule of her
+  post. She never met Thomas awake. To her he was a file, and the face of the man she loved.
+- Mercer's past was sealed above her clearance. She didn't know what he had been until it was too late.
+- Late on, she started doubting the project and quietly kept evidence ("if anything happens: R. - the
+  Odeon"). She never told either man what he was.
+- **The motive:** Mercer found her notes, and with them the experiment. He killed her for it, in the
+  evening before the switch: she was the project, and she had been watching him.
 - **She is never "his wife."** In Act I she is only *a murdered woman, the same woman as in the
   photograph*. The player learns who she was exactly when Thomas does.
 
@@ -265,13 +359,19 @@ unmarked black trucks (4739, 4740) from Saint Lucan's are in their depot by day.
    housing and energy.
 5. The plan is approved. Nobody volunteers, and nobody is asked. **The whole city of Vesper is
    chosen**, because it is isolated, has a manageable population and good infrastructure.
-6. Over a short period (the "Selection"), the people of Vesper are taken from their homes, workplaces
-   and the street. The procedure is done to all of them:
+5b. **The cover: an outbreak** *(confirmed by the user, 2026-12-16)*. The Ministry of Public Health announces Vesper
+   encephalitis, "the sleeping fever". The city is sealed under quarantine, the bridges are barricaded, and
+   the outside world is told Vesper is lost. In 1970s terms this was easy to believe: a world already afraid of
+   collapse accepts a sealed city as the price of safety.
+6. Over a short period (the "Selection", which the city remembers as **the fever**), the people of Vesper
+   are taken a few streets at a time "for inoculation" to Saint Lucan Clinic and under the Ministry. They come
+   home with a scar behind the ear and what they remember as a week of fever. The procedure is done to all of them:
    - their identities are extracted and paired;
    - in each pair, one person's body becomes the shared host;
    - the other body is kept in preservation under the city;
    - the implants are fitted;
-   - memories are smoothed over, so the new schedule feels like it always was.
+   - memories are smoothed over, so the new schedule feels like it always was, and what can't be smoothed
+     is blamed on the fever.
 7. Vesper has been running like this for **several years**. The project calls it a success.
 8. **The plan is expansion.** Other cities are already selected. Documents show population reduction
    targets and resource projections. Once the model is proven, the preserved bodies are scheduled for
@@ -287,9 +387,19 @@ body lies in a preservation unit under Vesper.
 ## 5. Act I: The Missing Hours (a murder mystery)
 
 **What the player believes:** this is a missing-persons case in a strange but ordinary city.
-**What the act really does:** it introduces Vesper, the Eye, and the night schedule, and ends with blood.
+**What the act really does:** it introduces Vesper, the Eye, and the night schedule, and it **opens** with blood.
 
-Act I covers **two nights**.
+**The opening** *(decided by the agents 2026-12-16, for the user's review; spec 0037)*. The game opens playable
+in Thomas's apartment at 23:47, with blood on his hands, the photograph and the woman on his answering machine.
+There is no bulletin at home. He calls the agency, gets Hart's tape, and goes to find Hart. Her name reaches him
+mid-mission, in the Herald's late edition on Delancey. This moves the murder to the evening before night 1.
+
+Act I now covers **one night** (the apartment, Delancey, the Riverside, then Dock Seven until the dawn tone). The
+old night-2 chapter "23:47" is split:
+- its first half becomes the opening;
+- the bulletin becomes the late edition;
+- its other traces (the grey jacket and the shirt, the plate, the shoes, the list, the police call, the bed)
+  open Act II on night 2.
 
 | # | Chapter | Content | Status |
 |---|---|---|---|
@@ -297,7 +407,8 @@ Act I covers **two nights**.
 | 1 | **Rain on Delancey Street** | Night 1. The agency is dark: Hart hasn't shown up. The wanted poster for "The Eye." Voices behind the alley door: *"The Eye wants it moved by morning. Dock Seven."* A matchbook from the Riverside with "305" in Hart's handwriting. A torn manifest: twelve crates of "machine parts" consigned to a red eye. The Eye's men watch the street as lookouts but don't start trouble in public; the fights come in their freight yard (one warning, then they shoot) and in an ambush at the river end when a black car comes for him. Hart's city map has two pins, the Riverside and the docks. The hotel is entered by its door on the street; the street's end leads to the docks. | **Built** (reworked 2026-12-01) |
 | 2 | **The Riverside, Room 305** | The hotel. The clerk: two "friends" went up an hour ago. Locked doors with flavour text. Room 305 has been searched and smashed. **Hart's notebook:** *"Dock Seven, midnight. The Eye is somebody we know."* The open window, and wet footprints down the fire escape towards the river. | **Built** |
 | 3 | **Dock Seven** | Warehouses and cranes in the rain; a big gunfight. The twelve crates are being loaded onto a boat. Thomas gets one open, and it's frosted inside, with medical tubing and a hospital bracelet, but no body. Before he can see more, the boat goes and the dawn tone sounds. People drop their tools and walk home. **The Enforcer** appears for the first time, and lets him go: *"Go home, Pierce. It's late."* | **Built** (2026-11-29) |
-| 4 | **23:47** | Night 2, a short and quiet chapter. Thomas wakes in his apartment. **There is blood on his hands and his shirt.** The TV news: a woman found murdered in her apartment, with her name and photo. He turns to the nightstand: **a photograph of himself with the same woman.** He doesn't remember her. He doesn't know why they were together. He tries to remember the hours before he woke, and gets nothing. End of Act I. | **Built** (2026-12-02); see "Chapter 4 in detail" below |
+| 0b | **23:47: the apartment** (the opening, spec 0037) | Night 1. He wakes with blood on his hands that isn't his, and three scratches on his neck. The photograph of himself with a woman he doesn't know. The .38, not fired. A woman's voice on his machine. A bus transfer to Linden Avenue. Hart's tape at the agency. The door out leads to Delancey. | **Decided** 2026-12-16 (to build in 3D) |
+| 4 | **23:47** *(2D version; in the 3D game split by spec 0037: see above)* | Night 2, a short and quiet chapter. Thomas wakes in his apartment. **There is blood on his hands and his shirt.** The TV news: a woman found murdered in her apartment, with her name and photo. He turns to the nightstand: **a photograph of himself with the same woman.** He doesn't remember her. He doesn't know why they were together. He tries to remember the hours before he woke, and gets nothing. End of Act I. | **Built** (2026-12-02); see "Chapter 4 in detail" below |
 
 **Rules for Act I:**
 - The woman is never assumed to be his wife, sister or lover. She is *the woman in the photograph*.
@@ -317,13 +428,13 @@ detective reads a stranger's flat, and the player knows only what he knows (rule
 | The mirror | Blood on his collar, and **three fresh scratches on his neck**, the kind fingernails make. | She fought Mercer (Act IV). |
 | The wardrobe | **A grey work jacket**, pressed, no name or badge, that isn't his and fits him. He changes his shirt, and **burns the old one or keeps it** (a decision). | Mercer's day clothes; the grey of the work convoys (Act III). |
 | The TV | It comes on in the middle of a **special bulletin**: a woman found dead in the Whitlock on Linden Avenue, **Eleanor Graves**, her photo. The police were called **at 23:40**, seven minutes before anyone was awake. "So who called them?" | Her minders: she missed her evening check-in as project staff, and the day desk sent Wardens (Act IV, her permit file). |
-| The photograph | On the nightstand, in a frame he never bought: himself and the woman in a diner booth at night, smiling. After the bulletin, she is **the woman in the photograph**. | Eleanor and the night man (Act IV). |
+| The photograph | On the nightstand, in a frame he never bought: himself and the woman in a diner booth at night, smiling. After the bulletin, she is **the woman in the photograph**. | Eleanor and **Mercer**, in his free evening; the window behind them is dark, so Thomas reads it as night. The frame was never on the nightstand before. Mercer stood it there before the switch, his first message to the night man he had just learned of: *you get the nights, so you get this too* (the loop, Section 9). *Decided by the user, 2026-12-16.* |
 | The kitchen table | Keys, wallet, and **a bus transfer, "Linden Av"**, with a red-brown smudge (a clue). | Mercer took the bus to her street in the evening. |
 | The plate | Under a saucer, a half-eaten dinner, the knife and fork laid neatly. Thomas doesn't eat dinner. | Mercer's evening meal. |
 | The shoes by the door | His other pair, soaked, with mud and small **heart-shaped linden leaves** in the welts. There isn't a tree on Garnet Street. | Linden Avenue. |
 | The desk drawer | A shopping list in his own handwriting that **leans the wrong way**. | Mercer's hand (as in the gate book's afternoon lines). |
 | The gun | Clean and oiled, the magazine full. It hasn't been fired. | |
-| The answering machine | Three messages: the landlord, Kowalski, about the rent; **a woman's voice**: "It's me. Please pick up... Whatever happens, don't-" and the tape cuts her off; a caller who only breathes. He doesn't know the voice. | Eleanor, trying to reach the night man before the switch (Act IV's recordings are the same voice). |
+| The answering machine | Three messages: the landlord, Kowalski, about the rent; **a woman's voice**: "It's me. Please pick up... Whatever happens, don't-" and the tape cuts her off; a caller who only breathes. He doesn't know the voice. | Eleanor, calling **Mercer** that evening, after she found out he had read her notes. She begs him to pick up: "Whatever happens, don't-". He was already on the bus to Linden Avenue. Act IV's recordings are the same voice. |
 | The phone | Call the agency: Hart's voice on the outgoing tape. After the bulletin, **call the police** and give his name, or put the phone down (a decision). The sergeant never asks where to find him. | |
 | The record player, the whisky, the commendation | A record ("Neon and Rain", a joke present from Hart); one drink, not two; his old police commendation. | |
 | The landing | Mrs. Abernathy in 4D: "You looked straight through me on the stairs the other night, like you'd never seen me before." | Strangers who know him (Section 3). |
@@ -342,7 +453,7 @@ people know it.
    - references to **the Division Project**;
    - one name over and over: **Thomas Pierce**.
    **Chapter 5 in detail** *(built 2026-12-02, assumed while the user was away; map `eleanor_01`, "The Whitlock")*.
-   The same night Act I ends. Stealth, no shooting: the police are not enemies, and being seen by one only turns
+   Night 2, after the apartment's second set of traces (spec 0037 moves the 2D chapter's "same night" to the next one). Stealth, no shooting: the police are not enemies, and being seen by one only turns
    Thomas away.
    - **Linden Avenue:** the Whitlock's doors taped off, a policeman at the cordon and a patrol car. Talking to him gets
      nothing, or with Charisma 2 that she was "a head doctor, downtown... like she'd been sent here from somewhere
@@ -458,18 +569,54 @@ They still don't know why.
 
 1. **The Ministry building.** Abandoned, with old equipment and records from the early Division
    Project. The truth starts to show: Vesper is a large-scale experiment that has run for years.
+   **The Outbreak Response office** is where the first crack in the fever appears:
+   - case-count charts typed and dated a month *before* the first reported case;
+   - the quarantine order;
+   - the press release "VESPER SEALED" for the outside, and a box of unsent condolence letters;
+   - ward rosters headed "FEVER WARD" in print and "INTAKE" in pencil.
+   There was never a fever.
 2. **His own file.** Thomas has two identities in one body, one by night and one by day, with
    different memories, personalities, relationships and handwriting. Neither was supposed to know
    about the other.
-3. **Eleanor.** She was his psychiatrist, and **they were having an affair**. Her notes:
-   - she was afraid his two identities were becoming aware of each other;
-   - she was trying to reach both.
-4. **The recordings.** Eleanor's voice describes the day identity's violence: several murders over the
-   past months, each victim someone who threatened him. Her last recording: *"I think he knows. I
-   think the other one is starting to understand what we're doing. If he finds out about the
-   separation, he'll destroy everything."* It cuts off.
-5. **The murder.** Thomas puts it together: he was the last to see her alive, but he didn't kill her.
-   **His day identity did.** The blood when he woke at 23:47 was hers.
+3. **Eleanor.** She was project staff, and his body was one of her cases. Her case notes are on both men,
+   flat and clinical: the night subject (Thomas) and the day subject. Then a second hand starts in the
+   margins of the day subject's pages, hers but unguarded. She was **in love with the day man, Mercer**,
+   and they were having an affair. Thomas learns that the woman in his photograph never once met him awake.
+   - Her notes keep the rule: neither subject must ever know. She never told either of them.
+   - **The day subject's pages** *(lines written 2026-12-16)*. Typed entries, then her hand in the margin.
+     Thomas reads them in this order:
+     - Typed: *"DAY SUBJECT. WAKES 07:30, ASLEEP BY 22:00. ASSIGNED TO THE EYE: CLEANING. NO DRIFT. NO
+       AWARENESS OF THE NIGHT SUBJECT."*
+     - Typed: *"FREE EVENING, 20:00 TO 22:00. THE DINER ON LINDEN AVENUE. ALONE. READS THE PAPER BACK TO
+       FRONT."*
+     - Typed: *"21:10. CONTACT, SUBJECT-INITIATED. ASKED THE OBSERVER'S NAME. GIVEN. ERROR NOTED."*
+       In the margin: *"Not an error."*
+     - Margin: *"Second evening. Not reported."*
+     - Margin: *"He laughs with his whole face. The night subject never does."*
+     - Margin: *"Same hands. I keep forgetting whose."*
+     - Margin: *"22:00. He goes to sleep, and the other one wakes up in his bed. I can't tell him. I can't
+       tell either of them."*
+     - Margin: *"Clearance came through. God help me."* (This leads into the second tape.)
+     - Margin, the last page: *"Someone has been in these pages."* (This leads into the last tape.)
+4. **The recordings** (her own tapes, kept off the record). Her voice is the one on the chapter 4
+   answering machine. The lines were written 2026-12-16:
+   - Early: the evenings with him, and her shame at breaking her post.
+     *"Off the record. I saw him again tonight, eight to ten, the diner on Linden. He asked what I do. I said
+     I watch people sleep, and he laughed. I'm meant to be observing the subject. I sat there counting the
+     minutes to ten. I've broken my post. I'll break it again tomorrow."*
+   - Then fear. His sealed file was opened to her at last, and the day man's "accidents" line up with the
+     Eye's disappearances.
+     *"They opened his file to me today. The sealed part. I read it twice on the stairs. What he was before
+     he came here. Then I laid it next to the Eye's list. Four this month. Four evenings he came to me late,
+     and didn't say from where. He kissed me at the door, and he smelled of soap. Too much soap."*
+   - Her last recording: *"The pages in my case were in the wrong order tonight. I think he knows. He's been
+     in my notes. If he's read the night pages, he'll destroy everything."* It cuts off. *(Line decided by the
+     user, 2026-12-16.)*
+5. **The murder.** Thomas puts it together. His body was the last to see her alive, but he didn't kill her.
+   **His day identity did.** Mercer read her notes, learned what Vesper is and what she was, and killed her
+   for it. The blood when Thomas woke at 23:47 was hers. Thomas has been mourning another man's love,
+   and carrying another man's murder. *(Decided by the user, 2026-12-16: the photograph is Mercer's message
+   to Thomas; Thomas has been mourning another man's love.)*
 6. **Hart's note, second meaning.** Hart had found out that Thomas's body works for the Eye by day.
    *The Eye is somebody we know.* It meant Thomas.
 7. **The collapse**, built into gameplay:
@@ -489,8 +636,9 @@ They still don't know why.
 1. **The facility.** Huge and still running: security checkpoints, labs, medical bays, archives,
    Wardens, Eye crews and the Cellar Guard (its home ground). This is the hardest combat in the game.
 2. **The origin.** Classified documents and archive films tell the history in Section 4: the crisis,
-   the impulse research, the extraction breakthrough, the two-in-one plan, and the Selection of Vesper
-   without consent.
+   the impulse research, the extraction breakthrough, the two-in-one plan, the fever that never was, and
+   the Selection of Vesper without consent. Keller, of the quarantine: *"We didn't need a disease. We
+   needed a door, and a reason for everyone to stay behind it."*
 3. **The preservation hall.** A vast chamber of hundreds, maybe thousands, of preservation units, each
    holding a body with a number and a photograph. Two of them are linked to his file:
    - **Thomas Pierce**, the host, shown as *in use*;
@@ -521,13 +669,13 @@ None of the endings is happy. These three are ChatGPT's proposals, the starting 
   *"We made the right decision."*
 - **C: The Truth.** One identity can be restored to its own original body, and the other will cease to
   exist. The player chooses Thomas or Mercer. In both versions the survivor looks at the photograph of
-  Eleanor, and seems, for a moment, to recognise her.
+  Eleanor. Mercer knows her and looks away. Thomas never met her, and still seems, for a moment, to recognise her.
 
 ### The loop (proposed)
 A cutscene, not played (the player only ever plays Thomas).
 The final scene replays the opening, waking at 23:47, from the other side: Mercer at about 22:30,
-washing blood off his hands and setting the photograph straight on the nightstand before the switch.
-The opening means something different now.
+washing blood off his hands. Then he takes the photograph out of his drawer and stands it on the nightstand,
+facing the pillow, for the man who wakes at 23:47. The opening means something different now.
 
 ---
 
@@ -536,7 +684,7 @@ The opening means something different now.
 1. **Wake time is 23:47.** The night runs to about 06:00, the city sleeps by 07:00, and the day
    identities wake at about 07:30.
 2. **The murdered woman is never called his wife** in Acts I–III. Until Act II she is "the woman in the
-   photograph". Only Act IV reveals the affair.
+   photograph". Only Act IV reveals the affair, and it was **Mercer's**, never Thomas's.
 3. **Thomas is not the only one who questions Vesper.** A few do.
 4. **Nobody calls Thomas by another name**, day or night. His documents are his own.
 5. **The day centre is nearly empty and under surveillance.** Day identities work in assigned zones.
@@ -555,6 +703,15 @@ The opening means something different now.
     enemies; gunfights belong where the story puts armed people (see `docs/LEVELS.md`).
 15. **Innocent people can't be shot.** Bystanders, police and other innocents are never targets: bullets
     pass straight through them.
+16. **No inhabitant of Vesper is meant to know about the experiment**, Thomas and Mercer included (the user,
+    2026-12-16). Project staff know: Eleanor did. The Awakened only suspect. Mercer learned it from Eleanor's
+    notes and killed her for it.
+17. **The fever is a lie, and everyone inside believes it** (confirmed by the user, 2026-12-16). **The
+    "cured" never come back**: "cleared and released beyond the cordon" means removed, and nobody in Vesper
+    ever sees them again. Vesper is closed "by
+    quarantine" for an outbreak that never happened. No character says so before Act IV, and only the
+    Ministry's files (Act IV) and Site One's archives (Act V) prove it. Until then the fever is ordinary
+    background: posters, the radio, "the fever took it". Thomas doesn't question it in Act I.
 
 ---
 
@@ -699,11 +856,14 @@ Rule 9 still holds: each payoff happens when Thomas learns it, never before.
 | The split-circle emblem (Cellar Guard armbands, Act II) | The grey Wardens wear it by day (Act III). | Act IV: it is the Division Project's seal on the Ministry's files. Act V: it is everywhere in Site One. |
 | Truck 4739 (Saint Lucan's) | Parked in the Warden depot by day (Act III, the pursuit). | Act V: the trucks come in through the S-1 tunnel. |
 | Steel door S-1 (the receiving vault) | Locked, humming below (Act II). | Act V: the way out. After the control room Thomas escapes up the service tunnel and comes out in Saint Lucan's vault, at dawn, in the cemetery where it started for him. |
-| The blood at 23:47 and the photograph (Act I, chapter 4) | Her name, her apartment, her notebook (Act II). | Act IV: Mercer killed her; Thomas was her patient and her lover. |
+| The blood at 23:47 and the photograph (Act I, chapter 4) | Her name, her apartment, her notebook (Act II). | Act IV: Mercer killed her. She was **Mercer's** lover and her post was to watch their body; Thomas never met her. Mercer stood the photograph on the nightstand for him. |
 | The police were called at 23:40 (the bulletin, chapter 4) | Nobody at the Whitlock admits to calling (Act II). | Act IV: her staff permit file: "evening check-in missed, 22:00; day desk informed; Wardens dispatched." The day found her before the night did. |
-| The woman on the answering machine (chapter 4) | The voice matches nobody he knows. | Act IV: Eleanor's recordings are the same voice; she was trying to warn the night man. |
+| The woman on the answering machine (chapter 4) | The voice matches nobody he knows. | Act IV: Eleanor's recordings are the same voice; she was calling Mercer the evening he found her notes, begging him not to do whatever he was about to do. |
 | The grey jacket, the plate, the shoes, the list that leans the wrong way (chapter 4) | More of the same in the apartment through Act II (the notes). | Act III: the grey convoys; Act IV: they are Mercer's. |
 | The scratches on his neck (chapter 4) | | Act IV: Eleanor fought her killer. |
+| The quarantine (Act I: a faded Health Board poster on Delancey, the health notice at the subway entrance, the Herald's corner box "Quarantine: day 2,191. No new cases.", the radio bulletin, the avenue's bridge barricaded at the far bank, the Riverside's letter stuck in the mail chute) | Act II: the clinic's old "Fever Ward" signs and Ward C's "relapse" files; the sextons' hazmat suits and the lime trench; Old Town's notice. Act III: the Wardens' loudspeakers read the quarantine regulations by day. | Act IV: the Ministry's Outbreak Response office, case charts dated before the first case. There was never a fever. Act V: Keller's archive films; the outside was told Vesper is dead. |
+| "Report the signs" (the health notices) | The signs are drift: waking in the wrong place, faces you can't place (Act II, Ward C). | "Relapse" is the Board's word for drift. A cured relapse is "cleared and released beyond the cordon", and nobody sees them again: that is where people who "moved away" go. Act V: none of the cleared ever left the city. |
+| The "CLEARED · RELEASED BEYOND THE CORDON" card (a family's keepsake; Act II, the Odeon or the Grady house) | Nobody who was cleared has ever written back. | Act V: the cleared are the corrected, the trench and the preservation hall. |
 | Strangers who know him, handwriting not quite his | The nurse who goes white (Act II), the gate book's afternoon hand (Act II), "Don't trust the morning." | Act IV: the letter from Mercer in Thomas's own hand. |
 
 ### The road through Act II (as built and planned)

@@ -9,12 +9,14 @@ Output names (out_path):
   bar sounds      sfx/bar_<name>_<n>.ogg          loops amb/bar_<name>.ogg
   dog_* sounds    sfx/<name>_<n>.ogg
   street_* sounds sfx/<name>_<n>.ogg              loops amb/<name>.ogg
+  apartment/<x>   sfx/apartment/<x>.ogg           loops too (apartment/breath: tools/audio/takes/opening, dry)
 A loop that keeps more than one take gets _<n> too, so takes never overwrite each other.
 
 usage (from ~/ai_audio/EzAudio):
   HF_HOME=../hf ../venv_sfx/Scripts/python.exe <path>/gen_bar_sfx.py <shooter dir> [name ...]
       [--street] [--keep N] [--first N] [--takes N] [--extend S] [--flatten] [--redo]
   --street    only the street_* sounds (spec 0033)
+  --apartment only the apartment/* sounds (spec 0037)
   --keep N    keep N takes per sound (overrides the table)
   --first N   number the kept takes from N (e.g. --first 2 --keep 3 adds _2.._4 beside an existing _1)
   --takes N   takes generated per sound (default 4)
@@ -38,6 +40,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("names", nargs="*")
 ap.add_argument("--street", action="store_true")
+ap.add_argument("--apartment", action="store_true")
 ap.add_argument("--keep", type=int, default=0)
 ap.add_argument("--first", type=int, default=1)
 ap.add_argument("--flatten", action="store_true")
@@ -82,12 +85,28 @@ SOUNDS = {
     "street_brakes": ("a short squeal of car brakes, tires screeching to a stop", 1.5, 1, False),
     "street_drip": ("big water drops dripping from a gutter onto a metal trash can lid", 2, 1, False),
     "street_foghorn": ("a distant ship foghorn blows once, long and low, across a river at night", 6, 1, False),
+    # The apartment (spec 0037 §5): written as sfx/apartment/<name>.ogg, one take, loop or not (out_path).
+    "apartment/alarm": ("an old wind-up alarm clock ringing, a loud continuous metal bell, close up in a quiet bedroom", 10, 1, True),
+    "apartment/tap": ("water running from an old bathroom tap into a porcelain sink, close up, steady", 3, 1, False),
+    "apartment/drain": ("water draining down a bathroom sink plughole, gurgling, then a last slurp", 4, 1, False),
+    "apartment/machine_click": ("the clunk of a cassette tape recorder button being pressed, a single mechanical click", 0.6, 1, False),
+    "apartment/machine_rewind": ("a small cassette tape machine rewinding fast, a high whirring tape sound, then a click", 3, 1, False),
+    "apartment/dial": ("a rotary telephone being dialed, the dial spins back with a fast run of loud clicks, again and again", 5, 1, False),
+    "apartment/pickup": ("a telephone receiver lifted off its cradle, a plastic click and rattle", 0.8, 1, False),
+    "apartment/chain": ("a door security chain being slid along its track and unhooked, a metal rattle", 1.5, 1, False),
+    "apartment/lock": ("a key turning in an old door lock, a heavy metal click", 1.2, 1, False),
+    # Message 3's caller: dry, for gen_opening.py to put through the machine's tape (it writes sfx/apartment/breath.ogg).
+    "apartment/breath": ("a person breathing slowly and heavily into a telephone receiver, close up, quiet room", 4, 1, False),
 }
 TAKES = ARGS.takes
 
 
 def out_path(name, i, is_loop, kept):
     """Where take `i` (0-based, offset by --first) of `name` goes. Never `bar_` for anything but the bar's own sounds."""
+    if name == "apartment/breath":  # a dry source for gen_opening.py, not a game file
+        return os.path.join(OUT, "tools", "audio", "takes", "opening", "breath_dry.ogg")
+    if name.startswith("apartment/"):
+        return os.path.join(OUT, "public", "audio", "sfx", "apartment", name.split("/", 1)[1] + ".ogg")
     own = name.startswith(("dog_", "street_"))
     stem = name if own else f"bar_{name}"
     if is_loop:
@@ -204,6 +223,8 @@ for name, (prompt, secs, kept, is_loop) in SOUNDS.items():
         continue
     if ARGS.street and not name.startswith("street_"):
         continue
+    if ARGS.apartment and not name.startswith("apartment/"):
+        continue
     if ARGS.keep:
         kept = ARGS.keep
     if not ARGS.redo and all(os.path.exists(out_path(name, i, is_loop, kept)) for i in range(kept)):
@@ -224,6 +245,7 @@ for name, (prompt, secs, kept, is_loop) in SOUNDS.items():
     print(f"fx  {name:<22} clap " + ", ".join(f"{s:.2f}" for s, _ in takes), flush=True)
     for i, (_, audio) in enumerate(takes[:kept]):
         path = out_path(name, i, is_loop, kept)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         if is_loop:
             audio = audio[int(sr * 0.25) :]  # the model's first moments are often a fade-in
             if ARGS.extend > 0:

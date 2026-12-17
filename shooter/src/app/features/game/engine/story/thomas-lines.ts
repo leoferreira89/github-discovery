@@ -19,6 +19,19 @@ export function spokenChoice(label: string | undefined): string | null {
 }
 
 export const THOMAS = {
+  // The opening, in his apartment (spec 0037). machineHeard and phoneHart: `machine` and `phone` are the flat's and the
+  // bar's reads (the file names are shared).
+  wake: 'Eleven forty-seven. Same as every night. Except for my hands.',
+  sink: "It isn't mine. No cut on me anywhere. The water runs pink, then clear. Then they're just my hands again.",
+  mirror: 'Three scratches on my neck. Fresh. The kind fingernails make.',
+  gun: "The thirty-eight. Clean, oiled, the clip full. Whatever happened tonight, it didn't happen with this.",
+  coat: "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out.",
+  machineHeard: "I don't know her voice. She knows my number.",
+  phoneHart: "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart.",
+  doorBlood: 'Not like this.',
+  doorGun: 'Not without the thirty-eight.',
+  delancey: 'Two blocks to Delancey. Nobody looks twice at a man in a wet coat. In this city every coat is wet.',
+  notLinden: "Linden Avenue is crawling with police by now. And I've still got her under my fingernails. Hart first.",
   streetHint: "The Eye's men have stood on Delancey all week. Out here, in front of people, they only watch. Don't give them a reason.",
   yardHint: "Delancey Freight. The Eye's yard. Past this gate I'm a trespasser, and nobody's watching. They'll warn me once.",
   peaceBroken: 'So much for keeping the peace.',
@@ -73,6 +86,12 @@ export const THOMAS = {
 
 /** What Thomas says reading a clue or looking at a thing (the card shows VESPER's text; this is him saying it). */
 export const THOMAS_READS: Record<string, string> = {
+  // The opening (spec 0037); the late edition is at the Delancey newsstand, short if he never looked at the photograph.
+  photo: "Me, in a diner booth, smiling at a woman I've never seen in my life. I don't smile like that. I never bought this frame.",
+  transfer: "A bus transfer. Linden Avenue. I've never been up the hill in my life.",
+  lateEdition:
+    "Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves. It's her. The woman on my nightstand. Linden Avenue, like the transfer in my pocket. Police called at eleven forty. Seven minutes before anybody in this city is awake. So who called them?",
+  lateEditionShort: 'Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves.',
   message:
     "The landlord, about the rent. A client who breathes and hangs up. Then Hart, three nights ago, rain behind him. Tom. The girl from the Riverside, I think she's in real trouble. I'm going to take a look. Don't wait up. End of messages.",
   map: "Hart's map of the city. He pins up every place a case takes him. Only two pins left, and both are new. The Riverside, across the street. And the docks.",

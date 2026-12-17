@@ -43,6 +43,8 @@ export class GameStore implements GameSink {
   readonly waveBanner = signal({ id: 0, wave: 0 });
   /** Caption of the current opening shot (spec 0007). */
   readonly introCaption = signal({ title: '', subtitle: '' });
+  /** The fade to black's card (spec 0037), '' for black alone; null when there is no fade. */
+  readonly fadeCard = signal<string | null>(null);
 
   // Story (spec 0011).
   readonly mode = signal<GameMode>('story');
@@ -141,6 +143,9 @@ export class GameStore implements GameSink {
         break;
       case 'intro':
         this.introCaption.set({ title: e.title, subtitle: e.subtitle });
+        break;
+      case 'fade':
+        this.fadeCard.set(e.text);
         break;
       case 'wave-start':
         this.waveBanner.update((b) => ({ id: b.id + 1, wave: e.wave }));

@@ -312,3 +312,88 @@ export function clockTexture(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/**
+ * The Herald on the newsstand (spec 0037): its front page on the stand's board and on the stack under the glass.
+ * Until the late edition is out (after the notebook or 309: chapter1 calls setLateEdition) it is an ordinary night's
+ * paper, nothing about her; then the late edition, the clue card's own picture (public/clues/late_edition.webp: its
+ * top, masthead to byline with her portrait, the board's 5:3), so her face is the same everywhere.
+ */
+export function heraldTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 768;
+  c.height = 480;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('2D canvas unavailable');
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  const draw = (late: boolean) => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (late && lateEditionPage?.complete && lateEditionPage.naturalWidth) ctx.drawImage(lateEditionPage, ...HERALD_CROP, 0, 0, c.width, c.height);
+    else ordinaryPage(ctx);
+    t.needsUpdate = true;
+  };
+  draw(lateEditionOut);
+  heralds.add(draw);
+  t.addEventListener('dispose', () => heralds.delete(draw));
+  return t;
+}
+
+/** The late edition is out (or, on a reset, not yet): every Herald on the stands shows it. */
+export function setLateEdition(on: boolean): void {
+  lateEditionOut = on;
+  if (on && !lateEditionPage && typeof Image !== 'undefined') {
+    lateEditionPage = new Image();
+    lateEditionPage.onload = () => {
+      if (lateEditionOut) for (const d of heralds) d(true);
+    };
+    lateEditionPage.src = 'clues/late_edition.webp';
+  }
+  for (const d of heralds) d(on);
+}
+
+const heralds = new Set<(late: boolean) => void>();
+let lateEditionOut = false;
+let lateEditionPage: HTMLImageElement | null = null;
+
+/** The page's top in late_edition.webp (1536 × 1024): x, y, width, height; 5:3 like the board. */
+const HERALD_CROP = [205, 75, 1265, 759] as const;
+
+/** An ordinary night's front page: the masthead, the city edition, the dock strike, a photograph of the piers. */
+function ordinaryPage(ctx: CanvasRenderingContext2D): void {
+  ctx.scale(1.5, 1.5); // drawn at 512 × 320
+  const rnd = mulberry32(37);
+  ctx.fillStyle = '#d9d1bb';
+  ctx.fillRect(0, 0, 512, 320);
+  ctx.fillStyle = '#1a1816';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 40px Georgia, "Times New Roman", serif';
+  ctx.fillText('THE VESPER HERALD', 256, 48);
+  ctx.fillRect(16, 58, 480, 3);
+  ctx.font = 'bold 13px Georgia, serif';
+  ctx.fillText('CITY  EDITION  ·  FIVE CENTS', 256, 76);
+  ctx.fillRect(16, 84, 480, 1);
+  ctx.font = 'bold 30px Georgia, serif';
+  ctx.fillText('DOCK STRIKE TALKS STALL', 256, 118);
+  ctx.font = 'italic 15px Georgia, serif';
+  ctx.fillText('Council meets again Thursday; rain through the week', 256, 144);
+  // A photograph of the piers, a half-tone grey, on the left; the columns of type round it.
+  ctx.fillStyle = '#6a645a';
+  ctx.fillRect(24, 160, 132, 140);
+  ctx.fillStyle = '#3a3630';
+  ctx.fillRect(24, 250, 132, 50);
+  for (let i = 0; i < 4; i++) ctx.fillRect(34 + i * 32, 200 - i * 6, 6, 50 + i * 6);
+  ctx.fillStyle = '#1a1816';
+  ctx.font = 'italic 9px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Pier Seven, idle since Monday', 26, 312);
+  ctx.fillStyle = 'rgba(30,28,26,0.75)';
+  for (let col = 0; col < 3; col++) {
+    const x0 = 170 + col * 110;
+    for (let y = 166; y < 308; y += 6) {
+      const w = 96 - (rnd() < 0.12 ? 30 + rnd() * 40 : rnd() * 6);
+      ctx.fillRect(x0, y, w, 2);
+    }
+  }
+}

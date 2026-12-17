@@ -5,11 +5,14 @@ import type { Enemy } from '../enemy';
 import type { CaseNote, ChapterResults, ClueView, GameEvent, RoomView } from '../game-events';
 import { END, MACHINE_PARTS, YARD_X } from '../map/layout';
 import { SCRIPTED_SEDAN } from '../map/cars';
+import { setLateEdition } from '../map/props';
 import { type FireLadder, LADDER_CLIMB } from '../map/fire-ladder';
 import { type Conversation, Talk, type TalkLine, type TalkView } from '../dialogue';
 import { type LootItem, type LootTable, type LootView, lootView, rollLoot } from '../loot';
 import { OFFICE_SPOTS } from '../map/office';
-import { FIRE_ESCAPE, type RoomId, type Spot, TENEMENT_DOOR } from '../map/rooms';
+import type { IntroShot } from '../intro-camera';
+import { DELANCEY_SHOT, DELANCEY_WEST, FIRE_ESCAPE, type RoomId, type Spot, TENEMENT_DOOR } from '../map/rooms';
+import { type Apartment, APARTMENT_ORIGIN, APARTMENT_SPOTS } from '../map/rooms/apartment';
 import { FLAT2_SPOTS } from '../map/rooms/flat2';
 import { HALL_SPOTS } from '../map/rooms/hall';
 import { HARTS_ROOM_SPOTS } from '../map/rooms/harts-room';
@@ -70,6 +73,12 @@ export interface StoryHost {
   finish(results: ChapterResults): void;
   /** Through a door: into one of the rooms (spec 0015, spec 0025), or back out to the street by the way he came. */
   enterRoom(room: RoomId, at?: Spot): void;
+  /** His apartment (spec 0037): the drawer, the keys on the table, the machine's light. */
+  readonly apartment: Apartment;
+  /** Black, `card` over it ('' for none), for `seconds` of game time; then `then` (spec 0037). */
+  fade(card: string, seconds: number, then: () => void): void;
+  /** Out of a fade onto the street at `at`: the camera flies `shot` down to him under a chapter card. */
+  arriveOnStreet(at: Spot, shot: IntroShot, title: string, subtitle: string): void;
   /** The Riverside's elevator dial, in the lobby: which floor the car is at (spec 0026). */
   setElevator(floor: number): void;
   leaveRoom(): void;
@@ -208,6 +217,26 @@ const CLUES: Record<string, ClueView> = {
     title: 'THE MANIFEST',
     picture: 'clues/manifest.webp',
     text: 'THE CRATES ARE STENCILLED "MACHINE PARTS". A TORN SHIPPING MANIFEST IS TACKED TO THE LID: TWELVE CRATES, CONSIGNED TO A RED EYE. NO NAME. NO RETURN ADDRESS.',
+    isClue: true,
+  },
+  // His apartment (spec 0037).
+  photo: {
+    title: 'THE PHOTOGRAPH',
+    picture: 'clues/photo_frame.webp',
+    text: "A CHEAP BRASS FRAME ON MY NIGHTSTAND, TURNED TO THE BED. ME, IN A DINER BOOTH, SMILING AT A WOMAN I'VE NEVER SEEN IN MY LIFE: AUBURN HAIR, A GREEN COAT. I DON'T SMILE LIKE THAT. I NEVER BOUGHT THIS FRAME.",
+    isClue: true,
+  },
+  transfer: {
+    title: 'THE BUS TRANSFER',
+    picture: 'clues/bus_transfer.webp',
+    text: 'ON THE KITCHEN TABLE, BY MY KEYS: A VESPER TRANSIT TRANSFER, PUNCHED FOR LINDEN AV. A RED-BROWN SMUDGE ON ONE CORNER. I\'VE NEVER BEEN UP THE HILL IN MY LIFE.',
+    isClue: true,
+  },
+  // The Herald's late edition, at the newsstand once he has been through the Riverside (spec 0037).
+  lateEdition: {
+    title: 'THE LATE EDITION',
+    picture: 'clues/late_edition.webp',
+    text: 'LATE EDITION. WOMAN FOUND DEAD ON LINDEN AVENUE. DR. ELEANOR GRAVES, 34, FOUND IN HER APARTMENT AT THE WHITLOCK. POLICE WERE CALLED AT 11:40 P.M. HER PHOTOGRAPH, ON THE FRONT PAGE.',
     isClue: true,
   },
   // The black car's pistol man carries it (spec 0031); if he gets away, it's left in the road.
@@ -391,6 +420,8 @@ const SIGHTS: Record<string, ClueView> = {
 /** The office is a room to walk in now (spec 0015): map/office.ts; its things are interactables like the street's. */
 
 const OBJECTIVES = {
+  wash: 'Wash it off.',
+  call: 'Call the agency.',
   passKey: 'Lift the pass key off the man in the hall. Unseen.',
   room309: 'Get into 309 before they know you are here.',
   agency: 'Check the agency. Hart always shows up.',
@@ -410,6 +441,39 @@ const OFFICE_LEADS: readonly string[] = [OBJECTIVES.agency, OBJECTIVES.hartsKey,
 const HOTEL_LEADS: readonly string[] = [...OFFICE_LEADS, OBJECTIVES.riverside];
 /** Read any of these and he knows about the Eye's "room" (309's field telephone: "1 · ROOM"). */
 const TURN_CLUES = ['phone309', 'watchLog', 'ashes', 'notebook'] as const;
+/** The apartment's sounds (spec 0037; audio/sfx/apartment/<name>.ogg). */
+const APT_SFX = (name: string) => `audio/sfx/apartment/${name}.ogg`;
+/**
+ * He wakes sitting on the bed's edge and gets up (spec 0037, the stand_up clip: 4.83 s). The seat is the bed's south
+ * edge (z -1.25 in the room) 0.08 m behind him, facing away from it, south; the clip leaves him 0.27 m ahead, and 0.1 m
+ * more clears his capsule (0.45 m) of the bed. The camera looks the way he does, south to the open bathroom door ("Wash
+ * it off."), the nightstand and the lamp at the left of the frame (east, at the spawn's -1.25, it is all lamp glare).
+ */
+const STAND_UP = { seat: { x: 3.2, z: -1.17, facing: Math.PI }, seconds: 4.83, forward: 0.37, view: Math.PI } as const;
+/** Over black, between his door and Delancey. */
+const GARNET_CARD = 'GARNET STREET → DELANCEY';
+/**
+ * Who speaks in the apartment (spec 0037), besides Thomas: each `name` is voiced by tools/audio/gen_street.py from its
+ * `text`, into audio/vo/street/<name>_<slug>.ogg (streetVoice). `speaker` is the subtitle's name.
+ */
+const APARTMENT_VOICES = {
+  kowalski: { speaker: 'THE MACHINE · KOWALSKI', name: 'kowalski', text: "Pierce. Kowalski. The rent was Friday. I'm not running a charity." },
+  eleanor: { speaker: 'THE MACHINE · A WOMAN', name: 'eleanor', text: "It's me. Please pick up... Whatever happens, don't-" },
+  hart: { speaker: "HART'S TAPE", name: 'hart', text: "Pierce and Hart. We're out. Leave it after the tone." },
+  abernathy: {
+    speaker: 'MRS. ABERNATHY',
+    name: 'abernathy',
+    text: "Mister Pierce? You looked straight through me on the stairs the other night, like you'd never seen me before.",
+  },
+  radioTag: { speaker: 'THE RADIO', name: 'announcer', text: "And remember, folks. The night is for living. The day is for sleeping. Six o'clock is six o'clock." },
+} as const;
+/** The Health Board's bulletin on his radio (spec 0037): its file has a fixed name (the slug would be too long). */
+const BULLETIN = {
+  speaker: 'THE RADIO',
+  voice: 'audio/vo/street/announcer_bulletin.ogg',
+  text: "This is the Vesper Health Board with tonight's bulletin. The cordon holds on all bridges and roads. If you wake where you don't remember going, stay where you are and ask for a Board officer. Day two thousand one hundred and ninety-one. No new cases.",
+};
+
 /** Where the slip lands if its man gets away (spec 0031): in the road, just inside the river gate. */
 const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
 
@@ -617,7 +681,19 @@ export class Chapter1 {
   private readonly asked = new Map<string, Set<string>>();
   private yardHinted = false;
   private riverHinted = 0;
-  private streetHint = 4;
+  /** Counts down once he is on Delancey (spec 0037: the game opens at home). */
+  private streetHint = 0;
+  /** The opening (spec 0037): still in the apartment; something playing that [E] waits for; the radio's bulletin on. */
+  private home = true;
+  private homeBusy = false;
+  private bulletin = false;
+  /** The tape hiss under the machine's messages. */
+  private hiss = false;
+  /** The alarm clock, ringing as control starts, till he silences it. */
+  private alarm = 1.4;
+  /** Things to happen a moment from now, in the chapter's time (the machine's tape, the phone). */
+  private cues: { at: number; run: () => void }[] = [];
+  private disposed = false;
   /** null → not started; 'arriving' → the car drives in; 'fight' → the four are out; 'over' → down or gone. */
   private ambush: null | 'arriving' | 'fight' | 'leaving' | 'over' = null;
   private ambushTime = 0;
@@ -660,12 +736,18 @@ export class Chapter1 {
     for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN, ...HOTEL_MEN]) this.guards.spawn(s);
     this.buildInteractables();
     host.sounds.preload([...GUNSHOTS, ...TOMMY, ...PUNCHES.slice(0, 2), ...THUDS.slice(0, 2), DOORS[0]]);
-    this.setObjective(OBJECTIVES.agency);
+    // The game opens in his apartment (spec 0037), at 23:47, with somebody else's blood on his hands.
+    setLateEdition(false); // tonight's ordinary Herald on the stand, until the late edition (spec 0037)
+    host.enterRoom('apartment', { ...APARTMENT_SPOTS.arrive, yaw: STAND_UP.view });
+    const seat = STAND_UP.seat;
+    host.player.standUp(APARTMENT_ORIGIN.x + seat.x, APARTMENT_ORIGIN.z + seat.z, seat.facing, STAND_UP.seconds, STAND_UP.forward);
+    this.setObjective(OBJECTIVES.wash);
+    this.later(1.2, () => this.thought('wake'));
     host.emit({ type: 'case-notes', notes: [] });
   }
 
   get prompt(): string | null {
-    if (this.ended || !this.host.player.alive) return null;
+    if (this.ended || !this.host.player.alive || this.host.player.rising) return null;
     if (this.guards.canTakedown()) return '[F] TAKE HIM DOWN';
     const it = this.nearest();
     const p = it?.prompt();
@@ -680,6 +762,24 @@ export class Chapter1 {
     this.sinceSpotted += dt;
     this.guards.update(dt);
     const p = this.host.player.position;
+    this.updateHome(dt);
+    if (this.cues.length) {
+      const due = this.cues.filter((c) => c.at <= this.time);
+      if (due.length) {
+        this.cues = this.cues.filter((c) => c.at > this.time);
+        for (const c of due) c.run();
+      }
+    }
+    // The late edition hits the newsstand (spec 0037): her face on the board and the stack.
+    if (!this.seen.has('lateOut') && this.lateOut) {
+      this.seen.add('lateOut');
+      setLateEdition(true);
+    }
+    // Past the avenue, once he knows her name (spec 0037).
+    if (!this.home && !this.seen.has('notLinden') && this.found.has('lateEdition') && p.x < -78 && Math.abs(p.z) < 12) {
+      this.seen.add('notLinden');
+      this.thought('notLinden');
+    }
 
     if (this.streetHint > 0) {
       this.streetHint -= dt;
@@ -719,7 +819,8 @@ export class Chapter1 {
 
   /** [E] pressed. */
   interact(): void {
-    if (this.ended) return;
+    if (this.ended || this.host.player.rising) return;
+    this.alarm = Math.min(this.alarm, 0.01); // the first thing he does is shut the clock up
     const it = this.nearest();
     if (it?.prompt()) it.use();
   }
@@ -801,6 +902,7 @@ export class Chapter1 {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.guards.dispose();
     if (this.car) this.host.scene.remove(this.car);
     this.car = null;
@@ -853,6 +955,7 @@ export class Chapter1 {
       }
     });
     this.hartsRoomInteractables(add);
+    this.homeInteractables(add);
     add('poster', S.poster, 2, () => 'READ THE POSTER', () => this.look('poster', CLUES['poster']));
     add('gunsmith', S.gunsmithDoor, 1.9, () => 'MORELLI & SONS · GUNSMITH', () => this.host.openShop());
     add('alleyDoor', S.alleyDoor, 1.8, () => (alleyGuard() ? null : this.found.has('alley') ? 'TRY THE DOOR' : 'LISTEN AT THE DOOR'), () => {
@@ -931,7 +1034,10 @@ export class Chapter1 {
         }
       });
     });
-    add('paper', S.newsStand, 2.2, () => 'TAKE A PAPER', () => this.look('paper', SIGHTS['paper']));
+    // The Herald (spec 0037): once he's been through the Riverside, the late edition is out, her face on the front page.
+    add('paper', S.newsStand, 2.2, () => (this.lateOut ? 'THE LATE EDITION' : 'TAKE A PAPER'), () =>
+      this.lateOut ? this.look('lateEdition', CLUES['lateEdition']) : this.look('paper', SIGHTS['paper']),
+    );
     add('manifest', MACHINE_PARTS[0], 2.4, () => (this.found.has('manifest') ? null : 'READ THE MANIFEST'), () => {
       this.afterClue = () => this.startAmbush();
       this.look('manifest', CLUES['manifest']);
@@ -1617,6 +1723,189 @@ export class Chapter1 {
     };
   }
 
+  // ---------------------------------------------------------------- the opening: his apartment (spec 0037)
+
+  /** Is the Herald's late edition on the stand (spec 0037: after the notebook, or 309)? */
+  private get lateOut(): boolean {
+    return this.found.has('notebook') || this.seen.has('in309');
+  }
+
+  /** Runs `run` `seconds` from now, in the chapter's time (it waits while the game is paused). */
+  private later(seconds: number, run: () => void): void {
+    this.cues.push({ at: this.time + seconds, run });
+  }
+
+  /** The alarm clock, the neighbour's radio through the wall, the tape hiss. */
+  private updateHome(dt: number): void {
+    const s = this.host.sounds;
+    if (this.alarm > 0) {
+      this.alarm -= dt;
+      s.bed(APT_SFX('alarm'), this.alarm > 0 ? 0.5 : 0);
+    }
+    if (!this.home) return;
+    s.bed(APT_SFX('radio_loop'), this.bulletin ? 0 : 0.1);
+    s.bed(APT_SFX('tape_hiss'), this.hiss ? 0.12 : 0);
+  }
+
+  /** Someone other than Thomas, heard in the apartment: on the voice bus, not from anywhere in the room. */
+  private homeVoice(v: { speaker: string; text: string; voice: string | null }): void {
+    const seconds = Math.max(2.4, v.text.split(/\s+/).length * 0.36 + 1);
+    this.host.emit({ type: 'say', speaker: v.speaker, text: v.text, seconds });
+    if (v.voice) this.host.sounds.play(v.voice, 1, 0, 0, 'home', undefined, 'voice');
+  }
+
+  private aptVoice(key: keyof typeof APARTMENT_VOICES): { speaker: string; text: string; voice: string } {
+    const v = APARTMENT_VOICES[key];
+    return { speaker: v.speaker, text: v.text, voice: streetVoice(v.name, v.text) };
+  }
+
+  /** Wash it off, then call the agency, then go and find Hart (the objective as he does them, either order). */
+  private homeLead(): void {
+    if (!this.seen.has('washed')) this.setObjective(OBJECTIVES.wash);
+    else if (!this.seen.has('called')) this.setObjective(OBJECTIVES.call);
+    else this.setObjective(OBJECTIVES.agency);
+  }
+
+  private homeInteractables(add: AddInteractable): void {
+    const A = APARTMENT_SPOTS;
+    const sfx = (name: string, volume: number) => this.host.sounds.play(APT_SFX(name), volume, 0, 0);
+    // The sink: the blood off, under a fade; then the mirror over it.
+    add('aptSink', A.sink, 0.8, () => (this.homeBusy ? null : this.seen.has('washed') ? 'LOOK IN THE MIRROR' : 'WASH YOUR HANDS'), () => {
+      if (this.seen.has('washed')) return this.thought('mirror');
+      this.seen.add('washed');
+      this.host.player.face(-Math.PI / 2); // to the sink, on the bathroom's east wall
+      this.host.sounds.bed(APT_SFX('tap'), 0.45);
+      this.host.fade('', 2, () => {
+        this.host.sounds.bed(APT_SFX('tap'), 0);
+        sfx('drain', 0.5);
+        this.thought('sink');
+        this.homeLead();
+      });
+    });
+    // The nightstand: the photograph, then the drawer and the .38.
+    add('aptNightstand', A.nightstand, 0.9, () => (!this.found.has('photo') ? 'THE PHOTOGRAPH' : this.seen.has('drawer') ? null : 'THE DRAWER'), () => {
+      if (!this.found.has('photo')) return this.look('photo', CLUES['photo']);
+      this.seen.add('drawer');
+      this.host.apartment.openDrawer();
+      this.host.sounds.play(pick(SFX.pickup), 0.6);
+      this.host.pocket({ kind: 'gun', weapon: 'pistol', amount: 1 });
+      this.host.pocket({ kind: 'ammo', weapon: 'pistol', amount: 12 });
+      this.thought('gun');
+    });
+    add('aptCoat', A.coat, 0.9, () => 'YOUR COAT', () => this.thought('coat'));
+    add('aptTable', A.table, 1.0, () => (this.found.has('transfer') ? null : 'YOUR KEYS'), () => {
+      this.host.apartment.takeKeys();
+      this.host.sounds.play(pick(SFX.pickup), 0.5);
+      this.host.emit({ type: 'note', text: 'KEYS' });
+      this.look('transfer', CLUES['transfer']);
+    });
+    // The answering machine, then the phone beside it.
+    add('aptMachine', A.machine, 0.8, () => (this.homeBusy ? null : !this.seen.has('messages') ? 'PLAY THE MESSAGES' : this.seen.has('called') ? null : 'CALL THE AGENCY'), () =>
+      this.seen.has('messages') ? this.callAgency() : this.playMessages(),
+    );
+    add('aptRadio', A.radio, 0.8, () => (this.bulletin ? null : 'THE RADIO'), () => {
+      this.bulletin = true;
+      this.homeVoice(BULLETIN);
+      this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag')));
+      this.later(25, () => (this.bulletin = false));
+    });
+    // The front door: not with blood on him, not without the .38.
+    add('aptDoor', A.frontDoor, 0.9, () => (this.home && !this.homeBusy ? 'THE FRONT DOOR' : null), () => {
+      if (!this.seen.has('washed')) return this.thought('doorBlood');
+      if (!this.host.owns('pistol')) return this.thought('doorGun');
+      this.leaveHome();
+    });
+  }
+
+  /** Three messages on his own machine (spec 0037): the landlord, a woman he doesn't know, somebody breathing. */
+  private playMessages(): void {
+    this.homeBusy = true;
+    const sfx = (name: string, volume: number) => () => this.host.sounds.play(APT_SFX(name), volume, 0, 0);
+    sfx('machine_click', 0.6)();
+    this.later(0.4, sfx('machine_rewind', 0.5));
+    this.later(3.2, () => {
+      sfx('machine_click', 0.6)();
+      this.hiss = true;
+    });
+    const messages = [
+      { line: this.aptVoice('kowalski'), length: 4.8 },
+      { line: this.aptVoice('eleanor'), length: 4.6 },
+      { line: { speaker: 'THE MACHINE · NOBODY', text: '(Breathing. Then the line goes dead.)', voice: APT_SFX('breath') }, length: 4.4 },
+    ];
+    let at = 3.7;
+    for (const m of messages) {
+      this.later(at, sfx('machine_beep', 0.35));
+      this.later(at + 0.5, () => this.homeVoice(m.line));
+      at += 0.9 + m.length;
+    }
+    this.later(at, () => {
+      sfx('machine_click', 0.6)();
+      this.hiss = false;
+      this.seen.add('messages');
+      this.host.apartment.messagesHeard();
+    });
+    this.later(at + 0.7, () => {
+      this.homeBusy = false;
+      this.thought('machineHeard');
+    });
+  }
+
+  /** He calls the agency: the ringing, then Hart's outgoing tape (spec 0037). */
+  private callAgency(): void {
+    this.homeBusy = true;
+    this.seen.add('called');
+    const sfx = (name: string, volume: number) => () => this.host.sounds.play(APT_SFX(name), volume, 0, 0);
+    sfx('pickup', 0.6)();
+    this.later(0.5, sfx('dial', 0.6));
+    // The dial is 5 s, one ring 4 s, Hart's tape about 4 s (the audio director's lengths).
+    this.later(5.6, sfx('ring', 0.5));
+    this.later(9.8, () => this.homeVoice(this.aptVoice('hart')));
+    this.later(14.0, sfx('machine_beep', 0.35));
+    this.later(14.6, sfx('pickup', 0.6));
+    this.later(15.2, () => {
+      this.homeBusy = false;
+      this.thought('phoneHart');
+      this.homeLead();
+    });
+  }
+
+  /**
+   * Out of his door (spec 0037): the lock and the chain, Mrs. Abernathy through the door of 4D, then over black "GARNET
+   * STREET → DELANCEY", his steps in the rain, and Delancey's west end under the CHAPTER ONE card.
+   */
+  private leaveHome(): void {
+    this.home = false;
+    this.homeBusy = true;
+    // Whatever was still to come in here stays in here: the radio's next line, its voice.
+    this.cues = [];
+    this.host.sounds.stop('home');
+    if (this.bulletin) this.host.emit({ type: 'say', speaker: '', text: '', seconds: 0 }); // and its subtitle
+    this.hiss = false;
+    this.bulletin = false;
+    const s = this.host.sounds;
+    for (const bed of ['radio_loop', 'tape_hiss', 'tap']) s.bed(APT_SFX(bed), 0);
+    s.play(APT_SFX('lock'), 0.6, 0, 0);
+    setTimeout(() => !this.disposed && s.play(APT_SFX('chain'), 0.6, 0, 0), 450);
+    if (this.objective === OBJECTIVES.wash || this.objective === OBJECTIVES.call) this.setObjective(OBJECTIVES.agency);
+    // The landing, in the dark: 4D's door, and her voice through it.
+    this.host.fade('', 1, () => {
+      this.homeVoice(this.aptVoice('abernathy'));
+      this.host.fade('', 6, () => this.toDelancey());
+    });
+  }
+
+  /** Over black, his steps in the rain; then Delancey's west end. */
+  private toDelancey(): void {
+    this.host.sounds.play(APT_SFX('steps_rain'), 0.7, 0, 0);
+    this.host.fade(GARNET_CARD, 1, () => {
+      this.thought('delancey');
+      this.host.fade(GARNET_CARD, 1.2, () => {
+        this.host.arriveOnStreet(DELANCEY_WEST, DELANCEY_SHOT, DELANCEY_SHOT.title, DELANCEY_SHOT.subtitle);
+        this.streetHint = 5;
+      });
+    });
+  }
+
   private nearest(): Interactable | null {
     const p = this.host.player.position;
     // Bodies to search (spec 0016): whatever is left in their pockets; the gate guard has Hart's matchbook.
@@ -1917,8 +2206,9 @@ export class Chapter1 {
     this.show(clue, room);
     // Paper in his hands, and Thomas reading it to himself.
     if (clue.picture) this.host.sounds.play(pick(SFX.paper), 0.5);
-    const read = THOMAS_READS[id];
-    if (read) this.host.sounds.play(THOMAS_VO(id), 1, 0, 0, 'thomas');
+    // The late edition: without the photograph, her name means nothing to him yet (spec 0037).
+    const voice = id === 'lateEdition' && !this.found.has('photo') ? 'lateEditionShort' : id;
+    if (THOMAS_READS[voice]) this.host.sounds.play(THOMAS_VO(voice), 1, 0, 0, 'thomas');
   }
 
   private show(clue: ClueView | null, room: RoomView | null): void {

@@ -63,7 +63,8 @@ CLIPS = [
     ("shoot_pistol", "thomas/Shooting pistol", "once"),
     ("shoot_auto", "thomas/shooting automatic gun", "once"),
     ("shoot_shotgun", "thomas/shooting shotgun", "once"),
-    ("climb", "thomas/Climbing Ladder", "climb"),  # in place: the rise per cycle goes into strides (the game lifts him)
+    ("climb", "thomas/Climbing Ladder", "climb"),
+    ("stand_up", "thomas/Stand Up", "once"),  # the opening (spec 0037): up off the bed's edge; another upload: retargeted  # in place: the rise per cycle goes into strides (the game lifts him)
 ]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -456,6 +457,14 @@ for name, fn, kind in CLIPS:
                     kp.handle_left.x /= speed
                     kp.handle_right.x /= speed
                 fc.update()
+        g0, g1 = (int(round(v)) for v in act.frame_range)
+        h0, h1 = at(HIPS, g0), at(HIPS, g1)
+        feet0 = (at("mixamorig:LeftFoot", g0) + at("mixamorig:RightFoot", g0)) / 2
+        feet1 = (at("mixamorig:LeftFoot", g1) + at("mixamorig:RightFoot", g1)) / 2
+        d = h0 - h1
+        print(f"ONCE {name}: {g1 - g0} frames ({(g1 - g0) / scene.render.fps:.2f} s); hips start {h0.x:+.2f} {h0.y:+.2f} {h0.z:.2f},"
+              f" end {h1.x:+.2f} {h1.y:+.2f} {h1.z:.2f} (start - end {d.x:+.2f} {d.y:+.2f} {d.z:+.2f}); feet start"
+              f" {feet0.x:+.2f} {feet0.y:+.2f} {feet0.z:.2f}, end {feet1.x:+.2f} {feet1.y:+.2f} {feet1.z:.2f}")
     else:
         travel = at(HIPS, f1) - at(HIPS, f0)
         if kind == "climb":

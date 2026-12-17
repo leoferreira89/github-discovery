@@ -102,6 +102,8 @@ export type GameEvent =
   | { type: 'damaged'; amount: number }
   | { type: 'wave-start'; wave: number }
   | { type: 'intro'; title: string; subtitle: string }
+  /** A fade to black with a card over it (spec 0037: "GARNET STREET → DELANCEY"; '' for black alone), or null when it lifts. */
+  | { type: 'fade'; text: string | null }
   /** A spoken line or a thought, as a subtitle. */
   | { type: 'say'; speaker: string; text: string; seconds: number }
   /** A short notice: "NEW CLUE: THE MATCHBOOK". */

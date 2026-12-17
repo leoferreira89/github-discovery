@@ -22,6 +22,8 @@ export type MotionState =
   | 'dive_right'
   /** On a ladder (the fire escape's): the clip plays at his climbing speed, backwards going down. */
   | 'climb'
+  /** Getting up off the edge of the bed (spec 0037): played once, the opening. */
+  | 'stand_up'
   | 'death';
 
 export interface Motion {

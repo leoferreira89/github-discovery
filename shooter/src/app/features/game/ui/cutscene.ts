@@ -4,6 +4,8 @@ interface Slide {
   image?: string;
   move?: 'in' | 'out' | 'left' | 'right' | 'up';
   voice?: string;
+  /** Keep the painting's colour (the blood on slide 13): the noir grade is lighter. */
+  tint?: boolean;
   text: string;
 }
 
@@ -30,7 +32,7 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
     <div class="stage">
       @for (s of [shown()]; track s.key) {
         @if (s.image) {
-          <img class="painting" [class]="'painting ' + s.move" [src]="s.image" alt="" />
+          <img class="painting" [class]="'painting ' + s.move + (s.tint ? ' tint' : '')" [src]="s.image" alt="" />
         }
       }
     </div>
@@ -45,9 +47,6 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
       <p class="skip">Click · Enter &nbsp; next &nbsp;&nbsp;&nbsp; Esc &nbsp; skip</p>
     } @else {
       <div class="begin">
-        <h2>CHAPTER ONE</h2>
-        <div class="rule"></div>
-        <p>RAIN ON DELANCEY STREET</p>
         <button type="button" (click)="begin(); $event.stopPropagation()">CLICK TO BEGIN</button>
       </div>
     }
@@ -76,6 +75,9 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
       animation:
         slide-in 1.1s ease both,
         var(--drift) 16s linear both;
+    }
+    .painting.tint {
+      filter: grayscale(0.35) sepia(0.2) contrast(1.12) brightness(0.95);
     }
     .in {
       --drift: zoom-in;
@@ -211,24 +213,6 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
       font-family: Georgia, 'Times New Roman', serif;
       animation: slide-in 1.2s ease both;
     }
-    .begin h2 {
-      margin: 0;
-      font-size: clamp(1.6rem, 5vh, 3.4rem);
-      letter-spacing: 0.12em;
-      text-shadow: 2px 2px 0 rgb(0 0 0 / 85%);
-    }
-    .begin .rule {
-      width: 12rem;
-      height: 2px;
-      margin: 0.45rem 0 0.4rem 0.2rem;
-      background: rgb(184 20 20);
-    }
-    .begin p {
-      margin: 0 0 1.6rem 0.2rem;
-      font-size: clamp(0.65rem, 1.6vh, 0.95rem);
-      letter-spacing: 0.32em;
-      color: rgb(210 70 70);
-    }
     .begin button {
       font: inherit;
       font-family: 'Courier New', Courier, monospace;
@@ -253,7 +237,7 @@ export class Cutscene {
   /** The prologue is over and the player clicked to begin. */
   readonly done = output<void>();
 
-  protected readonly shown = signal<{ key: number; image?: string; move: string }>({ key: 0, move: 'in' });
+  protected readonly shown = signal<{ key: number; image?: string; move: string; tint?: boolean }>({ key: 0, move: 'in' });
   protected readonly line = signal({ key: 0, text: '', typeS: 1 });
   protected readonly ready = signal(false);
 
@@ -323,7 +307,7 @@ export class Cutscene {
     this.index++;
     const slide = script.slides[this.index];
     if (!slide) return this.finish();
-    if (slide.image) this.shown.set({ key: this.index, image: BASE + slide.image, move: slide.move ?? 'in' });
+    if (slide.image) this.shown.set({ key: this.index, image: BASE + slide.image, move: slide.move ?? 'in', tint: slide.tint });
     this.line.set({ key: this.index, text: slide.text, typeS: Math.min(3.2, Math.max(0.8, slide.text.length * 0.03)) });
     const fallback = fallbackSeconds(slide.text);
     if (slide.voice) {

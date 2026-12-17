@@ -35,6 +35,7 @@ import { Backroom, buildBackroom } from './map/rooms/backroom';
 import { Bar, buildBar } from './map/rooms/bar';
 import { buildFlat } from './map/rooms/flat';
 import { buildFlat2 } from './map/rooms/flat2';
+import { Apartment, buildApartment } from './map/rooms/apartment';
 import { buildHall } from './map/rooms/hall';
 import { buildHartsRoom } from './map/rooms/harts-room';
 import { buildShaft } from './map/rooms/shaft';
@@ -82,6 +83,8 @@ export interface Arena {
   /** The Last Call (for its jukebox). */
   bar: Bar;
   hotel: Hotel;
+  /** Thomas's apartment (spec 0037: the drawer, the keys, the machine's light). */
+  apartment: Apartment;
   /** Lamps a bullet can put out (spec 0025), the street's and the rooms'; and whether a spot is in their light. */
   lights: LightSet;
   /** The two dogs by the diner's doorway: the engine moves them, with everyone on foot to keep clear of. */
@@ -292,6 +295,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const backroom = buildBackroom(bag);
   const bar = buildBar(bag);
   const hotel = buildHotel(bag);
+  const apartment = buildApartment(bag);
   const rooms: Record<Exclude<RoomId, 'office'>, Room> = {
     bar,
     backroom,
@@ -303,6 +307,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     flat2: buildFlat2(bag),
     hall: buildHall(bag),
     hartsRoom: buildHartsRoom(bag),
+    apartment,
   };
   // Where the tunnel comes up: the hatch in the Eye's yard (spec 0025).
   const hatch = buildYardHatch(bag);
@@ -457,10 +462,11 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     backroom,
     bar,
     hotel,
+    apartment,
     setRoom: (room) => {
       const on = room !== null;
       // The street's sky light, dimmer inside; the back room is darker still (its bulbs are what light it).
-      hemi.intensity = !on ? 1.25 : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : 0.35;
+      hemi.intensity = !on ? 1.25 : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : room === 'apartment' ? 0.15 : 0.35;
       moonLight.intensity = on ? 0 : 1.25;
       rain.mesh.visible = !on;
       (scene.fog as THREE.FogExp2).density = on ? 0.03 : 0.016;

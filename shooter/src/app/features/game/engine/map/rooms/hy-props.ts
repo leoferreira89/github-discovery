@@ -25,7 +25,8 @@ export function hyProps<N extends string>(k: RoomKit, bag: ResourceBag, dir: str
     if (solid) k.solidAt(x, z, w, d, y + h, Math.abs(Math.sin(rotY)) > 0.5);
     return p;
   };
-  const load = () => {
+  /** Loads the models; `onLoad` sees each placed copy (its named nodes: a drawer to slide, a picture to re-map). */
+  const load = (onLoad?: (name: N, model: THREE.Object3D, at: THREE.Group) => void) => {
     if (typeof window === 'undefined' || typeof document === 'undefined' || !('fetch' in window)) return;
     const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('draco/'));
     for (const name of new Set(slots.map((s) => s.name))) {
@@ -43,7 +44,9 @@ export function hyProps<N extends string>(k: RoomKit, bag: ResourceBag, dir: str
             if (s.name !== name) continue;
             const old = s.at.getObjectByName('standIn');
             if (old) s.at.remove(old);
-            s.at.add(gltf.scene.clone());
+            const model = gltf.scene.clone();
+            s.at.add(model);
+            onLoad?.(name, model, s.at);
           }
         })
         .catch(() => console.warn(`Prop ${dir}/${name} failed to load; keeping its stand-in.`));

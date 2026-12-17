@@ -13,6 +13,7 @@
     { "voice": "09.ogg", "text": "She never checked out." },
     { "image": "07_room305.jpg", "move": "in", "voice": "10.ogg", "text": "Somebody painted an eye on the wall above her bed." },
     { "image": "08_street.jpg", "move": "right", "voice": "11.ogg", "text": "Lately this city loses people faster than I can find them." },
-    { "voice": "12.ogg", "text": "Tonight, I find out who's watching." }
+    { "voice": "12.ogg", "text": "Tonight, I find out who's watching." },
+    { "image": "13_hand.jpg", "move": "in", "tint": true, "voice": "13.ogg", "text": "Tonight I woke up with somebody else's blood on my hands." }
   ]
 }

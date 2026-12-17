@@ -255,6 +255,7 @@ export class Arsenal {
   /** Next (+1) or previous (-1) owned gun in WEAPON_ORDER, wrapping. */
   cycle(dir: number, triggerHeld = false): boolean {
     const n = WEAPON_ORDER.length;
+    if (!this.owned.size) return false; // no gun at all yet (spec 0037)
     let i = WEAPON_ORDER.indexOf(this.current.spec.id);
     do i = (((i + Math.sign(dir)) % n) + n) % n;
     while (!this.owned.has(WEAPON_ORDER[i]));
@@ -273,7 +274,8 @@ export class Arsenal {
   }
 
   /**
-   * Every gun refilled, and the pistol in hand. `owned`: the guns he has from the start (the pistol always);
+   * Every gun refilled, and the pistol in hand (holstered, if he doesn't own it yet). `owned`: the guns he has from the
+   * start, maybe none (spec 0037: the story opens before the .38 is out of the drawer);
    * `reserves`: spare rounds to start with instead of the constructor's, for the guns that run out.
    */
   reset(owned: readonly WeaponId[] = WEAPON_ORDER, reserves: Readonly<Partial<Record<WeaponId, number>>> = {}): void {
@@ -282,7 +284,7 @@ export class Arsenal {
       const r = reserves[g.spec.id];
       if (r !== undefined && g.reserve !== null) g.reserve = r;
     }
-    this.owned = new Set([START_WEAPON, ...owned]);
+    this.owned = new Set(owned);
     this.current = this.get(START_WEAPON);
   }
 }

@@ -141,3 +141,50 @@ export const STREET_LEVEL = {
 } as const;
 
 export const pick = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
+
+/**
+ * The apartment's sounds (spec 0037 §5; tools/audio/gen_bar_sfx.py --apartment, make_apartment_synth.py,
+ * gen_opening.py), and how loud each is (before any bus). Loops: alarm, tapeHiss, radioLoop. The rain on the window is
+ * the existing beds (ROOM_SOUND).
+ */
+const apt = (name: string) => `audio/sfx/apartment/${name}.ogg`;
+export const APARTMENT_SFX = {
+  alarm: apt('alarm'),
+  tap: apt('tap'),
+  drain: apt('drain'),
+  machineClick: apt('machine_click'),
+  machineBeep: apt('machine_beep'),
+  machineRewind: apt('machine_rewind'),
+  tapeHiss: apt('tape_hiss'),
+  /** Message 3: nobody, breathing, then the line clicks dead (already on the machine's tape). */
+  breath: apt('breath'),
+  dial: apt('dial'),
+  /** One ring heard down the line: 2 s on, 2 s off (play it twice for two rings). */
+  ring: apt('ring'),
+  pickup: apt('pickup'),
+  chain: apt('chain'),
+  lock: apt('lock'),
+  /** A neighbour's radio through the wall: duck it while the Health Board's bulletin plays. */
+  radioLoop: apt('radio_loop'),
+  /** Wet steps in the rain, about 2.4 s, over the fade to Delancey. */
+  stepsRain: apt('steps_rain'),
+} as const;
+export const APARTMENT_SFX_LEVEL: Record<keyof typeof APARTMENT_SFX, number> = {
+  alarm: 0.5,
+  tap: 0.45,
+  drain: 0.5,
+  machineClick: 0.6,
+  machineBeep: 0.35,
+  machineRewind: 0.5,
+  tapeHiss: 0.12,
+  breath: 1,
+  dial: 0.6,
+  ring: 0.5,
+  pickup: 0.6,
+  chain: 0.6,
+  lock: 0.6,
+  radioLoop: 0.1,
+  stepsRain: 0.7,
+};
+/** The Health Board's bulletin: a fixed name (its text's slug makes too long a path for Windows). */
+export const HEALTH_BOARD_BULLETIN = 'audio/vo/street/announcer_bulletin.ogg';

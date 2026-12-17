@@ -52,7 +52,7 @@ import type { PropKind } from './map/layout';
 import { Chapter1 } from './story/chapter1';
 import { THOMAS, thomasSays } from './story/thomas-lines';
 import { InputController } from './input';
-import { IntroCamera } from './intro-camera';
+import { IntroCamera, type IntroShot } from './intro-camera';
 import { INTRO_SHOT } from './map/layout';
 import type { Physics } from './physics';
 import { Player } from './player';
@@ -141,6 +141,9 @@ export class GameEngine {
   private readonly intro = new IntroCamera();
   /** The next lock starts the opening shot (a run started from the main menu). */
   private introPending = false;
+  /** A fade to black under way (spec 0037): seconds left, and what comes after it. */
+  private fadeLeft = 0;
+  private fadeDone: (() => void) | null = null;
   /** Rapier world (spec 0006). Loaded lazily; until it is ready the box collision is used. */
   private physics: Physics | null = null;
   /** Meshes of the loose props, so bullets can hit them. */
@@ -555,7 +558,7 @@ export class GameEngine {
     this.arena.setRoom(room);
     for (const [id, people] of this.roomPeople) people.show(room === id);
     const spot = at ?? (room ? ROOM_DOORS[room].arrive : was ? ROOM_DOORS[was].out : ROOM_DOORS.office.out);
-    if ((room === 'bar' || room === 'hotel') && !this.unarmed) this.holster();
+    if ((room === 'bar' || room === 'hotel' || room === 'apartment') && !this.unarmed) this.holster();
     this.player.teleport(spot.x, spot.z);
     this.tps.yaw = spot.yaw;
     if (was === 'flat' && room === null && !at) {
@@ -741,6 +744,9 @@ export class GameEngine {
       openShop: () => this.openShop(),
       litAt: (x, z) => this.arena.lights.litAt(x, z),
       enterRoom: (room, at) => this.setRoom(room, at),
+      apartment: this.arena.apartment,
+      fade: (card, seconds, then) => this.fade(card, seconds, then),
+      arriveOnStreet: (at, shot, title, subtitle) => this.arriveOnStreet(at, shot, title, subtitle),
       setElevator: (floor) => this.arena.hotel.setElevatorFloor(floor),
       leaveRoom: () => this.setRoom(null),
       takeBackroomCash: () => (this.arena.backroom.cashPile.visible = false),
@@ -811,7 +817,7 @@ export class GameEngine {
     if (locked && this.introPending) {
       this.startIntro();
     } else if (locked && this.currentStatus !== 'playing' && this.currentStatus !== 'intro') {
-      this.setStatus('playing');
+      this.setStatus(this.fadeLeft > 0 ? 'intro' : 'playing'); // paused in a fade (spec 0037): back into it
     } else if (!locked && this.currentStatus === 'intro') {
       this.intro.finish(this.camera); // Esc during the flight: skip it and pause
       this.setStatus('paused');
@@ -823,10 +829,12 @@ export class GameEngine {
   /** Opening shot: the camera flies in and lands on the gameplay camera's first pose. */
   private startIntro(): void {
     this.introPending = false;
+    // The story opens in his apartment (spec 0037): straight in after the prologue, no flight and no title; the chapter
+    // card waits for Delancey (arriveOnStreet).
+    if (this.mode === 'story') return this.setStatus('playing');
     this.tps.update(0, this.player.position, false, this.arena.activeColliders); // where the flight must end
     this.intro.start(INTRO_SHOT, this.camera);
-    const caption = this.mode === 'story' ? { title: 'CHAPTER ONE', subtitle: 'RAIN ON DELANCEY STREET' } : INTRO_SHOT;
-    this.sink.event({ type: 'intro', title: caption.title, subtitle: caption.subtitle });
+    this.sink.event({ type: 'intro', title: INTRO_SHOT.title, subtitle: INTRO_SHOT.subtitle });
     this.setStatus('intro');
   }
 
@@ -834,6 +842,10 @@ export class GameEngine {
     this.clearEntities();
     this.arena.lights.reset();
     this.arena.backroom.cashPile.visible = true;
+    this.arena.apartment.reset(); // the drawer shut, the keys on the table (spec 0037)
+    this.fadeLeft = 0;
+    this.fadeDone = null;
+    this.sink.event({ type: 'fade', text: null });
     const trenchGun = this.scene.getObjectByName('trenchGunProp'); // back on the rack (spec 0031)
     if (trenchGun) trenchGun.visible = true;
     if (this.songOn) this.endSong();
@@ -1035,12 +1047,52 @@ export class GameEngine {
   private updateIntro(dt: number): void {
     this.input.consumeMouse(); // looking around waits for the player's view
     this.player.model.animate?.(dt, { state: 'idle', speed: 0 });
+    if (this.fadeLeft > 0) return this.updateFade(dt);
     // Space, Enter or a click skips it
     const skip = this.input.consumeJump() || this.input.consumeSkip() || this.input.firing;
     if (skip) this.intro.finish(this.camera);
     if (skip || this.intro.update(dt, this.camera)) {
       this.setStatus('playing');
     }
+  }
+
+  /**
+   * A fade to black (spec 0037), its card over it: nothing to skip, the street waits behind it. When it runs out the
+   * chapter says what's next: another fade, the street (arriveOnStreet), or back to play.
+   */
+  private updateFade(dt: number): void {
+    this.input.consumeJump();
+    this.input.consumeSkip();
+    this.input.consumeInteract();
+    this.fadeLeft -= dt;
+    if (this.fadeLeft > 0) return;
+    this.fadeLeft = 0;
+    const next = this.fadeDone;
+    this.fadeDone = null;
+    next?.();
+    if (this.fadeLeft > 0) return;
+    this.sink.event({ type: 'fade', text: null });
+    if (!this.intro.active) this.setStatus('playing');
+  }
+
+  /** Black, with `card` over it, for `seconds`; then `then` (spec 0037). */
+  private fade(card: string, seconds: number, then: () => void): void {
+    this.fadeLeft = seconds;
+    this.fadeDone = then;
+    this.sink.event({ type: 'fade', text: card });
+    if (this.currentStatus === 'playing') this.setStatus('intro');
+  }
+
+  /**
+   * Out onto the street from a fade (spec 0037: from Garnet Street to Delancey's west end): the camera flies `shot` down
+   * to him, under the chapter's card.
+   */
+  private arriveOnStreet(at: Spot, shot: IntroShot, title: string, subtitle: string): void {
+    this.setRoom(null, at);
+    this.tps.update(0, this.player.position, false, this.arena.activeColliders); // where the flight must end
+    this.intro.start(shot, this.camera);
+    this.sink.event({ type: 'intro', title, subtitle });
+    this.setStatus('intro');
   }
 
   private simulate(dt: number): void {
@@ -1157,9 +1209,11 @@ export class GameEngine {
       while (!has(at));
       want = at;
     }
-    // The Last Call is a peaceful place (spec 0025): no gun, no fists. So is the Riverside's lobby (spec 0026).
-    if (this.room === 'bar' || this.room === 'hotel') {
-      if ((want !== null && want !== WEAPON_ORDER.length) || (firing && !this.fistHeld)) this.keepThePeace();
+    // The Last Call is a peaceful place (spec 0025): no gun, no fists. So is the Riverside's lobby (spec 0026), and his
+    // own apartment (spec 0037: nothing to fight there, and its two lamps stay lit), where he says nothing about it.
+    if (this.room === 'bar' || this.room === 'hotel' || this.room === 'apartment') {
+      const tried = (want !== null && want !== WEAPON_ORDER.length) || (firing && !this.fistHeld);
+      if (tried && this.room !== 'apartment') this.keepThePeace();
       this.fistHeld = firing;
       return;
     }

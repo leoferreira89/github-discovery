@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { PropDef } from './layout';
 import { place, ResourceBag } from './kit';
-import { clockTexture, crateTexture, glowTexture, stripeTexture } from './textures';
+import { clockTexture, crateTexture, glowTexture, heraldTexture, stripeTexture } from './textures';
+
+/** The newsstand's Herald: the late edition is out, or (a reset) not yet (spec 0037). */
+export { setLateEdition } from './textures';
 
 const CAR_COLORS = [0x15171a, 0x5a1a1c, 0x1f3a2c, 0xb9ae8c] as const;
 const DRUM_COLORS = [0x6b3a1e, 0x1f3550, 0x2c2c2c] as const;
@@ -58,6 +61,8 @@ export class PropFactory {
       clockFace: t(new THREE.MeshStandardMaterial({ map: t(clockTexture()), emissive: 0xfff3d6, emissiveIntensity: 0.35, roughness: 0.4 })),
       clockMetal: std(0x1e2f27, 0.5, 0.6),
       paper: std(0xd8d2c0, 0.9),
+      // The Herald's late edition (spec 0037): its front page on the stand's board and the stack under the glass.
+      herald: t(new THREE.MeshStandardMaterial({ map: t(heraldTexture()), roughness: 0.9 })),
       glowPool: t(
         new THREE.MeshBasicMaterial({
           map: t(glowTexture()),
@@ -266,7 +271,11 @@ export class PropFactory {
     const { g, m } = this;
     place(r, g.unit, m.dumpster, 0, 0.45, 0, { sx: 0.8, sy: 0.9, sz: 0.5 });
     place(r, g.unit, m.glass, 0, 0.95, 0.02, { sx: 0.8, sy: 0.06, sz: 0.55, rx: 0.25 });
-    place(r, g.unit, m.paper, 0, 0.7, -0.26, { sx: 0.5, sy: 0.3, sz: 0.02 });
+    place(r, g.unit, m.herald, 0, 0.7, -0.26, { sx: 0.5, sy: 0.3, sz: 0.02 });
+    // The stack under the glass: a few papers squared off, the top one turned a touch.
+    for (let i = 0; i < 3; i++) {
+      place(r, g.unit, i === 2 ? m.herald : m.paper, 0.02 * i - 0.02, 0.905 + i * 0.012, 0.02, { sx: 0.5, sy: 0.012, sz: 0.32, ry: i * 0.04, shadow: false });
+    }
   }
 
   private phoneBooth(r: THREE.Group): void {
