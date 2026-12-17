@@ -1,6 +1,7 @@
 # 0037 · The opening: waking at 23:47
 
-Status: decided by the agents, 2026-12-16, for the user's review. Narrative director (story), with the level
+Status: decided by the agents, 2026-12-16, for the user's review. Amended by the user's decision of 2026-12-17: the
+TV bulletin is back (§1b), and it supersedes "no bulletin at home" below. Narrative director (story), with the level
 designer (the layout section).
 
 The user asked: "I want the agents to think of a way to start the game. I want to suggest that, since the entry of
@@ -18,6 +19,63 @@ Three options were weighed:
 | A. The old 2D chapter 4 as the opening: blood, the TV bulletin naming Eleanor, the photograph | The strongest possible first five minutes | Once he knows a woman was murdered and he has her blood on him, a detective goes to Linden Avenue, not to look for Hart. Mission 1's chain (spec 0031) falls apart. The TV naming her seven minutes after the police call is also too fast. |
 | **B. The apartment opening without the bulletin (chosen)** | The hook (blood, a stranger's photograph, a cut-off message) frames the whole night. Thomas's first move is the right one for him: call the one man he trusts, and that man has been gone three nights. Mission 1 runs as built. | One new room to build, plus a late-edition beat on the street. |
 | C. Keep the street opening, apartment at the end of the act (as now) | No work | The user's point stands: the blood is the game's real entry, and saving it for the end of Act I wastes it |
+
+### 1b. The TV bulletin *(the user's decision, 2026-12-17)*
+The user put the TV back. When Thomas turns it on, a news bulletin reports a murdered woman and shows her face. The
+screen image is the existing 2D card `public/clues/tv_bulletin.webp` ("SPECIAL BULLETIN / ELEANOR GRAVES / LINDEN
+AVENUE"); it is both the TV screen and the clue card.
+
+**Why it still sends him to Hart, not to Linden Avenue.** The face on the TV is the woman in the frame by his bed, and
+he has woken with blood on his hands that might be hers. The police are asking for anyone who knew her. A detective
+with her picture by his bed, her blood on him and not one minute of the night to account for doesn't walk into a
+precinct, and he doesn't walk onto a crime scene ringed with police. He goes to the one man he trusts. The call,
+Hart's tape and mission 1 are unchanged. Option A's objection is answered by the bulletin itself: "anyone who knew her"
+is exactly what keeps him away.
+
+**The anchor** (THE ANCHOR, a new voice: a period TV newsreader, about 25 s):
+> "We interrupt this program for a special bulletin. A woman has been found dead tonight in her apartment at the
+> Whitlock, on Linden Avenue. Police have named her as Doctor Eleanor Graves, thirty-four. Detectives say she was
+> attacked, and they are asking anyone who knew Doctor Graves to come forward. The Vesper Health Board reminds
+> viewers to report the signs. We now return you to our program."
+
+- **Are the police looking for anyone?** Not by name or by description on the TV: only "anyone who knew her". The
+  description (a tall man in a long dark coat) comes later, in the late edition.
+- **The Health Board line** is quarantine background (rule 17): a death in the city makes people think of the fever.
+  Nobody in it knows of the experiment (rule 16).
+- **The speed** (on air within minutes of the 23:40 call) is a fact in plain sight, never commented on.
+
+**Thomas's lines:**
+
+| Key | When | Text |
+|---|---|---|
+| `tvSawPhoto` | After the bulletin, photograph already seen | "It's her. The woman in the frame by my bed. Dead tonight, on Linden Avenue. And I woke up with somebody's blood on my hands." |
+| `tvNoPhoto` | After the bulletin, photograph not seen yet | "Eleanor Graves. Linden Avenue. I don't know the name. I don't know the face. So why can't I look away?" |
+| `photoAfterTv` (a read) | The photograph, seen after the bulletin (replaces `photo`) | "Me, in a diner booth, smiling at her. The woman from the bulletin. Eleanor Graves. I don't know her. I never bought this frame." |
+| `tvDecide` | Once, when both the bulletin and the photograph are seen (after whichever comes second) | "Anyone who knew her, they said. Her picture by my bed, maybe her blood on my hands, and not one minute of tonight. The police wouldn't look any further. Hart will know what to do." |
+| `doorTv` | The front door, before the bulletin | "Not yet. If something happened tonight, it'll be on the news." (points at the TV) |
+
+**Is the TV required?** Yes. The front door needs the hands washed, the .38, and the bulletin seen. The phone is not
+gated: `phoneHart` ("…If anybody can tell me whose blood this is, it's Hart.") still reads right, because he suspects
+but doesn't know.
+
+**What the late edition now adds** (it must not repeat the TV): the hours.
+- the 23:40 call from a caller who gave no name: seven minutes before the city wakes;
+- a neighbour who saw a tall man in a long dark coat on her stairs "at about ten", when nobody is supposed to be
+  awake (the day identities' free evening, rule 9: Thomas doesn't know what it means).
+His coat on the chair, soaked, the cuff dark, was the opening's clue. The paper sharpens it without saying so.
+
+**Beat order now:**
+1. wake;
+2. wash;
+3. the mirror;
+4. the photograph;
+5. the drawer;
+6. **the TV** (in the living room, [E] TURN ON THE TV);
+7. the coat, the transfer, the machine and the phone in any order;
+8. the door.
+
+**Assets added:** the TV set (a reuse or a Hunyuan3D prop, its screen showing `tv_bulletin.webp`), the anchor's voice
+(new reference), and a TV switch-on hum and a station jingle sting.
 
 Why B is coherent:
 - **What the player sees.** The player sees what Thomas sees:
@@ -104,17 +162,19 @@ There are no enemies and no combat. Gun and fists are disabled until the drawer:
 
 **The Herald's late edition (mid-mission, Delancey newsstand).** Once Thomas has the notebook or has been inside 309,
 the newsstand's TAKE A PAPER becomes THE LATE EDITION, a clue with a picture:
-- **Card:** "LATE EDITION. WOMAN FOUND DEAD ON LINDEN AVENUE. DR. ELEANOR GRAVES, 34, FOUND IN HER APARTMENT AT THE
-  WHITLOCK. POLICE WERE CALLED AT 11:40 P.M. HER PHOTOGRAPH, ON THE FRONT PAGE."
-- **Read (`lateEdition`):** "Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves. It's her. The
-  woman on my nightstand. Linden Avenue, like the transfer in my pocket. Police called at eleven forty. Seven
-  minutes before anybody in this city is awake. So who called them?"
-- **If he never looked at the photograph:** the read stops at "Doctor Eleanor Graves."
+- *Superseded 2026-12-17 (§1b): the TV now gives her name and face, so the paper gives the hours.*
+- **Card:** "LATE EDITION. WOMAN FOUND DEAD ON LINDEN AVENUE: DR. ELEANOR GRAVES, 34, OF THE WHITLOCK. POLICE WERE
+  CALLED AT 11:40 P.M. BY A CALLER WHO GAVE NO NAME. A NEIGHBOUR SAW A TALL MAN IN A LONG DARK COAT ON THE STAIRS
+  'AT ABOUT TEN'. THE POLICE WISH TO SPEAK TO HIM."
+- **Read (`lateEdition`):** "Late edition. The Whitlock. Police called at eleven forty, by somebody who wouldn't give
+  a name. Seven minutes before anybody in this city wakes up. And a neighbour saw a tall man in a long dark coat on
+  her stairs, at about ten. Half the city wears a coat like that. At ten, though. Nobody's awake at ten."
+- The short read (`lateEditionShort`) is no longer used: the TV is required, so he always knows her name by now.
 - The objective doesn't change: he still has Hart to find, and a cordon on Linden Avenue would have him in a cell
   with her blood under his nails. One more thought, `notLinden`, the first time he passes the avenue: "Linden
   Avenue is crawling with police by now. And I've still got her under my fingernails. Hart first."
 
-**Cut from the 2D chapter (kept for Act II's opening, above):** the TV, the grey jacket and the shirt decision, the
+**Cut from the 2D chapter (kept for Act II's opening, above):** the grey jacket and the shirt decision, the
 plate, the shoes, the desk list, the record player, the whisky and the commendation, the police call, the bed.
 
 ## 4. Changes to the built game
@@ -363,6 +423,7 @@ APARTMENT_VOICES:
 | Hart's outgoing tape | `kok_am_michael.wav` (warm, a big man's ease) | tape, then the telephone line (420 Hz-2.9 kHz) |
 | Mrs. Abernathy | `kok_af_heart.wav`, lowered 1.5 semitones (older) | through 4D's door: low-passed at 650 Hz, a stairwell's reflections |
 | The Health Board announcer | `kok_am_eric.wav` (measured) | a 1940s radio: 200 Hz-4.2 kHz, squashed, 60 Hz hum, crackle |
+| The TV news anchor (§1b) | `kok_bm_daniel.wav` (mid-Atlantic, slow and grave; nobody else uses it) | a 1949 set's speaker: 260 Hz-5 kHz, a cabinet resonance at 900 Hz, mains hum. `vo/street/anchor_bulletin.ogg`, 23.14 s (the speech runs 0.25 s to about 22.7 s); dry take `tools/audio/takes/opening/anchor.wav` |
 
 The bulletin's file has a fixed name, `announcer_bulletin.ogg`: its slug would make a path past Windows' limit. The
 sign-off after it ("And remember, folks...") is the announcer's too: `announcer_and_remember_folks_...ogg`.
@@ -383,6 +444,9 @@ is the line going dead.
   - tape_hiss (loops);
   - radio_loop (a neighbour's radio through the wall, from `juke_neon_and_rain`; loops);
   - steps_rain (2.4 s of wet steps on the street's rain, over the fade).
+  - tv_on (1.6 s: the knob's clunk, the tube warming) and tv_hum (a loop). Both are 44.1 kHz, for the tube's
+    15.75 kHz line whistle. tv_hum is as loud as tv_on ends, so play both at the same volume (0.35).
+- coat_on (1.56 s, EzAudio): he shrugs on the wet coat.
 - The rain on the window is the existing beds, at ROOM_SOUND's level.
 
 ## 6. Canon checks

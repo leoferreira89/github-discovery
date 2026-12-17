@@ -144,7 +144,7 @@ export const pick = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.le
 
 /**
  * The apartment's sounds (spec 0037 §5; tools/audio/gen_bar_sfx.py --apartment, make_apartment_synth.py,
- * gen_opening.py), and how loud each is (before any bus). Loops: alarm, tapeHiss, radioLoop. The rain on the window is
+ * gen_opening.py), and how loud each is (before any bus). Loops: alarm, tapeHiss, radioLoop, tvHum. The rain on the window is
  * the existing beds (ROOM_SOUND).
  */
 const apt = (name: string) => `audio/sfx/apartment/${name}.ogg`;
@@ -166,6 +166,10 @@ export const APARTMENT_SFX = {
   lock: apt('lock'),
   /** He takes his wet leather coat off the armchair and shrugs it on. */
   coatOn: apt('coat_on'),
+  /** The 1949 set switched on: the knob, the tube warming (1.6 s). Then tvHum, at the same volume, while it's on. */
+  tvOn: apt('tv_on'),
+  /** The set left on: hum, line whistle, a breath of static (loops). */
+  tvHum: apt('tv_hum'),
   /** A neighbour's radio through the wall: duck it while the Health Board's bulletin plays. */
   radioLoop: apt('radio_loop'),
   /** Wet steps in the rain, about 2.4 s, over the fade to Delancey. */
@@ -186,6 +190,8 @@ export const APARTMENT_SFX_LEVEL: Record<keyof typeof APARTMENT_SFX, number> = {
   chain: 0.6,
   lock: 0.6,
   coatOn: 0.6,
+  tvOn: 0.35,
+  tvHum: 0.35,
   radioLoop: 0.1,
   stepsRain: 0.7,
 };

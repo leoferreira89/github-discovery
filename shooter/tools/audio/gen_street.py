@@ -31,7 +31,9 @@ VOICES = {
     "gent": ("old_man.wav", 0.45, 0.5, 0.65),
     "cabbie": ("kok_am_fenrir.wav", 0.55, 0.45, 0.75),
     "singer": ("kok_af_bella.wav", 0.6, 0.4, 0.7),
-    "vagrant": ("kok_am_echo.wav", 0.5, 0.45, 0.75),
+    # Leonard Wilson (1930-2024), LibriVox public domain, read at about 80 (The Spirit of the Border, intro, 138.5-151.7 s):
+    # chosen by the user, 2026-12-17. Low cfg for his slow pace, a calm exaggeration for the tiredness.
+    "vagrant": ("vagrant_old.wav", 0.4, 0.3, 0.75),
     "morelli": ("kok_am_santa.wav", 0.45, 0.5, 0.65),
     "barman": ("old_man.wav", 0.4, 0.5, 0.6),
     # The Riverside's people (spec 0026).

@@ -34,24 +34,26 @@ const TENEMENT_OUT: Spot = { x: TENEMENT_DOOR.x, z: TENEMENT_DOOR.z + 0.5, yaw: 
 
 /**
  * Where he comes out onto Delancey from Garnet Street (spec 0037): the west end, on the north sidewalk at the avenue
- * corner, looking east down the street towards the agency.
+ * corner, looking east down the street towards the agency. 4 m in from the invisible wall at the avenue (x -88.6), so
+ * the camera, 4.2 m behind him, isn't pulled in against it.
  */
-export const DELANCEY_WEST: Spot = { x: -86, z: -9, yaw: -Math.PI / 2 };
+export const DELANCEY_WEST: Spot = { x: -84, z: -9, yaw: -Math.PI / 2 };
 
 /**
- * Coming onto Delancey (spec 0037), under the CHAPTER ONE card: from high over the avenue's corner, down past the lamp
- * to over his shoulder, looking east down the street.
+ * Coming onto Delancey (spec 0037), under the CHAPTER ONE card: from high over the avenue, in front of Delancey's mouth,
+ * down into the street to over his shoulder, looking east down it. The path stays in the open, between the two corner
+ * blocks (|z| < 11 past x -96): from over the avenue's far corner it cut through the north one.
  */
 export const DELANCEY_SHOT: IntroShot = {
   duration: 6,
   path: [
-    [-112, 20, -26],
-    [-101, 9, -17],
-    [-93, 3.4, -11],
+    [-118, 16, 1],
+    [-105, 7.5, -3],
+    [-95, 3.2, -6.5],
   ],
   look: [
-    [-84, 2, -6],
-    [-76, 2, -6],
+    [-86, 2, -8],
+    [-78, 2, -8],
     [-66, 1.7, -8],
   ],
   title: 'CHAPTER ONE',

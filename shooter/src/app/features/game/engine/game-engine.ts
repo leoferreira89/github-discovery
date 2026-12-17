@@ -568,6 +568,8 @@ export class GameEngine {
       this.tps.yaw = C.view;
     }
     this.tps.pitch = -0.12;
+    // His apartment is small (spec 0037): a tight over-the-shoulder there, the usual camera everywhere else.
+    this.tps.setFraming(room === 'apartment' ? CONFIG.camera.tight : null);
     this.stepFrom.set(spot.x, spot.z); // not a footstep's worth of walking
     this.input.consumeInteract();
   }

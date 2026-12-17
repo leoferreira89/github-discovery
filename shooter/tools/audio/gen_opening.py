@@ -68,6 +68,13 @@ THOMAS = {
     "is awake. So who called them?",
     "lateEditionShort": "Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves.",
     "notLinden": "Linden Avenue is crawling with police by now. And I've still got her under my fingernails. Hart first.",
+    # The TV bulletin (spec 0037 §1b).
+    "tvSawPhoto": "It's her. The woman in the frame by my bed. Dead tonight, on Linden Avenue. And I woke up with somebody's blood on my hands.",
+    "tvNoPhoto": "Eleanor Graves. Linden Avenue. I don't know the name. I don't know the face. So why can't I look away?",
+    "photoAfterTv": "Me, in a diner booth, smiling at her. The woman from the bulletin. Eleanor Graves. I don't know her. I never bought this frame.",
+    "tvDecide": "Anyone who knew her, they said. Her picture by my bed, maybe her blood on my hands, and not one minute of tonight. "
+    "The police wouldn't look any further. Hart will know what to do.",
+    "doorTv": "Not yet. If something happened tonight, it'll be on the news.",
 }
 
 # The others: name: (ref, exaggeration, cfg, temperature, post, text).
@@ -83,13 +90,20 @@ OTHERS = {
                              "This is the Vesper Health Board with tonight's bulletin. The cordon holds on all bridges and roads. "
                              "If you wake where you don't remember going, stay where you are and ask for a Board officer. "
                              "Day two thousand one hundred and ninety-one. No new cases."),
+    # The TV's news anchor (spec 0037 §1b): a late-1940s newsreader, mid-Atlantic, measured and grave. Nobody else uses
+    # kok_bm_daniel. The game plays the TV-speaker version; the dry take stays in takes/opening/anchor.wav.
+    "anchor": ("kok_bm_daniel.wav", 0.3, 0.4, 0.55, "tv",
+               "We interrupt this program for a special bulletin. A woman has been found dead tonight in her apartment at the "
+               "Whitlock, on Linden Avenue. Police have named her as Doctor Eleanor Graves, thirty-four. Detectives say she was "
+               "attacked, and they are asking anyone who knew Doctor Graves to come forward. The Vesper Health Board reminds "
+               "viewers to report the signs. We now return you to our program."),
     # The built radio line, after the bulletin (chapter1 APARTMENT_VOICES.radioTag), in the announcer's voice.
     "radioTag": ("kok_am_eric.wav", 0.4, 0.5, 0.6, "radio",
                  "And remember, folks. The night is for living. The day is for sleeping. Six o'clock is six o'clock."),
 }
 BREATH = "breath"
 # The bulletin's slug would make a path past Windows' 260 characters, so it has a fixed name (the chapter plays it so).
-FIXED_NAME = {"announcer": "announcer_bulletin.ogg"}
+FIXED_NAME = {"announcer": "announcer_bulletin.ogg", "anchor": "anchor_bulletin.ogg"}
 # Table keys whose files go under another speaker's name (the radio's sign-off is the announcer's).
 PREFIX = {"radioTag": "announcer"}
 
@@ -113,6 +127,19 @@ def chapter_texts():
     for m in re.finditer(r"(\w+):\s*\{[^{}]*?name:\s*'(\w+)',\s*text:\s*" + q, block):
         out[m.group(1)] = (m.group(2), re.sub(r"\\(.)", r"\1", m.group(3)[1:-1]))
     return out
+
+
+LINES_TS = os.path.join(SHOOTER, "src", "app", "features", "game", "engine", "story", "thomas-lines.ts")
+
+
+def thomas_text(key):
+    """His line as thomas-lines.ts has it now (the source of truth), else the text above."""
+    try:
+        src = open(LINES_TS, encoding="utf-8").read()
+    except OSError:
+        return THOMAS[key]
+    m = re.search(r"\b" + key + r":\s*(?:\n\s*)?(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", src)
+    return re.sub(r"\\(.)", r"\1", m.group(1)[1:-1]) if m else THOMAS[key]
 
 
 def text_of(name):
@@ -247,7 +274,25 @@ def door(x, sr, seed):
     return level(x, -24.0, 0.8)
 
 
-POST = {"tape": tape, "tape_cut": lambda x, sr, s: tape(x, sr, s, cut=True), "phone": phone, "radio": radio, "door": door}
+def tv(x, sr, seed):
+    """A 1949 television's little speaker, across the room: a narrow, boxy voice, a faint mains hum under it."""
+    x = x / (np.max(np.abs(x)) + 1e-9)
+    x = pad(x, sr, 0.25, 0.4)
+    x = band(x, sr, 260, 5000)
+    # The cabinet: a small box resonance around 900 Hz.
+    b, a = signal.iirpeak(900, 2.5, fs=sr)
+    x = x + 0.35 * signal.lfilter(b, a, x)
+    x = sat(x * 1.2, 1.8)
+    x = level(x, -20.0, 0.8)
+    t = np.arange(len(x)) / sr
+    x = x + 10 ** (-52 / 20) * (np.sin(2 * np.pi * 60 * t) + 0.6 * np.sin(2 * np.pi * 180 * t))
+    x = x + hiss(len(x), sr, -54, seed + 1)
+    x[: int(sr * 0.05)] *= np.linspace(0, 1, int(sr * 0.05))
+    x[-int(sr * 0.2):] *= np.linspace(1, 0, int(sr * 0.2))
+    return level(x, -20.0, 0.9)
+
+
+POST = {"tv": tv, "tape": tape, "tape_cut": lambda x, sr, s: tape(x, sr, s, cut=True), "phone": phone, "radio": radio, "door": door}
 
 
 def seed_of(name):
@@ -317,6 +362,7 @@ def voices(redo, only):
         path = os.path.join(THOMAS_OUT, f"{key}.ogg")
         if (only and key not in only) or (os.path.exists(path) and not redo and not only):
             continue
+        text = thomas_text(key)
         s, w, t = best_take(f"thomas/{key}", text, ex, cfg, temp)
         w = w / (np.max(np.abs(w)) + 1e-9) * 0.85
         write_ogg(path, w, sr)

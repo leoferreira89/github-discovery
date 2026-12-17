@@ -6,6 +6,9 @@
   radio_loop.ogg    a neighbour's radio through the wall: a jukebox song (music/juke_*.ogg) through a radio's band,
                     then the wall (loops seamlessly)
   steps_rain.ogg    over the fade to Delancey: a man walking, wet steps (sfx/street_wet_step_*) on the street's rain
+  tv_on.ogg         a 1949 television switched on (spec 0037 §1b): the knob's clunk, the tube warming (a rising whine
+                    and the mains hum coming up), about 1.5 s
+  tv_hum.ogg        the set left on: its hum, the line whistle, a breath of static (loops seamlessly, quiet)
 
 No GPU. Run with any Python that has numpy, scipy and soundfile:
     C:\\Users\\leo-msi-a16\\ai_audio\\venv_sfx\\Scripts\\python.exe tools/audio/make_apartment_synth.py
@@ -55,14 +58,14 @@ def loop_xfade(x, secs=1.0):
     return body
 
 
-def write(name, x):
+def write(name, x, sr=SR):
     os.makedirs(OUT, exist_ok=True)
     x = np.asarray(x, dtype=np.float32)
     # In small blocks: libsndfile crashes writing a long Vorbis clip in one go (VESPER's common.write_ogg).
-    with sf.SoundFile(os.path.join(OUT, name), "w", samplerate=SR, channels=1, format="OGG", subtype="VORBIS") as f:
+    with sf.SoundFile(os.path.join(OUT, name), "w", samplerate=sr, channels=1, format="OGG", subtype="VORBIS") as f:
         for i in range(0, len(x), 4096):
             f.write(x[i : i + 4096])
-    print(f"{name}: {len(x) / SR:.2f}s rms {20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9):.1f} dB", flush=True)
+    print(f"{name}: {len(x) / sr:.2f}s rms {20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9):.1f} dB", flush=True)
 
 
 def speaker(x):
@@ -132,9 +135,60 @@ def steps_rain():
     return rms_to(fade(x, 0.3, 0.5), -22, 0.9)
 
 
+TV_SR = 44100  # for the tube's line whistle (15.75 kHz), above what 24 kHz can hold
+
+
+def tv_tone(n, sr, rng, warm):
+    """The set's own sound: mains hum (60 Hz and its odd harmonics), the 15,750 Hz line whistle, a little static.
+    `warm` (0..1 per sample) brings it up as the tube warms."""
+    t = np.arange(n) / sr
+    hum = np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 180 * t) + 0.25 * np.sin(2 * np.pi * 300 * t)
+    whistle = np.sin(2 * np.pi * 15750 * t)
+    static = signal.sosfilt(signal.butter(2, [2000, 9000], btype="bandpass", fs=sr, output="sos"), rng.standard_normal(n))
+    static = static / (np.sqrt(np.mean(static**2)) + 1e-9)
+    return warm * (0.05 * hum + 0.012 * whistle + 0.012 * static)
+
+
+def tv_on():
+    sr = TV_SR
+    rng = np.random.default_rng(21)
+    n = int(sr * 1.6)
+    t = np.arange(n) / sr
+    x = np.zeros(n)
+    # The knob: a heavy click, a low thump of the chassis.
+    k = int(sr * 0.06)
+    click = rng.standard_normal(k) * np.exp(-np.linspace(0, 9, k))
+    click = signal.sosfilt(signal.butter(2, [700, 5000], btype="bandpass", fs=sr, output="sos"), click)
+    thump = np.sin(2 * np.pi * 85 * t[:k]) * np.exp(-np.linspace(0, 6, k))
+    x[:k] += 0.5 * click / (np.max(np.abs(click)) + 1e-9) + 0.35 * thump
+    # The tube warming: a faint whine sliding up, the hum and whistle rising to their running level.
+    warm = np.clip((t - 0.08) / 1.1, 0, 1) ** 1.5
+    f = 300 + 900 * np.clip((t - 0.08) / 1.2, 0, 1)
+    whine = np.sin(2 * np.pi * np.cumsum(f) / sr) * 0.015 * np.sin(np.pi * np.clip((t - 0.08) / 1.4, 0, 1))
+    x += tv_tone(n, sr, rng, warm) + whine
+    x[-int(sr * 0.1):] *= np.linspace(1, 0.8, int(sr * 0.1))  # it runs on into tv_hum
+    return rms_to(x, -26, 0.8)
+
+
+def tv_hum():
+    sr = TV_SR
+    rng = np.random.default_rng(22)
+    n = int(sr * 7.0)
+    x = tv_tone(n, sr, rng, np.ones(n))
+    # Loop: an equal-power cross-fade of tail into head (the 60 Hz parts line up at whole seconds anyway).
+    m = sr
+    head, body = x[:m], x[m:].copy()
+    tt = np.linspace(0, np.pi / 2, m)
+    body[-m:] = body[-m:] * np.cos(tt) + head * np.sin(tt)
+    # As loud as tv_on.ogg ends, so at the same volume the one runs on into the other.
+    return rms_to(body, -26.5, 0.9)
+
+
 if __name__ == "__main__":
     write("machine_beep.ogg", beep())
     write("ring.ogg", ring())
     write("tape_hiss.ogg", tape_hiss())
     write("radio_loop.ogg", radio_loop())
     write("steps_rain.ogg", steps_rain())
+    write("tv_on.ogg", tv_on(), TV_SR)
+    write("tv_hum.ogg", tv_hum(), TV_SR)

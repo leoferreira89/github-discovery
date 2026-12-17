@@ -391,13 +391,20 @@ body lies in a preservation unit under Vesper.
 
 **The opening** *(decided by the agents 2026-12-16, for the user's review; spec 0037)*. The game opens playable
 in Thomas's apartment at 23:47, with blood on his hands, the photograph and the woman on his answering machine.
-There is no bulletin at home. He calls the agency, gets Hart's tape, and goes to find Hart. Her name reaches him
-mid-mission, in the Herald's late edition on Delancey. This moves the murder to the evening before night 1.
+**The TV is back** *(the user's decision, 2026-12-17)*. When he turns it on, a special bulletin names Dr. Eleanor
+Graves of the Whitlock, Linden Avenue, and shows her face: the woman in his photograph. The police ask "anyone who
+knew her" to come forward. With her picture by his bed and maybe her blood on his hands, he can't. He calls the
+agency, gets Hart's tape, and goes to find the one man he trusts. Mid-mission, the Herald's late edition on Delancey
+adds the hours:
+- police called at 23:40 by a caller who gave no name;
+- a neighbour who saw a tall man in a long dark coat on her stairs "at about ten", when nobody is awake.
+
+This moves the murder to the evening before night 1.
 
 Act I now covers **one night** (the apartment, Delancey, the Riverside, then Dock Seven until the dawn tone). The
 old night-2 chapter "23:47" is split:
 - its first half becomes the opening;
-- the bulletin becomes the late edition;
+- the TV bulletin stays in the opening (2026-12-17), and the late edition adds the hours;
 - its other traces (the grey jacket and the shirt, the plate, the shoes, the list, the police call, the bed)
   open Act II on night 2.
 
@@ -858,6 +865,7 @@ Rule 9 still holds: each payoff happens when Thomas learns it, never before.
 | Steel door S-1 (the receiving vault) | Locked, humming below (Act II). | Act V: the way out. After the control room Thomas escapes up the service tunnel and comes out in Saint Lucan's vault, at dawn, in the cemetery where it started for him. |
 | The blood at 23:47 and the photograph (Act I, chapter 4) | Her name, her apartment, her notebook (Act II). | Act IV: Mercer killed her. She was **Mercer's** lover and her post was to watch their body; Thomas never met her. Mercer stood the photograph on the nightstand for him. |
 | The police were called at 23:40 (the bulletin, chapter 4) | Nobody at the Whitlock admits to calling (Act II). | Act IV: her staff permit file: "evening check-in missed, 22:00; day desk informed; Wardens dispatched." The day found her before the night did. |
+| The neighbour who saw "a tall man in a long dark coat" on the Whitlock's stairs "at about ten" (the late edition, Act I opening night, 2026-12-17) | Nobody is awake at ten. Thomas notes it and shrugs it off (rule 9). | Act IV: the same permit file. The Wardens took the statement from a neighbour's *day* self, in the free evening, and passed it to the night police with the 23:40 call. The witness was Mercer's neighbour, and saw Mercer. A day fact in plain sight, like the 23:40 call. |
 | The woman on the answering machine (chapter 4) | The voice matches nobody he knows. | Act IV: Eleanor's recordings are the same voice; she was calling Mercer the evening he found her notes, begging him not to do whatever he was about to do. |
 | The grey jacket, the plate, the shoes, the list that leans the wrong way (chapter 4) | More of the same in the apartment through Act II (the notes). | Act III: the grey convoys; Act IV: they are Mercer's. |
 | The scratches on his neck (chapter 4) | | Act IV: Eleanor fought her killer. |

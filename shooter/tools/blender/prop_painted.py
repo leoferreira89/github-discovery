@@ -43,7 +43,8 @@ if len(body.data.polygons) > FACES:
 bpy.ops.object.shade_smooth()
 
 albedo = next(os.path.join(DIR, f) for f in ("mesh.jpg", "mesh.png") if os.path.exists(os.path.join(DIR, f)))
-m = bpy.data.materials.new(f"Prop{NAME.split('_')[-1].title()}")
+PIECE = NAME[len("prop_"):] if NAME.startswith("prop_") else NAME  # sink_cabinet: the whole name, not just "cabinet"
+m = bpy.data.materials.new("Prop" + "".join(w.title() for w in PIECE.split("_")))
 m.use_nodes = True
 bsdf = m.node_tree.nodes["Principled BSDF"]
 t = m.node_tree.nodes.new("ShaderNodeTexImage")
@@ -59,11 +60,24 @@ body.rotation_euler = (0, 0, math.pi)
 bpy.ops.object.transform_apply(rotation=True)
 co = np.array([v.co[:] for v in body.data.vertices])
 lo, hi = co.min(0), co.max(0)
+if os.environ.get("SHEET_RATIO") == "1":
+    # Spec 0038: a width or depth that stretches the sheet's own proportions (at the given height) by more than 15%
+    # gives way to the sheet's.
+    k = H / (hi - lo)[2]
+    for i, nm in ((0, "width"), (1, "depth")):
+        own = float((hi - lo)[i] * k)
+        given = W if i == 0 else L
+        if abs(given / own - 1) > 0.15:
+            print(f"SHEET {nm} {given:.2f} -> {own:.2f} m (the sheet's proportions at {H:.2f} m tall)")
+            if i == 0:
+                W = own
+            else:
+                L = own
 s = np.array([W, L, H]) / (hi - lo)
 body.location = tuple(-(lo + hi) / 2 * s * [1, 1, 0] - [0, 0, lo[2] * s[2]])
 body.scale = tuple(s)
 bpy.ops.object.transform_apply(location=True, scale=True)
-body.name = body.data.name = f"prop_{NAME.split('_')[-1]}"
+body.name = body.data.name = f"prop_{PIECE}"
 
 
 def project_views():
@@ -145,6 +159,21 @@ def project_views():
         last = mix3.outputs[2]
         extra = [top, mix3]
         print("top painted from the side view")
+    elif os.environ.get("TOP_FROM_SIDE") == "box":
+        # A cabinet piece (the TV, spec 0038): Hunyuan paints the unseen top with the front's screen grey. Paint what
+        # faces up in the upper half with the side picture's colour just under its top line (the lid's edge, the wood).
+        top = sample(side_p, math("DIVIDE", math("ADD", y, L / 2), L), math("DIVIDE", math("SUBTRACT", z, H * 0.03), H))
+        upper = math("MULTIPLY", math("SUBTRACT", z, H * 0.5), 10, True)
+        solid = math("MULTIPLY", math("SUBTRACT", top.outputs["Alpha"], 0.9), 10, True)
+        wt = math("MULTIPLY", math("MULTIPLY", math("MULTIPLY", math("SUBTRACT", nz, 0.5), 4, True), upper), solid)
+        mix3 = N.new("ShaderNodeMix")
+        mix3.data_type = "RGBA"
+        lk(wt, mix3.inputs["Factor"])
+        lk(last, mix3.inputs[6])
+        lk(top.outputs["Color"], mix3.inputs[7])
+        last = mix3.outputs[2]
+        extra = [top, mix3]
+        print("top painted from the side view (box)")
     emit = N.new("ShaderNodeEmission")
     lk(last, emit.inputs[0])
     out = N["Material Output"]
@@ -178,7 +207,8 @@ project_views()
 # Front back to -Y: glTF +Z, a RoomKit piece's front.
 body.rotation_euler = (0, 0, math.pi)
 bpy.ops.object.transform_apply(rotation=True)
-print("PROP", body.name, "faces", len(body.data.polygons), "stretch", tuple(round(v / s.min(), 2) for v in s))
+print("PROP", body.name, "faces", len(body.data.polygons), "stretch", tuple(round(v / s.min(), 2) for v in s),
+      f"size {L:.2f} deep x {W:.2f} wide x {H:.2f} tall")
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.object.select_all(action="DESELECT")

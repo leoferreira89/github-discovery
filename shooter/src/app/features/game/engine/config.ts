@@ -49,6 +49,8 @@ export const CONFIG = {
     headOffset: 0.025,
     hip: { distance: 4.2, fov: 70 },
     aim: { distance: 2.7, fov: 48 },
+    /** A tight over-the-shoulder for a small room (spec 0037: his apartment, 9 × 7 m under a 2.9 m ceiling). */
+    tight: { distance: 2.0, aimDistance: 1.45 },
     sensitivity: 0.0022,
     maxPitch: 1.2,
     collisionPadding: 0.25,

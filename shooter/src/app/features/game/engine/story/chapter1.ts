@@ -226,17 +226,31 @@ const CLUES: Record<string, ClueView> = {
     text: "A CHEAP BRASS FRAME ON MY NIGHTSTAND, TURNED TO THE BED. ME, IN A DINER BOOTH, SMILING AT A WOMAN I'VE NEVER SEEN IN MY LIFE: AUBURN HAIR, A GREEN COAT. I DON'T SMILE LIKE THAT. I NEVER BOUGHT THIS FRAME.",
     isClue: true,
   },
+  // The bathroom mirror, once the blood is off his hands (the 2D game's picture, spec 0037).
+  mirror: {
+    title: 'THE MIRROR',
+    picture: 'clues/mirror_face.webp',
+    text: "THREE SCRATCHES ON MY NECK. FRESH. THE KIND FINGERNAILS MAKE. SOMEBODY'S BLOOD STILL ON MY COLLAR.",
+    isClue: false,
+  },
   transfer: {
     title: 'THE BUS TRANSFER',
     picture: 'clues/bus_transfer.webp',
     text: 'ON THE KITCHEN TABLE, BY MY KEYS: A VESPER TRANSIT TRANSFER, PUNCHED FOR LINDEN AV. A RED-BROWN SMUDGE ON ONE CORNER. I\'VE NEVER BEEN UP THE HILL IN MY LIFE.',
     isClue: true,
   },
+  // The TV in his apartment (spec 0037 §1b): the screen is the card.
+  tvBulletin: {
+    title: 'THE BULLETIN',
+    picture: 'clues/tv_bulletin.webp',
+    text: 'SPECIAL BULLETIN. A WOMAN FOUND DEAD TONIGHT IN HER APARTMENT AT THE WHITLOCK, ON LINDEN AVENUE: DR. ELEANOR GRAVES, 34. SHE WAS ATTACKED, THE POLICE SAY. THEY ASK ANYONE WHO KNEW HER TO COME FORWARD.',
+    isClue: true,
+  },
   // The Herald's late edition, at the newsstand once he has been through the Riverside (spec 0037).
   lateEdition: {
     title: 'THE LATE EDITION',
     picture: 'clues/late_edition.webp',
-    text: 'LATE EDITION. WOMAN FOUND DEAD ON LINDEN AVENUE. DR. ELEANOR GRAVES, 34, FOUND IN HER APARTMENT AT THE WHITLOCK. POLICE WERE CALLED AT 11:40 P.M. HER PHOTOGRAPH, ON THE FRONT PAGE.',
+    text: 'LATE EDITION. WOMAN FOUND DEAD ON LINDEN AVENUE: DR. ELEANOR GRAVES, 34, OF THE WHITLOCK. POLICE WERE CALLED AT 11:40 P.M. BY A CALLER WHO GAVE NO NAME. A NEIGHBOUR SAW A TALL MAN IN A LONG DARK COAT ON THE STAIRS "AT ABOUT TEN". THE POLICE WISH TO SPEAK TO HIM.',
     isClue: true,
   },
   // The black car's pistol man carries it (spec 0031); if he gets away, it's left in the road.
@@ -468,6 +482,12 @@ const APARTMENT_VOICES = {
   radioTag: { speaker: 'THE RADIO', name: 'announcer', text: "And remember, folks. The night is for living. The day is for sleeping. Six o'clock is six o'clock." },
 } as const;
 /** The Health Board's bulletin on his radio (spec 0037): its file has a fixed name (the slug would be too long). */
+/** The TV's special bulletin (spec 0037 §1b), about 25 s. */
+const ANCHOR = {
+  speaker: 'THE ANCHOR',
+  voice: 'audio/vo/street/anchor_bulletin.ogg',
+  text: 'We interrupt this program for a special bulletin. A woman has been found dead tonight in her apartment at the Whitlock, on Linden Avenue. Police have named her as Doctor Eleanor Graves, thirty-four. Detectives say she was attacked, and they are asking anyone who knew Doctor Graves to come forward. The Vesper Health Board reminds viewers to report the signs. We now return you to our program.',
+};
 const BULLETIN = {
   speaker: 'THE RADIO',
   voice: 'audio/vo/street/announcer_bulletin.ogg',
@@ -689,6 +709,8 @@ export class Chapter1 {
   private bulletin = false;
   /** The tape hiss under the machine's messages. */
   private hiss = false;
+  /** The TV's hum, once it's on (spec 0037 §1b). */
+  private tvHum = false;
   /** The alarm clock, ringing as control starts, till he silences it. */
   private alarm = 1.4;
   /** Things to happen a moment from now, in the chapter's time (the machine's tape, the phone). */
@@ -1746,6 +1768,7 @@ export class Chapter1 {
     if (!this.home) return;
     s.bed(APT_SFX('radio_loop'), this.bulletin ? 0 : 0.1);
     s.bed(APT_SFX('tape_hiss'), this.hiss ? 0.12 : 0);
+    s.bed(APT_SFX('tv_hum'), this.tvHum ? 0.14 : 0);
   }
 
   /** Someone other than Thomas, heard in the apartment: on the voice bus, not from anywhere in the room. */
@@ -1772,7 +1795,10 @@ export class Chapter1 {
     const sfx = (name: string, volume: number) => this.host.sounds.play(APT_SFX(name), volume, 0, 0);
     // The sink: the blood off, under a fade; then the mirror over it.
     add('aptSink', A.sink, 0.8, () => (this.homeBusy ? null : this.seen.has('washed') ? 'LOOK IN THE MIRROR' : 'WASH YOUR HANDS'), () => {
-      if (this.seen.has('washed')) return this.thought('mirror');
+      if (this.seen.has('washed')) {
+        this.look('mirror', CLUES['mirror']);
+        return this.host.sounds.play(THOMAS_VO('mirror'), 1, 0, 0, 'thomas');
+      }
       this.seen.add('washed');
       this.host.player.face(-Math.PI / 2); // to the sink, on the bathroom's east wall
       this.host.sounds.bed(APT_SFX('tap'), 0.45);
@@ -1785,7 +1811,11 @@ export class Chapter1 {
     });
     // The nightstand: the photograph, then the drawer and the .38.
     add('aptNightstand', A.nightstand, 0.9, () => (!this.found.has('photo') ? 'THE PHOTOGRAPH' : this.seen.has('drawer') ? null : 'THE DRAWER'), () => {
-      if (!this.found.has('photo')) return this.look('photo', CLUES['photo']);
+      if (!this.found.has('photo')) {
+        this.look('photo', CLUES['photo']);
+        this.afterClue = () => this.tvDecide(); // the bulletin first, then her in the frame
+        return;
+      }
       this.seen.add('drawer');
       this.host.apartment.openDrawer();
       this.host.sounds.play(pick(SFX.pickup), 0.6);
@@ -1811,13 +1841,53 @@ export class Chapter1 {
       this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag')));
       this.later(25, () => (this.bulletin = false));
     });
+    add('aptTv', A.tv, 0.9, () => (this.homeBusy || this.seen.has('tvOn') ? null : 'TURN ON THE TV'), () => this.watchTv());
     // The front door: not with blood on him, not without the .38; his coat on, on the way out if need be.
     add('aptDoor', A.frontDoor, 0.9, () => (this.home && !this.homeBusy ? 'THE FRONT DOOR' : null), () => {
       if (!this.seen.has('washed')) return this.thought('doorBlood');
       if (!this.host.owns('pistol')) return this.thought('doorGun');
+      if (!this.seen.has('tv')) return this.thought('doorTv');
       if (!this.seen.has('coat')) return this.putOnCoat(() => this.leaveHome()); // not out in his shirt sleeves
       this.leaveHome();
     });
+  }
+
+  /**
+   * The TV (spec 0037 §1b): the set warms up, the anchor's special bulletin, her face on the screen. When it's over, the
+   * screen as a clue card, then what he makes of it.
+   */
+  private watchTv(): void {
+    this.homeBusy = true;
+    this.seen.add('tvOn');
+    this.host.sounds.play(APT_SFX('tv_on'), 0.6, 0, 0);
+    this.host.apartment.tvOn();
+    this.tvHum = true;
+    const after = () => {
+      this.seen.add('tv');
+      this.look('tvBulletin', CLUES['tvBulletin']);
+      this.afterClue = () => {
+        this.homeBusy = false;
+        this.thought(this.found.has('photo') ? 'tvSawPhoto' : 'tvNoPhoto');
+        this.homeLead();
+        if (this.found.has('photo')) this.later(11.5, () => this.tvDecide());
+      };
+    };
+    this.later(1.2, () => {
+      // As long as the anchor's voice, or (no file yet) most of the time it takes to read him.
+      const start = this.time;
+      const read = (ANCHOR.text.split(/\s+/).length * 0.36 + 1) * 0.8;
+      this.host.emit({ type: 'say', speaker: ANCHOR.speaker, text: ANCHOR.text, seconds: read / 0.8 });
+      this.host.sounds.play(ANCHOR.voice, 1, 0, 0, 'tv', () => {
+        if (this.home) this.later(Math.max(0, start + read - this.time) + 0.6, after);
+      }, 'voice');
+    });
+  }
+
+  /** Once he has seen both the bulletin and the photograph, whichever came second (spec 0037 §1b). */
+  private tvDecide(): void {
+    if (!this.home || !this.seen.has('tv') || !this.found.has('photo') || this.seen.has('tvDecide')) return;
+    this.seen.add('tvDecide');
+    this.thought('tvDecide');
   }
 
   /** Three messages on his own machine (spec 0037): the landlord, a woman he doesn't know, somebody breathing. */
@@ -1894,11 +1964,13 @@ export class Chapter1 {
     // Whatever was still to come in here stays in here: the radio's next line, its voice.
     this.cues = [];
     this.host.sounds.stop('home');
+    this.host.sounds.stop('tv');
     if (this.bulletin) this.host.emit({ type: 'say', speaker: '', text: '', seconds: 0 }); // and its subtitle
     this.hiss = false;
     this.bulletin = false;
     const s = this.host.sounds;
-    for (const bed of ['radio_loop', 'tape_hiss', 'tap']) s.bed(APT_SFX(bed), 0);
+    this.tvHum = false;
+    for (const bed of ['radio_loop', 'tape_hiss', 'tap', 'tv_hum']) s.bed(APT_SFX(bed), 0);
     s.play(APT_SFX('lock'), 0.6, 0, 0);
     setTimeout(() => !this.disposed && s.play(APT_SFX('chain'), 0.6, 0, 0), 450);
     if (this.objective === OBJECTIVES.wash || this.objective === OBJECTIVES.call) this.setObjective(OBJECTIVES.agency);
@@ -2221,8 +2293,8 @@ export class Chapter1 {
     this.show(clue, room);
     // Paper in his hands, and Thomas reading it to himself.
     if (clue.picture) this.host.sounds.play(pick(SFX.paper), 0.5);
-    // The late edition: without the photograph, her name means nothing to him yet (spec 0037).
-    const voice = id === 'lateEdition' && !this.found.has('photo') ? 'lateEditionShort' : id;
+    // The photograph, once the bulletin has given her a name (spec 0037 §1b).
+    const voice = id === 'photo' && this.seen.has('tv') ? 'photoAfterTv' : id;
     if (THOMAS_READS[voice]) this.host.sounds.play(THOMAS_VO(voice), 1, 0, 0, 'thomas');
   }
 

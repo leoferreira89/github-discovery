@@ -28,6 +28,13 @@ export const THOMAS = {
   coat: "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out.",
   machineHeard: "I don't know her voice. She knows my number.",
   phoneHart: "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart.",
+  // The TV bulletin (spec 0037, the user's decision of 2026-12-17): after it, one or the other; tvDecide once both
+  // the bulletin and the photograph are seen.
+  tvSawPhoto: "It's her. The woman in the frame by my bed. Dead tonight, on Linden Avenue. And I woke up with somebody's blood on my hands.",
+  tvNoPhoto: "Eleanor Graves. Linden Avenue. I don't know the name. I don't know the face. So why can't I look away?",
+  tvDecide:
+    "Anyone who knew her, they said. Her picture by my bed, maybe her blood on my hands, and not one minute of tonight. The police wouldn't look any further. Hart will know what to do.",
+  doorTv: "Not yet. If something happened tonight, it'll be on the news.",
   doorBlood: 'Not like this.',
   doorGun: 'Not without the thirty-eight.',
   delancey: 'Two blocks to Delancey. Nobody looks twice at a man in a wet coat. In this city every coat is wet.',
@@ -86,11 +93,15 @@ export const THOMAS = {
 
 /** What Thomas says reading a clue or looking at a thing (the card shows VESPER's text; this is him saying it). */
 export const THOMAS_READS: Record<string, string> = {
-  // The opening (spec 0037); the late edition is at the Delancey newsstand, short if he never looked at the photograph.
+  // The opening (spec 0037). `photo` before the TV bulletin, `photoAfterTv` after it (the user's decision of
+  // 2026-12-17). The late edition is at the Delancey newsstand: the TV gave her name and face, so the paper gives the
+  // hours (rule 9: Thomas doesn't see what they mean).
   photo: "Me, in a diner booth, smiling at a woman I've never seen in my life. I don't smile like that. I never bought this frame.",
+  photoAfterTv: "Me, in a diner booth, smiling at her. The woman from the bulletin. Eleanor Graves. I don't know her. I never bought this frame.",
   transfer: "A bus transfer. Linden Avenue. I've never been up the hill in my life.",
   lateEdition:
-    "Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves. It's her. The woman on my nightstand. Linden Avenue, like the transfer in my pocket. Police called at eleven forty. Seven minutes before anybody in this city is awake. So who called them?",
+    "Late edition. The Whitlock. Police called at eleven forty, by somebody who wouldn't give a name. Seven minutes before anybody in this city wakes up. And a neighbour saw a tall man in a long dark coat on her stairs, at about ten. Half the city wears a coat like that. At ten, though. Nobody's awake at ten.",
+  // Obsolete since the TV bulletin (2026-12-17): the late edition no longer depends on the photograph.
   lateEditionShort: 'Late edition. A woman found dead on Linden Avenue. Doctor Eleanor Graves.',
   message:
     "The landlord, about the rent. A client who breathes and hangs up. Then Hart, three nights ago, rain behind him. Tom. The girl from the Riverside, I think she's in real trouble. I'm going to take a look. Don't wait up. End of messages.",

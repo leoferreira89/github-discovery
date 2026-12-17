@@ -156,7 +156,7 @@ late-1970s city. Most also give the cash from searching bodies something to buy.
 | 1 | Rain on Delancey Street | I | Night 1 | Examining, stealth, combat with a reason | Built |
 | 2 | The Riverside, Room 305 | I | Night 1 | Investigation, some combat | Built |
 | 3 | Dock Seven | I | Night 1, until dawn | **Big gunfight** | Built |
-| 4 | 23:47 (the Calloway Building, 4C) | I → II | Night 2 | No combat: discovery | Built 2026-12-02 (2D). In 3D, split by spec 0037: its first half is the opening (0b), its bulletin is Delancey's late edition, and the rest opens Act II on night 2 |
+| 4 | 23:47 (the Calloway Building, 4C) | I → II | Night 2 | No combat: discovery | Built 2026-12-02 (2D). In 3D, split by spec 0037: its first half and the TV bulletin are the opening (0b), Delancey's late edition adds the hours, and the rest opens Act II on night 2 |
 | 5 | Eleanor's Apartment (the Whitlock) | II | Night 2 | Stealth, no shooting | Built 2026-12-02 |
 | 6 | Saint Lucan Clinic | II | Night 3 | Talking, investigating | To build |
 | 7 | The Odeon (the Narrows) | II | Night 3–4 | Talking; a hub | To build |
@@ -206,6 +206,7 @@ slide 13, his hand with the blood on it, and then the game opens playable in the
 - the mirror (scratches);
 - the photograph (himself and a woman he doesn't know);
 - the drawer (the .38, not fired);
+- the TV: the special bulletin, Eleanor Graves's face (2026-12-17);
 - the wet coat;
 - the bus transfer, "Linden Av";
 - the answering machine (Kowalski; a woman, "Whatever happens, don't-"; a breather);
@@ -213,8 +214,10 @@ slide 13, his hand with the blood on it, and then the game opens playable in the
 - Mrs. Abernathy through 4D's door;
 - a fade from Garnet Street to Delancey's west end.
 
-No bulletin: her name comes from the Herald's late edition on Delancey, after the Riverside. No combat. The layout
-is in spec 0037.
+**The TV** *(the user's decision, 2026-12-17)*: the special bulletin, with Eleanor Graves's face. Seeing it is
+needed before the door opens. Then the call to Hart: the police want "anyone who knew her", and he can't go to them.
+After the Riverside, the Herald's late edition on Delancey adds the hours: the 23:40 call, and the tall man in a long
+dark coat seen "at about ten". No combat. The layout is in spec 0037.
 
 ### 1. Rain on Delancey Street (built)
 The agency, the wanted poster, the voices behind the alley door ("Dock Seven"), the matchbook "305",
@@ -346,7 +349,7 @@ by ChatGPT in `art_source/docks/`): the plan below, simplified.
 
 ### 4. 23:47 (Thomas's apartment: the Calloway Building, Garnet Street, 4C) (built 2026-12-02)
 *In the 3D game this chapter is split by spec 0037. The waking, the sink, the mirror, the photograph, the gun, the
-machine and the phone open the game (0b). The TV bulletin becomes the Herald's late edition on Delancey. The jacket
+machine and the phone open the game (0b). The TV bulletin stays in the opening (the user, 2026-12-17), and the Herald's late edition on Delancey adds the hours. The jacket
 and the shirt, the plate, the shoes, the list, the police call and the bed open Act II on night 2. The 2D plan
 below is kept as the reference.*
 

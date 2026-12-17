@@ -180,8 +180,10 @@ export class Player {
       // Rapier slides the capsule along walls, steps up kerbs and pushes loose props.
       const dy = this.position.y - sy;
       const res = this.character.move({ x: this.position.x - sx, y: dy, z: this.position.z - sz });
-      this.position.set(res.x, res.y, res.z);
       this.grounded = res.grounded && this.velocityY <= 0;
+      // Snap-to-ground leaves the capsule a little inside the floor on some frames (0.03 m on the street, 0.1 m in the
+      // apartment), and the camera bobbed with it. Nothing he can stand on is below y 0: standing, he is on it.
+      this.position.set(res.x, this.grounded ? Math.max(0, res.y) : res.y, res.z);
       if (this.grounded) this.velocityY = 0;
       else if (dy > 0 && res.y - sy < dy * 0.5) this.velocityY = 0; // head hit something
     } else {
