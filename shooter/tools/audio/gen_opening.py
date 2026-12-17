@@ -82,7 +82,8 @@ THOMAS = {
 # auditions), which nobody else uses. The singer is kok_af_bella and the lady kok_bf_isabella.
 OTHERS = {
     "kowalski": ("kok_am_onyx.wav", 0.55, 0.45, 0.75, "tape", "Pierce. Kowalski. The rent was Friday. I'm not running a charity."),
-    "eleanor": ("aud_eleanor_sarah.wav", 0.65, 0.4, 0.75, "tape_cut", "It's me. Please pick up... Whatever happens, don't-"),
+    # Made in two halves with more feeling (ELEANOR_PARTS below); this row's settings are only the fallback.
+    "eleanor": ("aud_eleanor_sarah.wav", 0.65, 0.4, 0.75, "tape_cut", "It's me. Please pick up... Whatever happens, don't be-"),
     "hart": ("kok_am_michael.wav", 0.4, 0.5, 0.6, "phone", "Pierce and Hart. We're out. Leave it after the tone."),
     "abernathy": ("kok_af_heart.wav", 0.5, 0.45, 0.7, "door",
                   "Mister Pierce? You looked straight through me on the stairs the other night, like you'd never seen me before."),
@@ -102,6 +103,24 @@ OTHERS = {
                  "And remember, folks. The night is for living. The day is for sleeping. Six o'clock is six o'clock."),
 }
 BREATH = "breath"
+
+# Eleanor's message, re-voiced 2026-12-17 (the user: the first was flat). Same reference (her voice carries to Act IV),
+# in two halves, each with its own settings, then stitched with a scared breath between them and cut by the tape:
+#   1. the plea, breathy and shaky: "It's me. Please pick up..."
+#   2. the panic, rising nearly to a scream: "Whatever happens, don't!" (the tape cuts it inside "don't")
+# Chatterbox's exaggeration goes far past its usual 0.5 and cfg goes low (slower, looser, more emotional). Many takes
+# of each; Whisper must still hear the words, and among those that pass, FEAR picks the most frightened by measure:
+# the plea by its tremor (pitch spread, jitter), the panic by how high it goes and how it climbs.
+# (text, exaggeration, cfg, temperature, takes, min Whisper match, what to reward)
+ELEANOR_PARTS = [
+    ("It's me. Please pick up...", 1.1, 0.3, 0.85, 10, 0.85, "plea"),
+    ("Whatever happens, don't!", 1.5, 0.25, 0.9, 10, 0.75, "panic"),
+]
+ELEANOR_GASP = os.path.join(DRY, "eleanor_gasp.ogg")  # EzAudio, gen_bar_sfx.py opening/eleanor_gasp
+# Where the tape cuts her: this far before the last word's voice dies away (inside the vowel of "don't").
+# (the post's tape_cut takes another 70 ms off and puts its click there.)
+ELEANOR_CUT_BEFORE_END = 0.0
+ELEANOR_HALVES = [os.path.join(DRY, f"eleanor_{h}.wav") for h in ("plea", "panic")]  # the chosen takes, dry
 # The bulletin's slug would make a path past Windows' 260 characters, so it has a fixed name (the chapter plays it so).
 FIXED_NAME = {"announcer": "announcer_bulletin.ogg", "anchor": "anchor_bulletin.ogg"}
 # Table keys whose files go under another speaker's name (the radio's sign-off is the announcer's).
@@ -307,9 +326,13 @@ def write_ogg(path, x, sr):
             f.write(x[i : i + 4096])
 
 
-def post_all():
+def post_all(only=()):
     for name, (*_, kind, _text) in OTHERS.items():
+        if only and name not in only:
+            continue
         dry = os.path.join(DRY, f"{name}.wav")
+        if name == "eleanor" and all(map(os.path.exists, ELEANOR_HALVES)):
+            eleanor_stitch()
         if not os.path.exists(dry):
             print(f"post {name}: no dry take yet", flush=True)
             continue
@@ -318,6 +341,8 @@ def post_all():
         out = os.path.join(STREET_OUT, FIXED_NAME.get(name, f"{prefix_of(name)}_{slug(text_of(name))}.ogg"))
         write_ogg(out, y, sr)
         print(f"post {name}: {kind} {len(y) / sr:.2f}s -> {os.path.basename(out)}", flush=True)
+    if only and BREATH not in only:
+        return
     if os.path.exists(BREATH_DRY):
         x, sr = sf.read(BREATH_DRY)
         x = x.mean(1) if x.ndim > 1 else x
@@ -329,6 +354,110 @@ def post_all():
 
 
 # ----------------------------------------------------------------------------------------------------------- voices
+
+def fear(w, sr):
+    """Measures of a frightened voice (librosa, no GPU): pitch (semitones over 100 Hz), its spread, its frame-to-frame
+    wobble (jitter, %), breathiness (spectral flatness in voiced frames), and the climb (pitch and loudness, last third
+    against first third)."""
+    import librosa
+
+    w = np.asarray(w, dtype=np.float32)
+    f0, vf, _ = librosa.pyin(w, fmin=80, fmax=700, sr=sr, frame_length=1024, hop_length=256)
+    if vf.sum() < 5:
+        return None
+    st = 12 * np.log2(f0 / 100.0)
+    v = st[vf]
+    d = np.abs(np.diff(f0))[vf[1:] & vf[:-1]]
+    jitter = float(np.nanmedian(d / f0[1:][vf[1:] & vf[:-1]]) * 100)
+    flat = librosa.feature.spectral_flatness(y=w, n_fft=1024, hop_length=256)[0]
+    n = min(len(flat), len(vf))
+    rms = librosa.feature.rms(y=w, frame_length=1024, hop_length=256)[0][:n]
+    idx = np.where(vf[:n])[0]
+    third = max(1, len(idx) // 3)
+    first, last = idx[:third], idx[-third:]
+    return {
+        "pitch": float(np.nanmedian(v)),
+        "spread": float(np.nanstd(v)),
+        "jitter": jitter,
+        "breath": float(np.median(flat[:n][vf[:n]])),
+        "rise": float(np.nanmedian(st[last]) - np.nanmedian(st[first])),
+        "louder": float(20 * np.log10(np.median(rms[last]) + 1e-9) - 20 * np.log10(np.median(rms[first]) + 1e-9)),
+    }
+
+
+FEAR = {
+    "plea": {"spread": 1, "jitter": 1},  # breathiness (flatness) read ~0 on every take: measured, not scored
+    "panic": {"pitch": 1, "rise": 1, "louder": 1, "spread": 0.5},
+}
+
+
+def pick_fear(takes, want):
+    """The most frightened take: the sum of z-scores (across these takes) of the measures that matter for `want`."""
+    keys = FEAR[want]
+    ms = [t["fear"] for t in takes]
+    total = np.zeros(len(takes))
+    for k, wt in keys.items():
+        col = np.array([m[k] for m in ms])
+        total += wt * (col - col.mean()) / (col.std() + 1e-9)
+    i = int(np.argmax(total))
+    return takes[i], total
+
+
+def eleanor_dry(m, sr, best_score, trim):
+    """Her message from ELEANOR_PARTS: each half's most frightened take, a scared breath, the cut inside "don't"."""
+    import torch
+
+    for k, (text, ex, cfg, temp, n, need, want) in enumerate(ELEANOR_PARTS):
+        m.prepare_conditionals(os.path.join(_common().AI, "refs", OTHERS["eleanor"][0]), exaggeration=ex)
+        takes = []
+        for t in range(n):
+            torch.manual_seed(int(hashlib.md5(f"opening/eleanor/{k}/{t}".encode()).hexdigest()[:8], 16))
+            w = trim(m.generate(text, exaggeration=ex, cfg_weight=cfg, temperature=temp).squeeze(0).cpu().numpy(), sr)
+            match = best_score(w, sr, text)
+            f = fear(w, sr)
+            print(f"  eleanor {want} take {t}: match {match:.2f} {len(w) / sr:.1f}s " + (" ".join(f"{a} {b:.2f}" for a, b in f.items()) if f else "unvoiced"), flush=True)
+            if match >= need and f:
+                takes.append({"t": t, "w": w, "match": match, "fear": f})
+        if not takes:
+            raise SystemExit(f"eleanor {want}: no take passed Whisper; raise the takes or lower the exaggeration")
+        best, total = pick_fear(takes, want)
+        print(f"eleanor {want}: take {best['t']} (fear z {total.max():.2f}, match {best['match']:.2f})", flush=True)
+        sf.write(ELEANOR_HALVES[k], best["w"] / (np.max(np.abs(best["w"])) + 1e-9) * 0.9, sr)
+    return eleanor_stitch()
+
+
+def eleanor_stitch():
+    """Her message from the two chosen halves (no GPU: --post re-stitches): plea, a scared breath, the panic cut."""
+    (plea, sr), (panic, _) = (sf.read(p) for p in ELEANOR_HALVES)
+    # The tape cuts her inside "don't": find where her voice dies away, and stop before it.
+    hop = int(sr * 0.01)
+    env = np.array([np.sqrt(np.mean(panic[i : i + hop] ** 2)) for i in range(0, len(panic) - hop, hop)])
+    voiced = np.where(env > env.max() * 0.1)[0]
+    end = (voiced[-1] + 1) * hop if len(voiced) else len(panic)
+    panic = panic[: max(int(sr * 0.5), end - int(sr * ELEANOR_CUT_BEFORE_END))]
+    gap = np.zeros(int(sr * 0.12))
+    parts = [plea, gap]
+    if os.path.exists(ELEANOR_GASP):
+        g, gsr = sf.read(ELEANOR_GASP)
+        g = g.mean(1) if g.ndim > 1 else g
+        if gsr != sr:
+            g = signal.resample_poly(g, sr, gsr)
+        g = g / (np.max(np.abs(g)) + 1e-9) * 0.45
+        parts += [g, np.zeros(int(sr * 0.04))]
+    else:
+        print("eleanor: no gasp yet (gen_bar_sfx.py opening/eleanor_gasp): a plain pause instead", flush=True)
+        parts += [np.zeros(int(sr * 0.25))]
+    parts.append(panic)
+    x = np.concatenate(parts)
+    sf.write(os.path.join(DRY, "eleanor.wav"), x / (np.max(np.abs(x)) + 1e-9) * 0.9, sr)
+    return sr
+
+
+def _common():
+    import common
+
+    return common
+
 
 def voices(redo, only):
     import torch
@@ -374,6 +503,10 @@ def voices(redo, only):
         dry = os.path.join(DRY, f"{name}.wav")
         if (only and name not in only) or (os.path.exists(dry) and not redo and not only):
             continue
+        if name == "eleanor":
+            eleanor_dry(m, sr, lambda w, r, tx: score(w, r, tx)[1], trim)
+            print(f"voice eleanor: two halves {len(sf.read(dry)[0]) / sr:.1f}s", flush=True)
+            continue
         m.prepare_conditionals(os.path.join(common.AI, "refs", ref), exaggeration=ex)
         text = text_of(name).rstrip("-\u2014")  # the cut-off is done in the post, not read out
         s, w, t = best_take(f"opening/{name}", text, ex, cfg, temp)
@@ -387,9 +520,11 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--post", action="store_true", help="only re-run the processing, from the dry takes")
     a = ap.parse_args()
+    only = set(filter(None, a.only.split(",")))
     if not a.post:
-        voices(a.redo, set(filter(None, a.only.split(","))))
-    post_all()
+        voices(a.redo, only)
+    # With --only, only those are processed (the rest are not re-encoded for nothing).
+    post_all(only)
     print("OPENING_DONE", flush=True)
 
 

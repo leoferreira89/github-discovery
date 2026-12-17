@@ -472,7 +472,7 @@ const GARNET_CARD = 'GARNET STREET → DELANCEY';
  */
 const APARTMENT_VOICES = {
   kowalski: { speaker: 'THE MACHINE · KOWALSKI', name: 'kowalski', text: "Pierce. Kowalski. The rent was Friday. I'm not running a charity." },
-  eleanor: { speaker: 'THE MACHINE · A WOMAN', name: 'eleanor', text: "It's me. Please pick up... Whatever happens, don't-" },
+  eleanor: { speaker: 'THE MACHINE · A WOMAN', name: 'eleanor', text: "It's me. Please pick up... Whatever happens, don't be-" },
   hart: { speaker: "HART'S TAPE", name: 'hart', text: "Pierce and Hart. We're out. Leave it after the tone." },
   abernathy: {
     speaker: 'MRS. ABERNATHY',

@@ -82,7 +82,7 @@ Why B is coherent:
   - blood that isn't his;
   - three scratches on his neck;
   - a photograph of himself, smiling with a woman he has never met, in a frame he never bought;
-  - a woman's voice on his own machine, "Whatever happens, don't-";
+  - a woman's voice on his own machine, "Whatever happens, don't be-";
   - a bus transfer to a street he has never been to.
 - **What it doesn't say.** Nothing in the apartment names her or says she is dead. Canon: the photograph is
   Eleanor with Mercer, stood on the nightstand by Mercer before the switch (STORYLINE, chapter 4 table). Thomas
@@ -156,7 +156,7 @@ There are no enemies and no combat. Gun and fists are disabled until the drawer:
 
 **The answering machine's three messages:**
 1. The landlord, Kowalski: "Pierce. Kowalski. The rent was Friday. I'm not running a charity."
-2. A woman's voice: "It's me. Please pick up... Whatever happens, don't-" The tape cuts her off. Canon: Eleanor
+2. A woman's voice: "It's me. Please pick up... Whatever happens, don't be-" Someone takes the phone from her (a scrape, a knock, the receiver slammed down). Canon: Eleanor
    calling Mercer that evening. Thomas doesn't know the voice.
 3. A caller who only breathes, then hangs up.
 
@@ -374,7 +374,7 @@ Narrative's brief for it:
   That is 16 lines.
 - **New voices:**
   - Kowalski, the landlord (1 line, a gruff older man);
-  - **Eleanor** (1 line, "It's me. Please pick up... Whatever happens, don't-"). Pick her reference voice now:
+  - **Eleanor** (1 line, "It's me. Please pick up... Whatever happens, don't be-"). Pick her reference voice now:
     Act IV's tapes use the same one, and she must not share the singer's or the lady's voice;
   - **Hart's outgoing tape** (1 line: "Pierce and Hart. We're out. Leave it after the tone."). Hart's voice is
     new, so pick a reference that suits a "big man, kind face";
@@ -419,7 +419,7 @@ APARTMENT_VOICES:
 | Who | Reference (ai_audio/refs) | Processing |
 |---|---|---|
 | Kowalski, the landlord | `kok_am_onyx.wav` (deep, gruff) | answering-machine tape: 300 Hz-3.3 kHz, wow and flutter, saturation, hiss |
-| **Eleanor** | **`aud_eleanor_sarah.wav`** (Kokoro af_sarah, from VESPER's Eleanor auditions). **Use it for her Act IV tapes.** No other character uses it: the singer is kok_af_bella and the lady kok_bf_isabella | tape; it cuts her off mid-"don't", with the stop click in the file |
+| **Eleanor** | **`aud_eleanor_sarah.wav`** (Kokoro af_sarah, from VESPER's Eleanor auditions). **Use it for her Act IV tapes.** No other character uses it: the singer is kok_af_bella and the lady kok_bf_isabella | tape; it cuts her off mid-"don't", with the stop click in the file. Re-voiced 2026-12-17 with fear: a pleading half (exaggeration 1.1, cfg 0.3) and a panicked half (1.5, 0.25), the takes picked by Whisper plus pitch measures, a gasp between them (`gen_opening.py` ELEANOR_PARTS) |
 | Hart's outgoing tape | `kok_am_michael.wav` (warm, a big man's ease) | tape, then the telephone line (420 Hz-2.9 kHz) |
 | Mrs. Abernathy | `kok_af_heart.wav`, lowered 1.5 semitones (older) | through 4D's door: low-passed at 650 Hz, a stairwell's reflections |
 | The Health Board announcer | `kok_am_eric.wav` (measured) | a 1940s radio: 200 Hz-4.2 kHz, squashed, 60 Hz hum, crackle |

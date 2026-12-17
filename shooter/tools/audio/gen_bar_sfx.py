@@ -98,6 +98,8 @@ SOUNDS = {
     "apartment/coat_on": ("someone putting on a heavy leather jacket, clothes rustling and leather creaking, close up, indoors", 2, 1, False),
     # Message 3's caller: dry, for gen_opening.py to put through the machine's tape (it writes sfx/apartment/breath.ogg).
     "apartment/breath": ("a person breathing slowly and heavily into a telephone receiver, close up, quiet room", 4, 1, False),
+    # Eleanor's scared intake of breath between her two phrases (gen_opening.py stitches it in): a dry source.
+    "opening/eleanor_gasp": ("a frightened woman takes one short sharp gasp of breath, close up, silence after", 0.6, 1, False),
 }
 TAKES = ARGS.takes
 
@@ -106,6 +108,8 @@ def out_path(name, i, is_loop, kept):
     """Where take `i` (0-based, offset by --first) of `name` goes. Never `bar_` for anything but the bar's own sounds."""
     if name == "apartment/breath":  # a dry source for gen_opening.py, not a game file
         return os.path.join(OUT, "tools", "audio", "takes", "opening", "breath_dry.ogg")
+    if name.startswith("opening/"):  # dry sources for gen_opening.py, not game files
+        return os.path.join(OUT, "tools", "audio", "takes", "opening", name.split("/", 1)[1] + ".ogg")
     if name.startswith("apartment/"):
         return os.path.join(OUT, "public", "audio", "sfx", "apartment", name.split("/", 1)[1] + ".ogg")
     own = name.startswith(("dog_", "street_"))

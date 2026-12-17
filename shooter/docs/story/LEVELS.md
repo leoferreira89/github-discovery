@@ -209,7 +209,7 @@ slide 13, his hand with the blood on it, and then the game opens playable in the
 - the TV: the special bulletin, Eleanor Graves's face (2026-12-17);
 - the wet coat;
 - the bus transfer, "Linden Av";
-- the answering machine (Kowalski; a woman, "Whatever happens, don't-"; a breather);
+- the answering machine (Kowalski; a woman, "Whatever happens, don't be-"; a breather);
 - the phone: the agency, Hart's tape, "Check the agency.";
 - Mrs. Abernathy through 4D's door;
 - a fade from Garnet Street to Delancey's west end.
