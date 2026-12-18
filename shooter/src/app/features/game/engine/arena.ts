@@ -100,6 +100,8 @@ export interface Arena {
    * lights follow the view (spec 0035).
    */
   update(dt: number, focus: THREE.Vector3, camera?: THREE.Camera, frustum?: THREE.Frustum | null): void;
+  /** How hard it rains, 0..1 (spec 0042). */
+  setRain(level: number): void;
   /** The colliders where Thomas is now: the street's, or the room's (bullets and the camera skip the rest). */
   readonly activeColliders: readonly THREE.Object3D[];
   /** The Graphics setting (spec 0035 #6): the moon's shadow, and how many real lights the street gets. */
@@ -473,6 +475,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     looseProps,
     spawnPoints: SPAWN_POINTS,
     lights,
+    setRain: (level) => rain.setLevel(level),
     trainCentre: () => ({ x: train.position.x + ((TRAIN.cars - 1) * (TRAIN.carLength + TRAIN.gap)) / 2, z: train.position.z }),
     fireLadder,
     backroom,

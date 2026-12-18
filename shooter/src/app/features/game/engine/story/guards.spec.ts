@@ -210,6 +210,16 @@ describe('GuardSystem: the black car takes him alive', () => {
     run(sys, 0.1);
     expect(g.lethal).toBe(true);
   });
+
+  it('they come looking, not knowing where he is: seen, they go for him; a noise turns them (spec 0042)', () => {
+    const { sys, spawn } = setup([], fakePlayer(0, 0));
+    const blind = spawn(0, 6, SOUTH, { role: 'ambush', gun: 'pistol' }); // his back to Thomas
+    run(sys, 1);
+    expect(blind.state).not.toBe('alert');
+    const facing = spawn(0, -6, SOUTH, { role: 'ambush', gun: 'pistol' });
+    run(sys, 1, () => facing.state === 'alert');
+    expect(facing.state).toBe('alert');
+  });
 });
 
 describe('GuardSystem: takedowns', () => {

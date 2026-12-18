@@ -101,6 +101,8 @@ export interface ChapterResults {
   cluesTotal: number;
   spotted: number;
   bonuses: string[];
+  /** How he left Delancey Street (spec 0042): 'THE RIVER ROAD', or 'THE TRUNK' if the car's men took him. */
+  exit: string;
 }
 
 export type GameEvent =

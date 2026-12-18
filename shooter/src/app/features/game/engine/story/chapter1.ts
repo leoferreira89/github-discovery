@@ -3,7 +3,7 @@ import type { Aabb } from '../collision';
 import type { Effects } from '../effects';
 import { type Enemy, hasLineOfSight } from '../enemy';
 import type { CaseNote, ChapterResults, ClueView, GameEvent, RoomView } from '../game-events';
-import { END, MACHINE_PARTS, streetFloorY, YARD_X } from '../map/layout';
+import { END, MACHINE_PARTS, QUAY_X, streetFloorY, YARD_X } from '../map/layout';
 import { SCRIPTED_SEDAN } from '../map/cars';
 import { setLateEdition } from '../map/props';
 import { type FireLadder, LADDER_CLIMB } from '../map/fire-ladder';
@@ -111,6 +111,10 @@ export interface StoryHost {
   openShop(): void;
   /** Is (x, z) in a working lamp's light (spec 0025)? */
   litAt(x: number, z: number): boolean;
+  /** How hard it rains, 0..1: the streaks and the rain's sound (spec 0042: it stops at the quay). */
+  setRain(level: number): void;
+  /** A rigged model from public/models (Draco, KTX2), or null if it would not load. */
+  loadModel(url: string): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null>;
 }
 
 /** The jukebox's five songs (STORYLINE's, all the city's own; made with ACE-Step by tools/audio/gen_jukebox.py). */
@@ -152,9 +156,8 @@ const clearFrom = new THREE.Vector3();
 const clearTo = new THREE.Vector3();
 /** Metres from his post at which the alley lookout still keeps his door shut. */
 const ALLEY_POST_REACH = 3;
-/** Seconds the river gate takes to swing open, and how far down the river road he walks before the chapter ends. */
+/** Seconds the river gate takes to swing open. */
 const RIVER_GATE_SWING = 1.6;
-const RIVER_WALK_X = 115;
 const DOORS = SFX.door;
 
 /** The clues that go on the case notes (the chapter's "clues found"). */
@@ -476,7 +479,8 @@ const OBJECTIVES = {
   backroom: "Find where the Eye's crates go from here.",
   docks: 'Follow Hart to the docks: through Delancey Freight.',
   yard: 'Find what the Eye is moving through the yard.',
-  ambush: 'Survive.',
+  ambush: 'Someone stayed in the back seat. Get to the black car.',
+  chase: 'After the car.',
   river: 'Take the river road to Dock Seven.',
   hartsKey: "Get Hart's spare key from the barman at the Last Call.",
   hartsRoom: "Open Hart's room, in the office.",
@@ -716,14 +720,18 @@ const YARD_GUARDS: GuardSpec[] = [
   },
 ];
 
-/** The black car's four: two tommy guns, a knife man, a thug with a pistol. */
-const AMBUSH: Omit<GuardSpec, 'x' | 'z'>[] = [
-  { id: 'amb1', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 1, gun: 'tommy' },
-  { id: 'amb2', role: 'ambush', facing: Math.PI / 2, kind: 'grunt', voice: 2 },
-  { id: 'amb3', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'tommy' },
-  { id: 'amb4', role: 'ambush', facing: Math.PI / 2, kind: 'gunner', voice: 5, gun: 'pistol', carries: 'slip' },
+/**
+ * The black car's four: two tommy guns, a knife man, a thug with a pistol. They get out by the car and sweep the yard
+ * with their lights (spec 0042): two down its length, one round the manifest's crates, and the slip's man at the
+ * river gate, between Thomas and the car.
+ */
+const AMBUSH: GuardSpec[] = [
+  { id: 'amb1', role: 'ambush', x: 95.4, z: -1.7, facing: Math.PI / 2, kind: 'gunner', voice: 1, gun: 'tommy', patrol: [{ x: 84, z: -2.2 }, { x: 70, z: -7 }, { x: 58, z: -6 }, { x: 70, z: -3 }] },
+  { id: 'amb2', role: 'ambush', x: 95.4, z: 1.7, facing: Math.PI / 2, kind: 'grunt', voice: 2, patrol: [{ x: 84, z: 2.2 }, { x: 72, z: 7 }, { x: 60, z: 6 }, { x: 72, z: 3 }] },
+  { id: 'amb3', role: 'ambush', x: 98.2, z: -1.8, facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'tommy', patrol: [{ x: 86, z: -1 }, { x: 79, z: -8.4 }, { x: 76, z: 0 }, { x: 83, z: 3 }] },
+  { id: 'amb4', role: 'ambush', x: 98.2, z: 1.8, facing: Math.PI / 2, kind: 'gunner', voice: 5, gun: 'pistol', carries: 'slip', patrol: [{ x: 91, z: 1.6 }, { x: 86, z: 2.6 }, { x: 91, z: -1.6 }] },
 ];
-/** They want him alive (spec 0031): who shouts what as they get out, and when (seconds after the doors). */
+/** They want him alive (spec 0031): who shouts what once one of them has seen him, and when (seconds after that). */
 const AMBUSH_BARKS = [
   { id: 'amb1', text: 'Alive, he said! Take him alive!', at: 0.5 },
   { id: 'amb3', text: "Don't kill him, you idiot!", at: 2.8 },
@@ -731,7 +739,17 @@ const AMBUSH_BARKS = [
 const CAR_STOP_X = 97;
 /** Far down the river road, in the fog by the quay (map/layout.ts QUAY_X). */
 const CAR_START_X = 165;
-const AMBUSH_SECONDS = 40;
+/** The car's back door, from the road beside it; and how far past the car he gets while its men are out. */
+const BACK_SEAT = { x: CAR_STOP_X + 0.6, z: 0 };
+const CAR_BLOCKS_X = CAR_STOP_X + 4.5;
+/** Where Hart sits in the car (its own space: front at -z), and his size next to its roof. */
+const HART_SEAT = { x: 0.36, y: -0.08, z: 0.35, scale: 0.9 };
+/** Hart, in the back seat (public/audio/vo/hart; tools/audio/gen_hart.py). */
+const HART_LINE = 'Tom? ...Which one are you?';
+const HART_VO = { car: 'audio/vo/hart/which_one_are_you.ogg', trunk: 'audio/vo/hart/which_one_are_you_trunk.ogg' };
+/** Along the river road the rain thins from here to nothing at the quay (spec 0042). */
+const RAIN_STOPS = { from: QUAY_X - 50, to: QUAY_X - 10 };
+const QUAY_LOOK = { x: QUAY_X - 1.6, z: 0 };
 
 export class Chapter1 {
   readonly guards: GuardSystem;
@@ -780,11 +798,22 @@ export class Chapter1 {
   /** Things to happen a moment from now, in the chapter's time (the machine's tape, the phone). */
   private cues: { at: number; run: () => void }[] = [];
   private disposed = false;
-  /** null → not started; 'arriving' → the car drives in; 'fight' → the four are out; 'over' → down or gone. */
-  private ambush: null | 'arriving' | 'fight' | 'leaving' | 'over' = null;
+  /**
+   * null → not started; 'arriving' → the car drives in; 'hunt' → the four are out looking for him, Hart in the back
+   * seat; 'fled' → he opened the door, and the car is going down the river road; 'over' → it is gone in the fog.
+   */
+  private ambush: null | 'arriving' | 'hunt' | 'fled' | 'over' = null;
   private ambushTime = 0;
-  /** How many of AMBUSH_BARKS have been shouted. */
+  /** How many of AMBUSH_BARKS have been shouted, and when the first of the four saw him (chapter time; -1: not yet). */
   private ambushBarks = 0;
+  private ambushSeen = -1;
+  /** Hart in the back seat: his sitting clip. */
+  private hartMixer: THREE.AnimationMixer | null = null;
+  /** The four are all down: said once. */
+  private fourDown = false;
+  /** At the quay: the rain has stopped (said once); he is looking across the river (the chapter's last seconds). */
+  private rainStopped = false;
+  private looking = false;
   private car: THREE.Object3D | null = null;
   private carLight: THREE.SpotLight | null = null;
   private ended = false;
@@ -818,6 +847,7 @@ export class Chapter1 {
       peaceBroken: () => this.thought('peaceBroken'),
       litAt: (x, z) => host.litAt(x, z),
     };
+    host.setRain(1); // it rains all night, until the quay (spec 0042)
     this.guards = new GuardSystem(guardHost);
     for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN, ...HOTEL_MEN]) this.guards.spawn(s);
     this.buildInteractables();
@@ -897,12 +927,21 @@ export class Chapter1 {
       this.riverHinted -= dt;
       if (this.riverHinted <= 0) {
         this.riverHinted = 8;
-        this.thought(this.ambush === 'over' ? 'riverHotel' : this.ambush ? 'riverBusy' : 'riverNotYet');
+        this.thought(this.ambush ? 'riverBusy' : 'riverNotYet');
       }
     }
     this.updateRiverGate(dt);
-    // Through the gate he walks the river road a way, out into the fog, before the chapter ends.
-    if (this.riverOpen && p.x > RIVER_WALK_X) this.end();
+    // While the four are out, the car stands across the river road: no way past it (spec 0042).
+    if (this.ambush === 'hunt' && p.x > CAR_BLOCKS_X) this.host.player.limitX(CAR_BLOCKS_X);
+    // After it, down the river road: the rain thins and, at the quay, stops. For the first time tonight.
+    if (this.ambush === 'fled' || this.ambush === 'over') {
+      const k = THREE.MathUtils.clamp((p.x - RAIN_STOPS.from) / (RAIN_STOPS.to - RAIN_STOPS.from), 0, 1);
+      this.host.setRain(1 - k);
+      if (k >= 1 && !this.rainStopped) {
+        this.rainStopped = true;
+        this.thought('rainStops');
+      }
+    }
 
     this.updateBehindBar(dt, p.x, p.z);
     this.updateAmbush(dt);
@@ -1220,6 +1259,19 @@ export class Chapter1 {
     add('manifest', MACHINE_PARTS[0], 2.4, () => (this.found.has('manifest') ? null : 'READ THE MANIFEST'), () => {
       this.afterClue = () => this.startAmbush();
       this.look('manifest', CLUES['manifest']);
+    });
+    // The black car's back door (spec 0042): Hart. Not with one of the four on him.
+    add('backSeat', BACK_SEAT, 2.6, () => (this.ambush === 'hunt' && this.car && !this.hunted ? 'OPEN THE BACK DOOR' : null), () => {
+      this.host.sounds.play(DOORS[0], 0.6);
+      this.afterComic = () => this.carFlees();
+      this.host.showComic('passenger');
+    });
+    // The quay, at the end of the river road: Dock Seven across the water, and the chapter's last words.
+    add('quay', QUAY_LOOK, 3.4, () => ((this.ambush === 'fled' || this.ambush === 'over') && !this.looking ? 'LOOK ACROSS THE RIVER' : null), () => {
+      this.looking = true;
+      this.host.setRain(0);
+      this.thought('quay');
+      this.later(11, () => this.end('THE RIVER ROAD'));
     });
     // The collection slip (spec 0031), dropped in the road if the man who had it got back in the car.
     add('slip', SLIP_ROAD, 1.4, () => (this.seen.has('slipDropped') && !this.found.has('slip') ? 'A SLIP OF PAPER' : null), () => {
@@ -1811,7 +1863,8 @@ export class Chapter1 {
 
   /** The river road: the car has come and gone, and he has been where Hart went first (305's notebook, or 309). */
   private get riverOpen(): boolean {
-    return this.ambush === 'over' && (this.found.has('notebook') || this.seen.has('in309'));
+    // The car's men unchain it to come in for him (spec 0042); it stays open behind them.
+    return this.ambush === 'hunt' || this.ambush === 'fled' || this.ambush === 'over';
   }
 
   /** Clues found; with the log burnt, its ashes count for it (spec 0031). */
@@ -2600,10 +2653,15 @@ export class Chapter1 {
     const p = this.host.player;
     if (this.ended || !p.alive) return;
     if (subdueOutcome(p.health, amount) === 'hurt') return this.host.damagePlayer(amount);
+    // Taken (spec 0042): not a death and not a retry. The trunk is the other way to Dock Seven, and Hart is in the car.
     this.ended = true;
     this.thought('takenAlive'); // his last words before the dark, over the fade
-    this.host.emit({ type: 'captured' });
-    this.host.damagePlayer(p.health);
+    this.host.sounds.play(pick(THUDS), 0.8);
+    this.host.fade('', 9, () => {
+      this.host.sounds.play(DOORS[0], 0.8);
+      this.say('HART', HART_LINE, HART_VO.trunk, 1, 0, 'hart');
+      this.host.fade('', 6, () => this.finish('THE TRUNK'));
+    });
   }
 
   private startAmbush(): void {
@@ -2616,7 +2674,21 @@ export class Chapter1 {
     void this.host.carModels.then((scene) => {
       if (this.ended || !scene) return;
       const car = this.blackCar(scene);
-      if (car) this.car = car;
+      if (!car) return;
+      this.car = car;
+      // Hart, in the back seat: a shape behind the glass until the door is opened.
+      void this.host.loadModel('models/npc_hart.glb').then((hart) => {
+        if (!hart || this.car !== car) return;
+        hart.scene.position.set(HART_SEAT.x, HART_SEAT.y, HART_SEAT.z);
+        hart.scene.rotation.y = Math.PI; // facing the car's front (-z)
+        hart.scene.scale.setScalar(HART_SEAT.scale);
+        car.add(hart.scene);
+        const sit = hart.animations.find((c) => c.name === 'sit_chair');
+        if (sit) {
+          this.hartMixer = new THREE.AnimationMixer(hart.scene);
+          this.hartMixer.clipAction(sit).play();
+        }
+      });
     });
   }
 
@@ -2633,9 +2705,9 @@ export class Chapter1 {
         o.material = black;
       } else if (m.name.startsWith('CarPlate')) {
         o.visible = false; // no plates
-      } else if (m.name.startsWith('CarHeadlight')) {
+      } else if (m.name.startsWith('CarHeadlight') || m.name.startsWith('CarTaillight')) {
         const lit = m.clone();
-        lit.emissive = new THREE.Color(0xfff1d0);
+        lit.emissive = new THREE.Color(m.name.startsWith('CarHeadlight') ? 0xfff1d0 : 0xff1a10);
         lit.emissiveIntensity = 1.6;
         o.material = lit;
       }
@@ -2651,97 +2723,101 @@ export class Chapter1 {
     return car;
   }
 
+  /** One of the four has seen him and is on him (or is still looking where he was). */
+  private get hunted(): boolean {
+    return this.guards.guards.some((g) => g.alive && g.role === 'ambush' && (g.state === 'alert' || g.state === 'search'));
+  }
+
   private updateAmbush(dt: number): void {
     if (!this.ambush || this.ambush === 'over') return;
     this.ambushTime += dt;
+    this.hartMixer?.update(dt);
     const car = this.car;
     if (this.ambush === 'arriving') {
       // Rolls in from the river road and stops past the gate; or, if the model never loaded, they come on foot.
       const t = Math.min(1, this.ambushTime / 8);
       if (car) car.position.x = CAR_START_X + (CAR_STOP_X - CAR_START_X) * (1 - Math.pow(1 - t, 3));
       if (t >= 1) {
-        this.ambush = 'fight';
+        // Out, with their lights: they know he is in the yard, not where (spec 0042).
+        this.ambush = 'hunt';
         this.ambushTime = 0;
         this.host.sounds.play(DOORS[1] ?? DOORS[0], 0.7);
-        const spots = [
-          { x: CAR_STOP_X - 1.6, z: -1.7 },
-          { x: CAR_STOP_X - 1.6, z: 1.7 },
-          { x: CAR_STOP_X + 1.2, z: -1.8 },
-          { x: CAR_STOP_X + 1.2, z: 1.8 },
-        ];
-        AMBUSH.forEach((s, i) => {
-          const g = this.guards.spawn({ ...s, ...spots[i] });
-          this.guards.alert(g, false);
-        });
+        for (const spec of AMBUSH) this.guards.spawn(spec);
       }
       return;
     }
-    const men = this.guards.guards.filter((g) => g.role === 'ambush');
-    const alive = men.filter((g) => g.alive);
-    if (this.ambush === 'fight') {
-      if (!alive.length) return this.ambushDone(true);
-      // Out of the car, shouting (spec 0031): they want him alive. A man already down says nothing.
+    if (this.ambush === 'hunt') {
+      const men = this.guards.guards.filter((g) => g.role === 'ambush');
+      const alive = men.filter((g) => g.alive);
+      // The first of them to see him shouts it (spec 0031): they want him alive. A man already down says nothing.
+      if (this.ambushSeen < 0 && alive.some((g) => g.state === 'alert')) this.ambushSeen = this.time;
       const bark = AMBUSH_BARKS[this.ambushBarks];
-      if (bark && this.ambushTime >= bark.at) {
+      if (bark && this.ambushSeen >= 0 && this.time - this.ambushSeen >= bark.at) {
         this.ambushBarks++;
         const g = alive.find((m) => m.spec.id === bark.id);
         if (g) this.guardSays(g, bark.text, true);
       }
-      if (this.ambushTime > AMBUSH_SECONDS) {
-        this.ambush = 'leaving';
-        this.ambushTime = 0;
-        this.guards.withdraw('ambush', CAR_STOP_X - 1, 0);
+      if (men.length && !alive.length && !this.fourDown) {
+        this.fourDown = true;
+        this.thought('ambushDown');
       }
       return;
     }
-    // Leaving: whoever is left gets back in, and the car backs away up the river road.
-    if (!alive.length || this.ambushTime > 20) {
-      for (const g of alive) this.guards.remove(g);
-      if (car) {
-        car.position.x += dt * Math.min(14, 2 + this.ambushTime * 2);
-        if (car.position.x < CAR_START_X + 10) return;
-      }
-      this.ambushDone(false);
-    }
-  }
-
-  private ambushDone(allDown: boolean): void {
-    this.ambush = 'over';
-    if (this.car) {
-      this.host.scene.remove(this.car);
+    // Fled: down the river road, faster than a man runs, and into the fog.
+    if (car) {
+      car.position.x += dt * Math.min(15, 1.5 + this.ambushTime * 5);
+      if (car.position.x < CAR_START_X) return;
+      this.host.scene.remove(car);
       this.carLight?.dispose();
       this.car = null;
+      this.hartMixer = null;
     }
+    this.ambush = 'over';
+  }
+
+  /** The back door is open: "Which one are you?", and the driver puts his foot down. */
+  private carFlees(): void {
+    if (this.ambush !== 'hunt') return;
+    this.ambush = 'fled';
+    this.ambushTime = 0;
+    this.host.sounds.playAt(pick(DOORS), CAR_STOP_X, 0, 0.8);
+    // Whoever is left of the four goes after it, and is gone.
+    this.guards.withdraw('ambush', CAR_STOP_X + 6, 0);
     // The slip (spec 0031): on its man if he's down where Thomas can reach him, else left in the road.
     const slipMan = this.guards.guards.find((g) => g.spec.carries === 'slip');
-    const onBody = !!slipMan && !slipMan.alive && slipMan.enemy.position.x < END + 2;
+    const onBody = !!slipMan && !slipMan.alive;
     if (!this.found.has('slip') && !onBody) {
       if (slipMan?.loot) slipMan.loot = slipMan.loot.filter((it) => it.id !== 'slip');
       this.seen.add('slipDropped');
     }
-    this.setObjective(this.riverOpen ? OBJECTIVES.river : OBJECTIVES.riverside);
-    if (allDown) this.thought(this.riverOpen ? 'ambushDown' : 'ambushDownHotel');
-    else this.thought(this.riverOpen ? 'ambushGone' : 'ambushGoneHotel');
+    this.setObjective(OBJECTIVES.chase);
+    this.later(1.4, () => this.thought('jackGone'));
   }
 
   // ---------------------------------------------------------------- the end
 
-  private end(): void {
+  private end(exit: string): void {
     if (this.ended) return;
     this.ended = true;
+    this.finish(exit);
+  }
+
+  private finish(exit: string): void {
     const bonuses: string[] = [];
     if (this.spotted === 0) bonuses.push('GHOST: NEVER SEEN');
     if (this.takedowns >= 3) bonuses.push('SILENT HANDS: THREE TAKEDOWNS');
     if (this.guards.peace) bonuses.push('PEACEKEEPER: NO SHOTS ON THE STREET');
     if (this.cluesFound >= Object.keys(CLUES).length) bonuses.push('DETECTIVE: EVERY CLUE');
+    if (exit === 'THE TRUNK') bonuses.push('TAKEN ALIVE: THE WAY HART WENT');
     // Each award pays XP, as VESPER's chapter awards do.
     if (bonuses.length) this.host.addXp(XP.award * bonuses.length);
     // The outro is read over the results.
-    setTimeout(() => this.host.sounds.play(THOMAS_VO('outro'), 1, 0, 0, 'thomas'), 900);
+    const outro = exit === 'THE TRUNK' ? 'outroTrunk' : 'outro';
+    setTimeout(() => this.host.sounds.play(THOMAS_VO(outro), 1, 0, 0, 'thomas'), 900);
     this.host.finish({
       chapter: 'CHAPTER ONE',
       title: 'RAIN ON DELANCEY STREET',
-      outro: THOMAS.outro.toUpperCase(),
+      outro: THOMAS[outro].toUpperCase(),
       time: this.time,
       kills: this.kills,
       takedowns: this.takedowns,
@@ -2749,6 +2825,7 @@ export class Chapter1 {
       cluesTotal: Object.keys(CLUES).length,
       spotted: this.spotted,
       bonuses,
+      exit,
     });
   }
 }

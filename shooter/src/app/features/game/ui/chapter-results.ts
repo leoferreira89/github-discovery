@@ -18,6 +18,7 @@ import { GameStore } from '../state/game-store';
           <div><dt>MEN DOWN</dt><dd>{{ r.kills }}</dd></div>
           <div><dt>TAKEDOWNS</dt><dd>{{ r.takedowns }}</dd></div>
           <div><dt>SPOTTED</dt><dd>{{ r.spotted }}</dd></div>
+          <div><dt>LEFT BY</dt><dd>{{ r.exit }}</dd></div>
         </dl>
         @if (r.bonuses.length) {
           <ul class="bonuses">
@@ -26,7 +27,7 @@ import { GameStore } from '../state/game-store';
             }
           </ul>
         }
-        <p class="next">TO BE CONTINUED: DOCK SEVEN</p>
+        <p class="next">{{ r.exit === 'THE TRUNK' ? 'TO BE CONTINUED: DOCK SEVEN, FROM THE INSIDE' : 'TO BE CONTINUED: DOCK SEVEN' }}</p>
         <button type="button" (click)="menu.emit()">MAIN MENU</button>
       </section>
     }

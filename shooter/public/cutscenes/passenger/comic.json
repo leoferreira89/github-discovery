@@ -1,0 +1,24 @@
+{
+  "pages": [
+    {
+      "rows": [
+        [
+          { "image": "p1.jpg", "aspect": 1.777, "caption": "Four men out looking for me. Nobody watching the one they had left in the car." }
+        ],
+        [
+          { "image": "p2.jpg", "aspect": 1.777, "caption": "Three nights of beard. Rope on his wrists. Jack." }
+        ]
+      ]
+    },
+    {
+      "rows": [
+        [
+          { "image": "p3.jpg", "aspect": 1.333, "balloon": { "text": "Tom? ...Which one are you?", "x": 50, "y": 84 }, "sound": "audio/vo/hart/which_one_are_you.ogg" }
+        ],
+        [
+          { "image": "p4.jpg", "aspect": 1.777, "sfx": { "text": "VRRRMM!", "x": 62, "y": 80 }, "caption": "Somebody at the wheel didn't wait for my answer." }
+        ]
+      ]
+    }
+  ]
+}

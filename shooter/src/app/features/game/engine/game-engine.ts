@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { createArena, Arena } from './arena';
 import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
@@ -193,6 +196,8 @@ export class GameEngine {
   private painCooldown = 0;
   private thunderTimer = 30 + Math.random() * 40;
   private trainHeard = false;
+  /** 1 all night; the chapter's last minute lets it stop (spec 0042). */
+  private rainLevel = 1;
   private lastTrainX = -Infinity;
   private readonly stepFrom = new THREE.Vector2();
   private readonly propKinds = new Map<THREE.Object3D, PropKind>();
@@ -836,6 +841,11 @@ export class GameEngine {
       effects: this.effects,
       sounds: this.sounds,
       carModels: this.arena.carModels,
+      setRain: (level) => {
+        this.rainLevel = level;
+        this.arena.setRain(level);
+      },
+      loadModel: (url) => this.loadModel(url),
       fireLadder: this.arena.fireLadder,
       physics: () => this.physics,
       emit: (e) => {
@@ -1078,8 +1088,8 @@ export class GameEngine {
     const L = STREET_LEVEL;
     const layered = !inside && s.available(BEDS.streetRain) === true;
     const hum = !inside && s.available(BEDS.cityHum) === true;
-    s.bed(BEDS.rain, (inside ? inside.rain : layered ? L.rain : 0.3) * on);
-    s.bed(BEDS.streetRain, layered ? L.streetRain * on : 0, 1.03);
+    s.bed(BEDS.rain, (inside ? inside.rain : layered ? L.rain : 0.3) * on * this.rainLevel);
+    s.bed(BEDS.streetRain, layered ? L.streetRain * on * this.rainLevel : 0, 1.03);
     s.bed(BEDS.city, (inside ? inside.city : hum ? L.city : 0.2) * on);
     s.bed(BEDS.cityHum, hum ? L.cityHum * on : 0);
     // The mix (spec 0033 §3): through the walls indoors; down in a fight, or for a while after a shot.
@@ -1209,7 +1219,7 @@ export class GameEngine {
     next?.();
     if (this.fadeLeft > 0) return;
     this.sink.event({ type: 'fade', text: null });
-    if (!this.intro.active) this.setStatus('playing');
+    if (!this.intro.active && this.currentStatus === 'intro') this.setStatus('playing'); // not over a chapter's end (spec 0042)
   }
 
   /** Black, with `card` over it, for `seconds`; then `then` (spec 0037). */
@@ -1885,6 +1895,20 @@ export class GameEngine {
       }
       return true;
     });
+  }
+
+  private async loadModel(url: string): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null> {
+    const draco = new DRACOLoader().setDecoderPath('draco/');
+    const ktx2 = new KTX2Loader().setTranscoderPath('basis/').detectSupport(this.renderer);
+    try {
+      const gltf = await new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).loadAsync(url);
+      return { scene: gltf.scene, animations: gltf.animations };
+    } catch {
+      return null;
+    } finally {
+      draco.dispose();
+      ktx2.dispose();
+    }
   }
 
   private damagePlayer(amount: number): void {

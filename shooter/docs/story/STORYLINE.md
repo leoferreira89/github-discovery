@@ -279,6 +279,10 @@ Names marked *(working)* are placeholders until the user approves them (see Sect
 - That note has two meanings:
   1. The surface meaning (Acts I and II): the Eye's crew includes someone the partners know.
   2. The real meaning (Act IV): Hart had found out that **Thomas's own body works for the Eye by day**.
+- **Night 1, the black car (2026-12-18, spec 0042):** Thomas sees Hart once before Act V. Hart is tied in the back
+  seat of the car the Eye sends to collect Thomas. Thomas opens the door; Hart, not yet corrected, looks at him and
+  asks **"Tom? ...Which one are you?"** (he knows Thomas's body is also Mercer, and can't tell who is looking at him).
+  The car drives off before Thomas can answer. Thomas doesn't understand the question until Act IV.
 - Hart was taken to the facility and "corrected." In Act V Thomas finds him alive, with a stranger's
   identity in his body. Hart's face looks at Thomas and doesn't know him.
 

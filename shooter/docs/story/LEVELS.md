@@ -246,7 +246,7 @@ doesn't start a gunfight in front of people. Every fight on this map has a reaso
    Back out and they let him go ("Smart."); stay, or come back, and they fight. The roofs, takedowns, the
    silenced .38, shooting out lamps and the alarm all live here. The first yard guard carries Hart's
    matchbook ("what is it doing on one of the Eye's men?"); the manifest is on the crates.
-3. **The river end** (past the yard's back gate): **the ambush** (`scripts/world/street_ambush.gd`). A black car
+3. **The river end** (reworked 2026-12-18, spec 0042 "The Passenger": the car's men search the yard, Hart is in the back seat, the chapter ends at the quay; the text below is the older design) (past the yard's back gate): **the ambush** (`scripts/world/street_ambush.gd`). A black car
    with no plates pulls up and four of the Eye's men get out: "Somebody saw me take that manifest" (or "saw
    me in their yard"). After about 40 seconds (the police siren that grew meanwhile is off since 2026-12-10, the user
    found it annoying; `siren = true` brings it back) whoever is left goes back to the car and it drives off. The way on to the docks opens when

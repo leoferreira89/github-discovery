@@ -33,7 +33,9 @@ import {
  * - **lookouts** stand on the public street, watch Thomas and say something; they fight only once the peace is broken
  *   (a loud shot on the street, or one of them hurt), and then only those who see him or are shouted to;
  * - **yard** guards hold Delancey Freight: the first to see Thomas inside gives one warning, then they fight;
- * - **ambush** men come out of the black car to take him alive (saps, fists, rounds at the legs), and leave after a while.
+ * - **ambush** men come out of the black car to take him alive (saps, fists, rounds at the legs). They don't know
+ *   where he is (spec 0042): they sweep the yard with their lights like any guard, hear rocks and shots, find
+ *   bodies, lose him and look again.
  * Guards see in a cone, less far in the dark (a shot-out lamp makes more of it, spec 0025) and less well when he crouches; they hear gunfire; they search where
  * they last saw him; a guard who sees a man go down, or later comes on the body, raises the alarm. Perception is in
  * `perception.ts`: nothing alerts the whole map. Right behind one who hasn't seen him, [F] takes
@@ -299,7 +301,7 @@ export class GuardSystem {
       this.breakPeace();
     }
     for (const g of this.guards) {
-      if (!g.alive || g.role === 'ambush') continue;
+      if (!g.alive) continue;
       const d = Math.hypot(g.enemy.position.x - p.x, g.enemy.position.z - p.z);
       if (d > radius) continue;
       // Shots from the street don't bring the yard out unless they're close.
@@ -326,7 +328,7 @@ export class GuardSystem {
   hearNoise(x: number, z: number, radius: number, kind: 'whistle' | 'punch' | 'steps' | 'rock', needsSight?: { y: number }): Guard[] {
     const heard: Guard[] = [];
     for (const g of this.guards) {
-      if (!g.alive || !g.unaware || g.role === 'ambush') continue;
+      if (!g.alive || !g.unaware) continue;
       if (Math.hypot(g.enemy.position.x - x, g.enemy.position.z - z) > radius) continue;
       if (needsSight && !heardIndoors(viewerOf(g), x, needsSight.y, z, this.host.boxes)) continue;
       if (g.role === 'lookout' && !this.peace) continue;
@@ -489,6 +491,7 @@ export class GuardSystem {
           return;
         }
         // Indoors (spec 0027): close up he fires at once; further off he stops, stares, and only then is sure.
+        if (sees && g.role === 'ambush') return this.alert(g, true); // the man they came for
         if (sees && g.role === 'room') {
           if (dist < ROOM_SURE || (g.state === 'watch' && g.stateTime > ROOM_STARE)) return this.alert(g, true);
           if (g.state !== 'watch') g.setState('watch');
@@ -512,7 +515,7 @@ export class GuardSystem {
       }
       case 'walk': {
         if (!this.peace && g.role === 'lookout' && sees) return this.alert(g, true);
-        if (sees && g.role === 'room') return this.alert(g, true);
+        if (sees && (g.role === 'room' || g.role === 'ambush')) return this.alert(g, true);
         if (sees && inYard && g.role === 'yard') {
           if (this.yardWarned) return this.alert(g, true);
           return this.warn(g);
@@ -572,7 +575,7 @@ export class GuardSystem {
           if (g.stateTime > SEARCH_TIME + 3) {
             if (g.role !== 'ambush') this.host.bark(g, Math.random() < 0.5 ? "Must've been the rain." : 'Nothing.');
             g.target = { x: g.post.x, z: g.post.z };
-            g.setState(g.role === 'ambush' ? 'alert' : 'walk');
+            g.setState('walk');
           }
         }
         return;
@@ -615,7 +618,7 @@ export class GuardSystem {
     const from = viewerOf(g);
     const told = tmpC.copy(g.lastSeen);
     for (const o of this.guards) {
-      if (o === g || !o.alive || o.state === 'alert' || o.role === 'ambush') continue;
+      if (o === g || !o.alive || o.state === 'alert') continue;
       // A lookout keeps the street's truce until it is broken.
       if (o.role === 'lookout' && this.peace) continue;
       if (shoutReaches(from, viewerOf(o), this.host.boxes)) this.alert(o, false, told);
@@ -630,7 +633,7 @@ export class GuardSystem {
     const at = victim.enemy.position.clone().setY(1);
     const range = this.host.litAt(at.x, at.z) ? KILL_SIGHT.lit : KILL_SIGHT.dark;
     for (const o of this.guards) {
-      if (o === victim || !o.alive || o.role === 'ambush') continue;
+      if (o === victim || !o.alive) continue;
       if (!canSee(viewerOf(o), at, range, this.host.boxes)) continue;
       o.noticed.add(victim);
       if (o.role === 'lookout') this.breakPeace();
@@ -644,7 +647,7 @@ export class GuardSystem {
    * the alarm. Bodies are checked a few times a second, not every frame.
    */
   private scanForBodies(g: Guard, dt: number): void {
-    if (g.role === 'ambush' || g.investigating || !(g.unaware || g.state === 'search')) return;
+    if (g.investigating || !(g.unaware || g.state === 'search')) return;
     g.bodyScan -= dt;
     if (g.bodyScan > 0) return;
     g.bodyScan = BODY_SCAN_INTERVAL;
@@ -697,7 +700,7 @@ export class GuardSystem {
       g.lastSeen.copy(p.position);
     } else {
       g.unseen += dt;
-      if (g.unseen > GIVE_UP && g.role !== 'ambush') {
+      if (g.unseen > GIVE_UP) {
         this.host.bark(g, "Where'd he go?");
         g.setState('search');
         return;

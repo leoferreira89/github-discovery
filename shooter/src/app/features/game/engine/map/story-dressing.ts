@@ -149,6 +149,20 @@ function addQuay(group: THREE.Group, bag: ResourceBag, unit: THREE.BufferGeometr
   );
   water.position.set(QUAY_X + 3 + 120, -0.6, -40);
   group.add(water);
+  // Dock Seven, across the water (spec 0042): what he looks at from the quay. Flat black shapes against the sky,
+  // out past the fog (so not fogged), three cranes over a long shed, and their red lamps. No lights, no shadows.
+  const far = bag.track(new THREE.MeshBasicMaterial({ color: 0x030304, fog: false }));
+  const beacon = bag.track(new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false }));
+  const dockX = QUAY_X + 95;
+  place(group, unit, far, dockX, 1.2, 4, { sx: 10, sy: 5, sz: 150, shadow: false }); // the far quay
+  place(group, unit, far, dockX, 6.5, -6, { sx: 10, sy: 6, sz: 44, shadow: false }); // the shed
+  for (const [z, h] of [[-34, 26], [6, 31], [38, 24]] as const) {
+    place(group, unit, far, dockX, h / 2, z, { sx: 1.6, sy: h, sz: 1.6, shadow: false }); // the tower
+    place(group, unit, far, dockX, h - 2.5, z, { sx: 3.4, sy: 3, sz: 3.4, shadow: false }); // its cab
+    place(group, unit, far, dockX, h + 1.5, z + 7, { sx: 0.7, sy: 0.7, sz: 24, shadow: false }); // the jib
+    place(group, unit, far, dockX, h - 4, z + 17.5, { sx: 0.18, sy: 11, sz: 0.18, shadow: false }); // the cable
+    place(group, unit, beacon, dockX - 1, h + 2.4, z, { sx: 0.5, sy: 0.5, sz: 0.5, shadow: false });
+  }
 }
 
 export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink: THREE.Texture, road: THREE.Material): void {

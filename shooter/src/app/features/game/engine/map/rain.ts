@@ -21,6 +21,13 @@ export class Rain {
     this.mesh.frustumCulled = false;
   }
 
+  /** How hard it rains, 0..1 (spec 0042: it stops at the quay): fewer streaks, and fainter. */
+  setLevel(level: number): void {
+    const k = Math.min(1, Math.max(0, level));
+    this.material.opacity = 0.32 * k;
+    this.geometry.setDrawRange(0, Math.round(COUNT * k) * 2);
+  }
+
   update(dt: number, focus: THREE.Vector3): void {
     if (!this.mesh.visible) return; // indoors (spec 0035 #9)
     const p = this.positions;
