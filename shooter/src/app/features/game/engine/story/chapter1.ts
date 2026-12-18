@@ -553,7 +553,9 @@ const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
  * bookkeeper between his desk and the door; the tinsmith; and the bay man with the Thompson.
  */
 const BACKROOM_MEN: GuardSpec[] = [
-  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol' },
+  // Over his shoulder down the west lane every 12 s, for 3 (plus the turn): the lane has its windows; the door's nook
+  // stays just out of his look.
+  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', glance: { facing: Math.PI / 2, every: 12, hold: 3 } },
   { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI, kind: 'gunner', voice: 4, gun: 'pistol', patrol: BACKROOM_GUARDS.aisle },
   { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', patrol: BACKROOM_GUARDS.desk },
   { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol' },

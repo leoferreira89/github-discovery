@@ -34,6 +34,11 @@ const MORELLI_VO = (line: string) => streetVoice('morelli', line);
 /** Bare hands (spec 0023): reach (m), damage, seconds between punches and until one lands, how far it's heard. */
 /** `toDown`: plain punches it takes to put any man down (each takes that share of his full health). */
 const PUNCH = { reach: 1.7, toDown: 6, cooldown: 0.6, lands: 0.17, heard: 8 };
+/**
+ * Dark adaptation (2026-12-18): a room lit `dark` or less at his chest gets the full lift, `bright` or more none; out of
+ * the street's lamps, `street`. `adapt` and `recover`: how fast his eyes get used to it and come back (damp rates).
+ */
+const DARK_EYES = { dark: 0.35, bright: 1.6, street: 0.35, adapt: 0.9, recover: 4 } as const;
 /** How far a shot-out lamp's pop carries (m). */
 const LAMP_HEARD = 12;
 /** How far a guard hears Thomas run (m). */
@@ -1045,6 +1050,7 @@ export class GameEngine {
     this.updateAmbience(dt);
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
     this.post.slowmo = THREE.MathUtils.damp(this.post.slowmo, slowLook, 8, dt);
+    this.updateDarkEyes(dt);
     this.post.render(dt);
   }
 
@@ -1297,6 +1303,7 @@ export class GameEngine {
       magazineSize: this.arsenal.current.spec.magazineSize,
       ammo: this.arsenal.current.ammo,
       reloading: this.arsenal.current.reloading,
+      reloadSeconds: this.arsenal.current.reloadSeconds,
       score: this.score,
       wave: this.wave,
       enemiesRemaining: remaining,
@@ -1466,6 +1473,26 @@ export class GameEngine {
     }
     this.sink.event({ type: 'hit', kill: killed, crit: false });
   }
+
+  /**
+   * His eyes get used to the dark (2026-12-18): in a dark room or out of every lamp's light the shadows open up, slowly
+   * (a couple of seconds), and close again fast in the light. Only the picture: the guards see what they saw before.
+   */
+  private updateDarkEyes(dt: number): void {
+    this.darkCheck -= dt;
+    if (this.darkCheck <= 0) {
+      this.darkCheck = 0.2;
+      const p = this.player.position;
+      const lux = this.arena.lightAt(p.x, p.y + 1.2, p.z);
+      this.darkTarget =
+        lux === null ? (this.mode === 'story' && !this.arena.lights.litAt(p.x, p.z) ? DARK_EYES.street : 0) : THREE.MathUtils.smoothstep(DARK_EYES.bright - lux, 0, DARK_EYES.bright - DARK_EYES.dark);
+    }
+    const rate = this.darkTarget > this.post.adapt ? DARK_EYES.adapt : DARK_EYES.recover;
+    this.post.adapt = THREE.MathUtils.damp(this.post.adapt, this.darkTarget, rate, dt);
+  }
+
+  private darkCheck = 0;
+  private darkTarget = 0;
 
   /** Thomas throws rocks (hold G to aim, let go), and runs (heard close by): the Eye's men come to look (spec 0023). */
   private updateNoise(dt: number): void {

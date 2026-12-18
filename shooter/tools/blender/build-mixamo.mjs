@@ -11,7 +11,8 @@ import { join, resolve } from 'node:path';
 /** The takedowns a thug suffers (spec 0040), the same five for every man. */
 const TAKEN = 'td_unconscious,knocked_back,knocked_stomach,dl_victim_ground,dl_victim_standing';
 const GUNMAN = 'idle,walk,run,death,hit,shoot,idle_relaxed,walk_relaxed,' + TAKEN;
-const BRAWLER = 'idle,walk,run,death,hit,punch,' + TAKEN;
+// The relaxed pair (the undertaker's, retargeted): a calm brawler isn't squared up for a fight (2026-12-18).
+const BRAWLER = 'idle,walk,run,death,hit,punch,idle_relaxed,walk_relaxed,' + TAKEN;
 
 /** out: the model file; height in metres; prop on the right hand; clips: the files to use from final/<name>/;
  * keyed: name:base:kind clips keyed over them (mixamo_keyed.py). */

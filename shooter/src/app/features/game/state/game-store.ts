@@ -32,6 +32,7 @@ export class GameStore implements GameSink {
   readonly magazineSize = signal<number>(WEAPONS[START_WEAPON].magazineSize);
   readonly ammo = signal<number>(WEAPONS[START_WEAPON].magazineSize);
   readonly reloading = signal(false);
+  readonly reloadSeconds = signal(1.3);
   readonly score = signal(0);
   readonly wave = signal(0);
   readonly enemiesRemaining = signal(0);
@@ -124,6 +125,7 @@ export class GameStore implements GameSink {
     this.magazineSize.set(s.magazineSize);
     this.ammo.set(s.ammo);
     this.reloading.set(s.reloading);
+    if (s.reloadSeconds) this.reloadSeconds.set(s.reloadSeconds);
     this.score.set(s.score);
     this.wave.set(s.wave);
     this.enemiesRemaining.set(s.enemiesRemaining);

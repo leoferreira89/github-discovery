@@ -1,10 +1,18 @@
-<div class="crosshair" aria-hidden="true" [style.--gap.px]="crosshairGap()">
-  <span class="arm top"></span>
-  <span class="arm bottom"></span>
-  <span class="arm left"></span>
-  <span class="arm right"></span>
-  <span class="dot"></span>
-</div>
+@if (store.reloading()) {
+  <!-- Reloading (2026-12-18): the crosshair gives way to a ring that fills as the rounds go in. -->
+  <svg class="reload-ring" viewBox="0 0 36 36" aria-hidden="true" [style.--reload.s]="store.reloadSeconds()">
+    <circle class="track" cx="18" cy="18" r="14" />
+    <circle class="fill" cx="18" cy="18" r="14" pathLength="100" />
+  </svg>
+} @else {
+  <div class="crosshair" aria-hidden="true" [style.--gap.px]="crosshairGap()">
+    <span class="arm top"></span>
+    <span class="arm bottom"></span>
+    <span class="arm left"></span>
+    <span class="arm right"></span>
+    <span class="dot"></span>
+  </div>
+}
 
 @for (h of [store.hitMarker()]; track h.id) {
   @if (h.id > 0) {

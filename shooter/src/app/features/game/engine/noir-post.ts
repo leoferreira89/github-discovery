@@ -20,6 +20,8 @@ const NoirShader = {
     strength: { value: 1 },
     /** Slow motion (spec 0013): VESPER's cold, dark-edged look, 0..1. */
     slowmo: { value: 0 },
+    /** Dark adaptation (2026-12-18), 0..1: his eyes get used to the dark, the shadows open up (no green, no glow). */
+    adapt: { value: 0 },
     resolution: { value: new THREE.Vector2(1, 1) },
   },
   vertexShader: /* glsl */ `
@@ -32,6 +34,7 @@ const NoirShader = {
     uniform float flicker;
     uniform float strength;
     uniform float slowmo;
+    uniform float adapt;
     uniform vec2 resolution;
     varying vec2 vUv;
 
@@ -56,8 +59,11 @@ const NoirShader = {
       col.b = texture2D(tDiffuse, vUv - shift).b;
       vec3 src = col;
       // A touch more exposure: the curve below eats the shadows.
-      col = 1.0 - exp(-col * 1.6);
-      col /= 1.0 - exp(-1.6);
+      // Used to the dark, the exposure climbs (the bright stays put: the curve saturates), and it goes a shade colder.
+      float k = 1.6 + adapt * 4.0;
+      col = 1.0 - exp(-col * k);
+      col /= 1.0 - exp(-k);
+      col = mix(col, col * vec3(0.92, 0.97, 1.06), adapt * 0.6);
 
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
       vec3 hsv = rgb2hsv(col);
@@ -117,6 +123,8 @@ export class NoirPost {
   private flicker = 0;
   /** Eased toward 1 while slow motion is on. */
   slowmo = 0;
+  /** Dark adaptation, 0..1: set by the engine, eased like an eye. */
+  adapt = 0;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -149,6 +157,7 @@ export class NoirPost {
     this.grade.uniforms['time'].value = this.time;
     this.grade.uniforms['flicker'].value = this.flicker;
     this.grade.uniforms['slowmo'].value = this.slowmo;
+    this.grade.uniforms['adapt'].value = this.adapt;
     this.composer.render(dt);
   }
 

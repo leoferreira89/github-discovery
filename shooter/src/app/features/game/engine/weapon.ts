@@ -176,6 +176,11 @@ export class Weapon {
     this.reloadTimer = this.spec.reloadTime * this.reloadScale;
   }
 
+  /** How long the reload under way takes in all (s): the HUD's ring fills over it. */
+  get reloadSeconds(): number {
+    return this.spec.reloadTime * this.reloadScale;
+  }
+
   /** Put away: an unfinished reload is lost. */
   holster(): void {
     this.reloading = false;

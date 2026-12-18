@@ -81,8 +81,11 @@ export const BACKROOM_SPOTS = {
 
 /** The five men (spec 0041 §4): two posts and three beats, each leg a clear straight line (backroom.spec.ts). */
 export const BACKROOM_GUARDS = {
-  /** At the card table, looking west, his back to the crates. */
-  table: { ...at(-6.75, -0.6), facing: Math.PI / 2 },
+  /**
+   * At the card table, watching the aisle (east-south-east), his back to the door and the west lane (2026-12-18: he
+   * used to face down the west lane, the way in, and never moved). He looks round at the door now and then (his glance, chapter1.ts).
+   */
+  table: { ...at(-6.75, -0.6), facing: -1.92 },
   /** The bench end ↔ just inside the tin shop. */
   aisle: [at(-2.7, -5.9), at(-2.6, 3.6)],
   /** The bookkeeper: his desk ↔ looking out of DC. */

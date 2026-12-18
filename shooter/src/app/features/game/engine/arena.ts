@@ -88,6 +88,11 @@ export interface Arena {
   apartment: Apartment;
   /** Lamps a bullet can put out (spec 0025), the street's and the rooms'; and whether a spot is in their light. */
   lights: LightSet;
+  /**
+   * Roughly how much light falls at (x, y, z) in the room Thomas is in (the sky light, and its lamps by distance), or
+   * null on the street. For his eyes (the grade's dark adaptation), never for the guards' eyes.
+   */
+  lightAt(x: number, y: number, z: number): number | null;
   /** The two dogs by the diner's doorway: the engine moves them, with everyone on foot to keep clear of. */
   dogs: StreetDogs;
   /**
@@ -314,6 +319,16 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const hatch = buildYardHatch(bag);
   group.add(hatch.group);
   const roomList = Object.values(rooms);
+  // Each room's own lamps, found once: what lightAt adds up.
+  const roomLamps = new Map<RoomId, (THREE.PointLight | THREE.SpotLight)[]>();
+  for (const [id, r] of [...Object.entries(rooms), ['office', office] as const]) {
+    const found: (THREE.PointLight | THREE.SpotLight)[] = [];
+    r.group.traverse((o) => {
+      if (o instanceof THREE.PointLight || o instanceof THREE.SpotLight) found.push(o);
+    });
+    roomLamps.set(id as RoomId, found);
+  }
+  const lampAt = new THREE.Vector3();
   for (const r of roomList) {
     group.add(r.group);
     for (const s of r.shootable) lights.add(s.light);
@@ -485,6 +500,19 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     },
     get activeColliders() {
       return activeColliders;
+    },
+    lightAt: (x, y, z) => {
+      if (inRoom === null) return null;
+      let sum = hemi.intensity * 0.5;
+      for (const l of roomLamps.get(inRoom) ?? []) {
+        if (!l.visible || l.intensity <= 0) continue;
+        l.getWorldPosition(lampAt);
+        const d = Math.hypot(lampAt.x - x, lampAt.y - y, lampAt.z - z);
+        // three's own falloff: inverse power, cut off smoothly at its distance.
+        const cut = l.distance > 0 ? Math.max(0, 1 - (d / l.distance) ** 4) ** 2 : 1;
+        sum += (l.intensity * cut) / Math.max(1, d) ** l.decay;
+      }
+      return sum;
     },
     roomIds: ['office', ...(Object.keys(rooms) as RoomId[])],
     warmupRoots: (room) => {

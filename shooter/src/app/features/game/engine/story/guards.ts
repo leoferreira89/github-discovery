@@ -57,6 +57,11 @@ export interface GuardSpec {
   carries?: string;
   /** Beat to walk, back and forth. */
   patrol?: readonly { x: number; z: number }[];
+  /**
+   * At his post he looks over his shoulder now and then (2026-12-18): every `every` seconds he turns to `facing` and
+   * holds it `hold` seconds (the turn itself takes a second or two), then back. A post man who never moves is a wall.
+   */
+  glance?: { facing: number; every: number; hold: number };
 }
 
 export class Guard {
@@ -788,8 +793,10 @@ export class GuardSystem {
 
   private returnToPost(g: Guard, dt: number): void {
     const e = g.enemy;
-    if (Math.hypot(g.post.x - e.position.x, g.post.z - e.position.z) > 0.6) this.walkTo(g, g.post.x, g.post.z, 1.4, dt);
-    else this.turnToward(g, g.post.facing, dt, 1.5);
+    if (Math.hypot(g.post.x - e.position.x, g.post.z - e.position.z) > 0.6) return void this.walkTo(g, g.post.x, g.post.z, 1.4, dt);
+    const gl = g.spec.glance;
+    const looking = gl && g.stateTime % gl.every > gl.every - gl.hold;
+    this.turnToward(g, looking ? gl.facing : g.post.facing, dt, 1.5);
   }
 
   /** Walks toward (x, z); true once there. */

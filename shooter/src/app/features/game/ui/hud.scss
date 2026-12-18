@@ -45,6 +45,38 @@
   }
 }
 
+.reload-ring {
+  --reload: 1.3s;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 1.5px #000);
+  circle {
+    fill: none;
+    stroke-width: 2.5;
+  }
+  .track {
+    stroke: rgb(255 255 255 / 22%);
+  }
+  .fill {
+    stroke: #fff;
+    stroke-linecap: round;
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: reload-fill var(--reload) linear forwards;
+  }
+}
+
+@keyframes reload-fill {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .hit-marker {
   position: absolute;
   top: 50%;
