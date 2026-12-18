@@ -31,7 +31,8 @@ ONLY = OPT["clips"].split(",") if "clips" in OPT else None
 PREVIEW = OPT.get("preview")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "mocap", "mixamo", "final", NAME)
-ONCE = ("death", "hit", "punch", "shoot")
+# The takedowns (spec 0040): played once, with their travel (the game lines the pair up and lets them move).
+ONCE = ("death", "hit", "punch", "shoot", "td_unconscious", "knocked_back", "knocked_stomach", "dl_victim_ground", "dl_victim_standing")
 HOLD_UMBRELLA = ("idle", "walk", "run", "cower")  # clips the umbrella goes along in
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -159,11 +160,53 @@ def breathe(act, f0):
 # =========================================================================== clips
 STRIDE = {}
 CLIP_ACTS = []
+def local_rest(a, bn):
+    b = a.data.bones[bn]
+    m = b.matrix_local if b.parent is None else b.parent.matrix_local.inverted() @ b.matrix_local
+    return m.to_quaternion()
+
+
+def onto_rig(arm, act, label):
+    """
+    A clip from another upload of this character (Mixamo rigged it again, its markers a little elsewhere): each bone's
+    keys are turned so it ends up where that upload's bone did, from our rig's own rest (q' = ours^-1 . theirs . q).
+    Bones that rest the same (within a degree) are left as they are.
+    """
+    fixes = {}
+    for b in arm.data.bones:
+        if b.name not in rig.data.bones:
+            continue
+        ours, theirs = local_rest(rig, b.name), local_rest(arm, b.name)
+        a = ours.rotation_difference(theirs).angle
+        if min(a, 2 * math.pi - a) > math.radians(1):
+            fixes[b.name] = ours.inverted() @ theirs
+    if not fixes:
+        return
+    by = {}
+    for fc in fcurves(act):
+        if fc.data_path.endswith("rotation_quaternion"):
+            by.setdefault(fc.data_path.split('"')[1], [None] * 4)[fc.array_index] = fc
+    for bn, fix in fixes.items():
+        quad = by.get(bn)
+        if not quad or None in quad:
+            continue
+        for i in range(len(quad[0].keyframe_points)):
+            q = Quaternion([fc.keyframe_points[i].co.y for fc in quad])
+            q2 = fix @ q
+            for j, fc in enumerate(quad):
+                fc.keyframe_points[i].co.y = q2[j]
+        for fc in quad:
+            fc.update()
+    worst = max(min(f.angle, 2 * math.pi - f.angle) for f in fixes.values())
+    print(f"REST {label}: another upload, {len(fixes)} bones turned onto our rig (most {math.degrees(worst):.0f} deg)")
+
+
 for name in names:
     arm, new = import_fbx(os.path.join(SRC, name + ".fbx"))
     act = arm.animation_data.action
     act.use_fake_user = True
     act.name = name
+    onto_rig(arm, act, name)
     for o in new["objects"]:
         bpy.data.objects.remove(o, do_unlink=True)
     for c in ("meshes", "materials", "images", "armatures"):

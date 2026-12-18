@@ -32,7 +32,8 @@ const BOUNDARY_LINES = [
 ];
 const MORELLI_VO = (line: string) => streetVoice('morelli', line);
 /** Bare hands (spec 0023): reach (m), damage, seconds between punches and until one lands, how far it's heard. */
-const PUNCH = { reach: 1.7, damage: 30, cooldown: 0.6, lands: 0.17, heard: 8 };
+/** `toDown`: plain punches it takes to put any man down (each takes that share of his full health). */
+const PUNCH = { reach: 1.7, toDown: 6, cooldown: 0.6, lands: 0.17, heard: 8 };
 /** How far a guard hears Thomas whistle, and run (m). */
 /** How far a shot-out lamp's pop carries (m). */
 const LAMP_HEARD = 12;
@@ -1214,7 +1215,7 @@ export class GameEngine {
     const { dx, dy } = this.input.consumeMouse();
     this.tps.rotate(dx, dy);
     // Bare-handed, he doesn't aim (spec 0023).
-    const aiming = this.input.aiming && !this.unarmed && !this.player.climbing;
+    const aiming = this.input.aiming && !this.unarmed && !this.player.climbing && !this.player.rising;
 
     this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
     this.tps.update(dt, this.player.position, aiming, this.arena.activeColliders);
@@ -1310,7 +1311,7 @@ export class GameEngine {
   /** Switching (1–4 guns, 5 bare hands, wheel), reloading and the trigger, for the gun in hand (spec 0008). */
   private updateGun(dt: number): void {
     this.peaceSaid = Math.max(0, this.peaceSaid - dt);
-    if (this.player.climbing) return; // both hands on the ladder
+    if (this.player.climbing || this.player.rising) return; // both hands on the ladder, or in a takedown
     const firing = this.input.firing;
     const slot = this.input.consumeWeaponSelect();
     const cycle = this.input.consumeWeaponCycle();
@@ -1429,7 +1430,8 @@ export class GameEngine {
     }
     // Harder on a man who didn't see it coming.
     const unaware = this.story?.guards.find(target)?.unaware ?? false;
-    const dmg = PUNCH.damage * this.player.progress.damageMult * (unaware ? 2 : 1) * (this.inventory.knuckles ? KNUCKLES_MULT : 1);
+    // A hair over a sixth, so six do it exactly (not five and a rounding error).
+    const dmg = ((target.stats.health / PUNCH.toDown) * 1.001) * this.player.progress.damageMult * (unaware ? 2 : 1) * (this.inventory.knuckles ? KNUCKLES_MULT : 1);
     const at = target.position;
     this.sounds.playAt(pick(SFX.punch), at.x, at.z, 0.9, 30);
     target.model.flinch?.();

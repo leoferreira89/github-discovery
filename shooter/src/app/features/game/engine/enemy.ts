@@ -117,6 +117,18 @@ export class Enemy {
     this.model.root.rotation.y = this.facing;
   }
 
+  /**
+   * Dead to a takedown (spec 0040): turned to `facing` where he stands, he plays `clip` after `wait` seconds; his body
+   * ends at (bodyX, bodyZ) (the clip carries him there), which is where he'll be found.
+   */
+  fallTo(clip: string, facing: number, wait: number, bodyX: number, bodyZ: number): void {
+    this.facing = facing;
+    this.model.root.position.copy(this.position);
+    this.model.root.rotation.y = facing;
+    this.model.fall?.(clip, wait);
+    if (this.model.fall) this.position.set(bodyX, this.position.y, bodyZ);
+  }
+
   /** Removes the capsule so the body no longer blocks anyone. */
   releaseCharacter(): void {
     this.character?.dispose();

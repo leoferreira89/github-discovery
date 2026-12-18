@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Aabb, damp, groundHeightAt, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
-import { animateLegs, Humanoid, Motion } from './humanoid';
+import { animateLegs, Humanoid, Motion, MotionState } from './humanoid';
 import { InputController } from './input';
 import { PLAYER_START, streetFloorY } from './map/layout';
 import type { Character } from './physics';
@@ -9,6 +9,9 @@ import { Progression } from './progression';
 import { buildThomas } from './thomas';
 
 const P = CONFIG.player;
+
+/** Seconds a scripted clip (a takedown) takes to slide him into place. */
+const RISE_SLIDE = 0.25;
 
 export class Player {
   readonly model: Humanoid;
@@ -39,8 +42,23 @@ export class Player {
   private character: Character | null = null;
   /** On a ladder: W climbs, S goes down (off at the foot), jump lets go; `onTop` fires at the top. */
   private ladder: { x: number; z: number; facing: number; top: number; onTop: () => void } | null = null;
-  /** Getting up off the bed (spec 0037): where, which way, seconds left, and how far forward he ends up. */
-  private rise: { x: number; z: number; facing: number; left: number; forward: number } | null = null;
+  /**
+   * A clip played once with no input (getting up off the bed, spec 0037; a takedown, spec 0040): slid from `from` to
+   * (x, z) and turned to `facing` first, he stands `wait` seconds, plays `state` for `seconds`, then is moved to `end`,
+   * where the clip's travel left him. `t` counts up from 0.
+   */
+  private rise: {
+    state: MotionState;
+    from: { x: number; z: number; facing: number };
+    x: number;
+    y: number;
+    z: number;
+    facing: number;
+    wait: number;
+    seconds: number;
+    end: { x: number; z: number };
+    t: number;
+  } | null = null;
 
   constructor(scene: THREE.Scene) {
     this.model = buildThomas();
@@ -315,11 +333,26 @@ export class Player {
    */
   standUp(x: number, z: number, facing: number, seconds: number, forward: number): void {
     this.teleport(x, z);
-    this.rise = { x, z, facing, left: seconds, forward };
+    const end = { x: x - Math.sin(facing) * forward, z: z - Math.cos(facing) * forward };
+    this.rise = { state: 'stand_up', from: { x, z, facing }, x, y: 0, z, facing, wait: 0, seconds, end, t: 0 };
     this.facing = facing;
     this.crouching = false;
     this.moving = false;
     this.syncModel();
+  }
+
+  /**
+   * A takedown (spec 0040): from where he stands he's slid to (x, z) and turned to `facing`, waits `wait` seconds, then
+   * plays `state` (`seconds` long, no input) and ends at `end`.
+   */
+  takedown(state: MotionState, x: number, z: number, facing: number, wait: number, seconds: number, end: { x: number; z: number }): void {
+    this.ladder = null;
+    this.diving = null;
+    this.crouching = false;
+    this.moving = false;
+    this.velocityY = 0;
+    const from = { x: this.position.x, z: this.position.z, facing: this.facing };
+    this.rise = { state, from, x, y: streetFloorY(x, z), z, facing, wait, seconds, end, t: 0 };
   }
 
   private updateRise(dt: number, input: InputController): void {
@@ -327,16 +360,20 @@ export class Player {
     input.consumeDive();
     input.consumeCrouch();
     input.consumeJump();
-    r.left -= dt;
-    this.position.set(r.x, 0, r.z);
-    this.facing = r.facing;
-    this.motion.state = r.left > 0 ? 'stand_up' : 'idle';
+    r.t += dt;
+    // Into place over the first moment (a takedown's line-up; the bed's edge is where he already is).
+    const k = Math.min(1, r.t / RISE_SLIDE);
+    const turn = Math.atan2(Math.sin(r.facing - r.from.facing), Math.cos(r.facing - r.from.facing));
+    this.position.set(r.from.x + (r.x - r.from.x) * k, r.y, r.from.z + (r.z - r.from.z) * k);
+    this.facing = r.from.facing + turn * k;
+    const playing = r.t >= r.wait && r.t < r.wait + r.seconds;
+    this.motion.state = playing ? r.state : 'idle';
     this.motion.speed = 0;
     this.model.animate?.(dt, this.motion);
-    if (r.left <= 0) {
-      // On his feet: the root goes where the clip left him (the idle cross-fades in from there).
+    if (r.t >= r.wait + r.seconds) {
+      // Done: the root goes where the clip left him (the idle cross-fades in from there).
       this.rise = null;
-      this.position.set(r.x - Math.sin(r.facing) * r.forward, 0, r.z - Math.cos(r.facing) * r.forward);
+      this.position.set(r.end.x, r.y, r.end.z);
     }
     this.character?.teleport(this.position.x, this.position.y, this.position.z);
     this.syncModel();

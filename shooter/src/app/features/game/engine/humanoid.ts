@@ -24,6 +24,11 @@ export type MotionState =
   | 'climb'
   /** Getting up off the edge of the bed (spec 0037): played once, the opening. */
   | 'stand_up'
+  /** The takedowns (spec 0040): played once, each with its own fall on the thug (story/takedowns.ts). */
+  | 'takedown_1'
+  | 'takedown_2'
+  | 'takedown_3'
+  | 'takedown_4'
   | 'death';
 
 export interface Motion {
@@ -66,6 +71,8 @@ export interface Humanoid {
   attack?: () => void;
   /** Plays a flinch from being hit on top of whatever the body is doing (thugs). */
   flinch?: () => void;
+  /** Dead to a takedown (thugs, spec 0040): his death is this clip instead, after `wait` seconds standing. */
+  fall?: (clip: string, wait: number) => void;
   /** A gunman's gun out (in his hands) or put away, arms hanging (spec 0024). */
   setArmed?: (armed: boolean) => void;
   dispose(): void;

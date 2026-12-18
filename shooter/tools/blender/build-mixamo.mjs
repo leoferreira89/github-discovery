@@ -8,8 +8,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const GUNMAN = 'idle,walk,run,death,hit,shoot,idle_relaxed,walk_relaxed';
-const BRAWLER = 'idle,walk,run,death,hit,punch';
+/** The takedowns a thug suffers (spec 0040), the same five for every man. */
+const TAKEN = 'td_unconscious,knocked_back,knocked_stomach,dl_victim_ground,dl_victim_standing';
+const GUNMAN = 'idle,walk,run,death,hit,shoot,idle_relaxed,walk_relaxed,' + TAKEN;
+const BRAWLER = 'idle,walk,run,death,hit,punch,' + TAKEN;
 
 /** out: the model file; height in metres; prop on the right hand; clips: the files to use from final/<name>/;
  * keyed: name:base:kind clips keyed over them (mixamo_keyed.py). */

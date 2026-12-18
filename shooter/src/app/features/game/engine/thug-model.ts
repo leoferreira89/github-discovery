@@ -161,7 +161,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       a.blendMode = THREE.AdditiveAnimationBlendMode;
       a.setLoop(THREE.LoopOnce, 1);
       if (name === 'relaxed') a.clampWhenFinished = true; // a hold: its weight blends it in and out
-    } else if (name === 'death') {
+    } else if (name === 'death' || name === fallClip) {
       a.setLoop(THREE.LoopOnce, 1);
       a.clampWhenFinished = true;
     } else {
@@ -169,8 +169,8 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     }
     return a;
   };
-  const base = new Map<MotionState, THREE.AnimationAction | undefined>();
-  const baseAction = (s: MotionState) => {
+  const base = new Map<string, THREE.AnimationAction | undefined>();
+  const baseAction = (s: string) => {
     if (!base.has(s)) base.set(s, action(s));
     return base.get(s);
   };
@@ -203,13 +203,31 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
         }
       : undefined;
 
+  /** A takedown's fall (spec 0040), played for his death after a wait (standing) so the blow lands with it. */
+  let fallClip: string | undefined;
+  let fallWait = 0;
+  h.fall = (clip: string, wait: number) => {
+    if (!thug.clips.has(clip)) return; // an older build: the plain death
+    fallClip = clip;
+    fallWait = wait;
+    // The fall carries him past the sphere he's culled by (up to 4 m): the body is drawn wherever it lands.
+    model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+    });
+  };
+
   let current: THREE.AnimationAction | undefined;
   /** Time the mixer skipped while far off or out of view (spec 0035 #4): run on the next frame it animates. */
   let pending = 0;
   let state: MotionState | undefined;
   let playingCalm = false;
   const strideOf = (clip: string, s: 'walk' | 'run') => thug.strides[clip] ?? thug.stride[s];
-  h.animate = (dt: number, m: Motion) => {
+  h.animate = (dt: number, motion: Motion) => {
+    let m = motion;
+    if (m.state === 'death' && fallClip) {
+      fallWait -= dt;
+      m = { state: fallWait > 0 ? 'idle' : (fallClip as MotionState), speed: 0 };
+    }
     if (relaxed && relaxed.weight !== relaxedTarget) {
       const step = dt / DRAW_TIME;
       relaxed.setEffectiveWeight(relaxedTarget > relaxed.weight ? Math.min(1, relaxed.weight + step) : Math.max(0, relaxed.weight - step));
@@ -240,7 +258,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       current.timeScale = 1;
     }
     pending += dt;
-    if (!characterView.animates(model, model.id) && m.state !== 'death') return;
+    if (!characterView.animates(model, model.id) && motion.state !== 'death') return;
     mixer.update(pending);
     pending = 0;
   };

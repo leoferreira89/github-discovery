@@ -34,6 +34,7 @@ import type { WeaponId } from '../weapon';
 import { pick, SFX } from '../sfx';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
 import { subdueOutcome } from './perception';
+import { choreograph, TAKEDOWNS } from './takedowns';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
 
 type ThomasLine = keyof typeof THOMAS;
@@ -142,6 +143,8 @@ const GUNSHOTS = SFX.gunshot;
 const TOMMY = SFX.tommy;
 const PUNCHES = SFX.punch;
 const THUDS = SFX.thud;
+/** Seconds from a takedown's blow until the body is down (spec 0040: the falls take about this long). */
+const TAKEDOWN_LANDS = 1.2;
 const DOORS = SFX.door;
 
 /** The clues that go on the case notes (the chapter's "clues found"). */
@@ -877,19 +880,27 @@ export class Chapter1 {
 
   /** [F] pressed. */
   takedown(): void {
+    if (this.host.player.rising) return;
     const g = this.guards.tryTakedown();
     if (!g) return;
     this.takedowns++;
     this.kills++;
     this.rollLoot(g, true);
     this.host.addXp(this.host.killXp(g.enemy, true));
-    this.host.sounds.play(pick(PUNCHES), 0.8);
-    setTimeout(() => this.host.sounds.play(pick(THUDS), 0.7), 380);
-    const at = g.enemy.position;
-    setTimeout(() => this.host.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.8), 650);
-    setTimeout(() => this.host.effects.bloodPool(at), 900); // spec 0014
-    this.host.emit({ type: 'hit', kill: true });
-    if (g.spec.carries) setTimeout(() => this.thought('pocket'), 1100);
+    // One of the four, at random, each with its own fall on him (spec 0040): lined up so the blow lands.
+    const p = this.host.player.position;
+    const e = g.enemy;
+    const c = choreograph(1 + Math.floor(Math.random() * TAKEDOWNS.length), p.x, p.z, e.position.x, e.position.z, Math.random());
+    this.host.player.takedown(`takedown_${c.takedown.n}`, c.x, c.z, c.facing, c.thomasWait, c.takedown.seconds, c.thomasEnd);
+    e.fallTo(c.fall, c.thugFacing, c.thugWait, c.body.x, c.body.z);
+    const hit = c.impactAt * 1000;
+    setTimeout(() => this.host.sounds.play(pick(PUNCHES), 0.8), hit);
+    setTimeout(() => this.host.sounds.play(pick(THUDS), 0.7), hit + 120);
+    const at = e.position;
+    setTimeout(() => this.host.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.8), hit + TAKEDOWN_LANDS * 1000);
+    setTimeout(() => this.host.effects.bloodPool(at), hit + TAKEDOWN_LANDS * 1000 + 300); // spec 0014
+    setTimeout(() => this.host.emit({ type: 'hit', kill: true }), hit);
+    if (g.spec.carries) setTimeout(() => this.thought('pocket'), (c.thomasWait + c.takedown.seconds) * 1000);
   }
 
   /** Thomas fired a shot. */
