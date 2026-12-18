@@ -58,6 +58,14 @@ export const BAR_SPOTS = {
   cards: at(CARD_TABLE.x + 0.1, CARD_TABLE.z + 1.05),
 } as const;
 
+/** The barman's side of the counter (world coordinates): between the counter's back and the east wall, its length. */
+export const BEHIND_BAR = {
+  x0: BAR_ORIGIN.x + COUNTER_X + 0.8,
+  x1: BAR_ORIGIN.x + W / 2,
+  z0: BAR_ORIGIN.z + COUNTER_Z0,
+  z1: BAR_ORIGIN.z + COUNTER_Z1,
+} as const;
+
 /** Who's in tonight (the pedestrians' models): where, which way they face (three.js yaw), and what they're doing. */
 /** The bar's small sounds, by name (the engine maps them to files): `sfx` on an act is [cue, seconds into it]. */
 export type BarCue = 'clink' | 'cough' | 'laugh' | 'cards' | 'chips' | 'register' | 'wipe' | 'hiccup' | 'knock' | 'coins';

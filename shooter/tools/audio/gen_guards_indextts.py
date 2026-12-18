@@ -3,7 +3,7 @@ that fits the moment it is played in (story/guards.ts, chapter1.ts), in each gua
 thug_guard<n>.wav for the quiet lines, thug_guard<n>_shout.wav for the shouted ones).
 
 Takes go to ai_audio/takes/guards_index/guard<n>/<slug>_<k>.wav; pick_guards.py (venv_voice: Whisper) keeps the
-best take of each and writes public/audio/vo/vo_guard<n>_<slug>.ogg.
+best take of each and writes public/audio/vo/vo_guard<n>_<slug>.ogg; then tighten_pierce.py fixes the "..., Pierce" lines.
 
     cd C:\\Users\\leo-msi-a16\\ai_audio\\index-tts
     .venv\\Scripts\\python.exe -I <shooter>\\tools\\audio\\gen_guards_indextts.py [--only guard1] [--lines slug,slug]
@@ -52,7 +52,8 @@ KIND = {
 }
 
 # The lines the game plays (guards.ts and chapter1.ts), their kind, and how to spell them for the voice if the game's
-# text reads wrong to it. The file is named from
+# text reads wrong to it. The comma before a closing "Pierce" is left out of the spoken text: it makes the voice
+# stop dead before the name. The file is named from
 # the line's game text (its slug), so "Huh?" and chapter1's 'huh' share vo_guard<n>_huh.ogg.
 LINES = [
     ("What was that?", "suspicious"),
@@ -70,17 +71,17 @@ LINES = [
     ("Get him!", "spotted"),
     ("Where'd he go?", "lost"),
     ("I'm hit!", "hurt"),
-    ("Hart's not in, Pierce. Hasn't been all week.", "warn"),
+    ("Hart's not in, Pierce. Hasn't been all week.", "warn", "Hart's not in Pierce. Hasn't been all week."),
     ("Go home. It's late.", "warn"),
     ("Nice night for a walk. Somewhere else.", "warn"),
     ("Rooms are all taken tonight, detective.", "warn"),
-    ("The Riverside's no place for you, Pierce.", "warn"),
+    ("The Riverside's no place for you, Pierce.", "warn", "The Riverside's no place for you Pierce."),
     ("Keep walking.", "warn"),
-    ("Bar's next door, Pierce.", "warn", "Barr's next door. Pierce."),
+    ("Bar's next door, Pierce.", "warn", "Bar's next door Pierce."),
     ("This door's taken.", "warn"),
     ("Move along.", "warn"),
     ("Pawn's closed. Everything's closed.", "warn"),
-    ("You're a long way from your desk, Pierce.", "warn"),
+    ("You're a long way from your desk, Pierce.", "warn", "You're a long way from your desk Pierce."),
     ("Nothing down there but the river.", "warn"),
 ]
 # Only these men shout these (chapter1's AMBUSH_BARKS, gen_guard_barks.py's casts).

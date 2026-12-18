@@ -93,7 +93,7 @@ export const ROOM_DOORS: Record<RoomId, { arrive: Spot; out: Spot }> = {
 /** How each room sounds from inside: the rain, the city, the bar's music and talk (the sound beds' levels). */
 export const ROOM_SOUND: Record<RoomId, { rain: number; city: number; bar: number }> = {
   office: { rain: 0.12, city: 0.05, bar: 0 },
-  bar: { rain: 0.06, city: 0.03, bar: 0.9 },
+  bar: { rain: 0.06, city: 0.03, bar: 0.4 }, // the room tone (bar_murmur.ogg, -24 LUFS) at about -32, under a shot
   backroom: { rain: 0.07, city: 0.02, bar: 0 },
   flat: { rain: 0.16, city: 0.06, bar: 0 },
   tunnel: { rain: 0.03, city: 0, bar: 0 },

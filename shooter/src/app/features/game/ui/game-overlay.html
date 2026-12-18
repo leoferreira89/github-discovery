@@ -3,7 +3,7 @@
   <app-case-file
     (spendAttribute)="spendAttribute.emit($event)"
     (spendSkill)="spendSkill.emit($event)"
-    (closed)="store.caseFileOpen.set(false)"
+    (closed)="closeCaseFile(false)"
   />
 } @else if (status === 'paused' && resumePrompt()) {
   <button type="button" class="resume" (click)="playRequested.emit()">Click to resume</button>
@@ -34,7 +34,7 @@
           <span>{{ status === 'paused' ? 'Resume' : store.mode() === 'story' ? 'Try again' : 'Play again' }}</span>
         </button>
         @if (status === 'paused' && store.progress()) {
-          <button type="button" class="item" (click)="store.caseFileOpen.set(true)">
+          <button type="button" class="item" (click)="store.caseFileFromPlay.set(false); store.caseFileOpen.set(true)">
             <span>Case file</span>
             @if (pointsToSpend()) {
               <small class="pts">{{ pointsToSpend() }} points</small>

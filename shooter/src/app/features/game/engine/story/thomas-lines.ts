@@ -26,7 +26,7 @@ export const THOMAS = {
   mirror: 'Three scratches on my neck. Fresh. The kind fingernails make.',
   gun: "The thirty-eight. Clean, oiled, the clip full. Whatever happened tonight, it didn't happen with this.",
   coat: "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out.",
-  machineHeard: "I don't know her voice. She knows my number.",
+  machineHeard: "I don't know her voice. She knows my number. And somebody took the phone out of her hand.",
   phoneHart: "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart.",
   // The TV bulletin (spec 0037, the user's decision of 2026-12-17): after it, one or the other; tvDecide once both
   // the bulletin and the photograph are seen.
@@ -62,7 +62,7 @@ export const THOMAS = {
   cash: "Forty dollars of the Eye's. Call it a retainer.",
   flatIn: 'Nobody home. The lamp is on, and the kettle is still warm.',
   intruder: 'One of the Eye\'s men, in our office. He went for Hart\'s door and it held. Hart leaves a spare with the barman at the Last Call.',
-  hartsRoomIn: 'Three nights of cigars. He\'s been sleeping in here, on the case.',
+  hartsRoomIn: 'Three nights of cigars. He\'d been sleeping in here, on the case.',
   hartsDrawer: 'His spare rounds, and forty dollars. Hart\'s rainy-day money. It\'s raining.',
   shaftIn: 'Four floors of nothing under a scaffold plank. Don\'t look down. Somebody walked this tonight, in work boots.',
   flat2In: 'Two B. Nobody home here either. Just his boot prints, going to the door.',

@@ -13,6 +13,7 @@ import {
   PLAYER_START,
   PROPS,
   propBox,
+  QUAY_X,
   RIVER_ROAD_HALF,
   SIDE_STREET,
   SPAWN_POINTS,
@@ -115,13 +116,13 @@ describe('Delancey Street layout (spec 0004)', () => {
     for (let z = AVENUE.walkZ[0]; z < -30; z += 0.5) expect(tall({ x: AVENUE.x - AVENUE.half - AVENUE.walk + 0.1, z })).toBe(true);
   });
 
-  it('walls in the river road out to the warehouse (spec 0011)', () => {
-    for (let x = END + 2; x < 118; x += 1) {
+  it('walls in the river road out to the quay (spec 0011)', () => {
+    for (let x = END + 2; x < QUAY_X - 1; x += 1) {
       expect(tall({ x, z: RIVER_ROAD_HALF + 0.5 })).toBe(true);
       expect(tall({ x, z: -RIVER_ROAD_HALF - 0.5 })).toBe(true);
       expect(inside({ x, z: 0 }, 0.5)).toBe(false);
     }
-    expect(tall({ x: 125, z: 0 })).toBe(true);
+    expect(tall({ x: QUAY_X + 0.5, z: 0 })).toBe(true);
   });
 
   it('fences the yard off the street but for its open gate (spec 0011)', () => {

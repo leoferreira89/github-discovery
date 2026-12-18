@@ -9,9 +9,9 @@ import { NoirPost } from './noir-post';
 import { InteractHighlight } from './interact-highlight';
 import { characterView } from './character-lod';
 import { graphicsPreset, onGraphicsChange, pixelRatio, setGpuName } from './graphics';
-import { BAR_SFX, BAR_SFX_LEVEL, BEDS, pick, SFX, DOG_BARK, DOG_BARK_LEVEL, STREET, STREET_LEVEL } from './sfx';
+import { BAR_SFX, BAR_SFX_LEVEL, BEDS, EFFORT_LEVEL, pick, SFX, DOG_BARK, DOG_BARK_LEVEL, STREET, STREET_LEVEL } from './sfx';
 import { SoundBank } from './sound-bank';
-import { RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
+import { DELANCEY_WEST, RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
 import { LADDER_CLIMB } from './map/fire-ladder';
 import { BAR_PEOPLE, BAR_SPOTS, RoomPerson } from './map/rooms/bar';
 import { HOTEL_PEOPLE } from './map/rooms/hotel';
@@ -339,6 +339,19 @@ export class GameEngine {
     }
     this.sounds.resume();
     this.input.requestLock();
+  }
+
+  /**
+   * Dev map select (title screen): a new story game with no prologue, straight into `map` ('street' = Delancey's west
+   * end, 'apartment' = the usual opening). Past the apartment he has its things: washed, coat on, the .38.
+   */
+  devStart(map: RoomId | 'street'): void {
+    this.warmUp();
+    this.play('story');
+    if (map === 'apartment' || !this.story) return;
+    this.story.devSkipHome();
+    if (map === 'street') this.setRoom(null, DELANCEY_WEST);
+    else this.setRoom(map);
   }
 
   /** The story's prologue: painted panels and narration, shown by the UI before the street (spec 0011). */
@@ -997,7 +1010,7 @@ export class GameEngine {
     return !this.indoors && this.sounds.available(STREET.wetStep[0]) === true;
   }
 
-  /** Footsteps, the jump and the landing, the dive (spec 0012). */
+  /** Footsteps, the jump and the landing, the dive (spec 0012; the efforts and the dive's whoosh remade 2026-12-17). */
   private updateFoley(dt: number): void {
     const pl = this.player;
     const p = pl.position;
@@ -1026,7 +1039,8 @@ export class GameEngine {
     if (!ground) this.airTime += dt;
     if (this.wasOnGround && !ground && pl.diving === null) {
       this.sounds.play(pick(SFX.jump), 0.3, 0, 0.06, undefined, undefined, 'foley');
-      if (Math.random() < 0.4) this.sounds.play(pick(SFX.thomasEffort), 0.45, 0, 0.03, 'thomas-body', undefined, 'sfx');
+      // Now and then a breath as he pushes off, under the guns (EFFORT_LEVEL).
+      if (Math.random() < 0.35) this.sounds.play(pick(SFX.thomasEffort), EFFORT_LEVEL.jump, 0, 0.04, 'thomas-body', undefined, 'sfx');
     }
     if (!this.wasOnGround && ground) {
       if (this.airTime > 0.25) {
@@ -1037,8 +1051,8 @@ export class GameEngine {
     }
     const diving = pl.diving !== null;
     if (diving && !this.wasDiving) {
-      this.sounds.play(pick(SFX.whoosh), 0.35, 0, 0.08, undefined, undefined, 'foley');
-      this.sounds.play(pick(SFX.thomasEffort), 0.5, 0, 0.03, 'thomas-body', undefined, 'sfx');
+      this.sounds.play(pick(SFX.diveWhoosh), EFFORT_LEVEL.diveWhoosh, 0, 0.08, undefined, undefined, 'foley');
+      if (Math.random() < 0.7) this.sounds.play(pick(SFX.thomasEffort), EFFORT_LEVEL.dive, 0, 0.04, 'thomas-body', undefined, 'sfx');
     }
     if (!diving && this.wasDiving) this.sounds.play(pick(SFX.bodyFall), 0.3, 0, 0.08, undefined, undefined, 'foley');
     this.wasDiving = diving;
@@ -1693,10 +1707,10 @@ export class GameEngine {
     this.sink.event({ type: 'damaged', amount });
     // Thomas's own voice: a grunt when hit (not on every pellet), and his last breath.
     if (!this.player.alive) {
-      this.sounds.play(SFX.thomasDeath[0], 0.8, 0, 0, 'thomas-body', undefined, 'sfx');
+      this.sounds.play(SFX.thomasDeath[0], EFFORT_LEVEL.death, 0, 0, 'thomas-body', undefined, 'sfx');
     } else if (this.painCooldown <= 0) {
       this.painCooldown = 0.7;
-      this.sounds.play(pick(SFX.thomasPain), 0.65, 0, 0.03, 'thomas-body', undefined, 'sfx');
+      this.sounds.play(pick(SFX.thomasPain), EFFORT_LEVEL.pain, 0, 0.04, 'thomas-body', undefined, 'sfx');
     }
   }
 }

@@ -58,7 +58,7 @@ THOMAS = {
     "gun": "The thirty-eight. Clean, oiled, the clip full. Whatever happened tonight, it didn't happen with this.",
     "coat": "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out.",
     "transfer": "A bus transfer. Linden Avenue. I've never been up the hill in my life.",
-    "machineHeard": "I don't know her voice. She knows my number.",
+    "machineHeard": "I don't know her voice. She knows my number. And somebody took the phone out of her hand.",
     "phoneHart": "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart.",
     "doorBlood": "Not like this.",
     "doorGun": "Not without the thirty-eight.",

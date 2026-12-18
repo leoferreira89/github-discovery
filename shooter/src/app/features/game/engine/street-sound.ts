@@ -8,7 +8,7 @@
 import { CRUISE, type CarEvent, type MovingCar } from './map/traffic';
 import { BUILDINGS, FENCES, FRONT, SUBWAY, YARD_X } from './map/layout';
 import { STORY_SPOTS } from './map/story-dressing';
-import { JUKE_SONGS, pick, STREET, STREET_LEVEL as L, STREET_LOOPS } from './sfx';
+import { BEDS, JUKE_SONGS, pick, STREET, STREET_LEVEL as L, STREET_LOOPS } from './sfx';
 import type { Emitter, SoundBank } from './sound-bank';
 
 interface Pt {
@@ -239,7 +239,7 @@ export class StreetSoundscape {
     const car = (i: number) => s.emitter(`car${i}`, STREET_LOOPS.carHiss, L.carHiss);
     return {
       jazz: spot(s.emitter('jazz', songs[0], { ...L.jazz, bus: 'music', playlist: songs, filter: { type: 'lowpass', freq: 900 } }), JAZZ),
-      bar: spot(s.emitter('barMurmur', 'audio/amb/bar_murmur.wav', L.bar), bar),
+      bar: spot(s.emitter('barMurmur', BEDS.bar, L.bar), bar),
       neon: s.emitter('neon', STREET_LOOPS.neon, L.neon),
       sizzle: spot(s.emitter('sizzle', STREET_LOOPS.sizzle, L.sizzle), sal),
       subway: spot(s.emitter('subway', STREET_LOOPS.subway, { ...L.subway, filter: { type: 'lowpass', freq: 1200 } }), SUBWAY_AT),

@@ -182,10 +182,10 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
 
   // Road surface, curbs, puddles, manholes and drains (spec 0009).
-  const { envMap } = createRoad(group, bag, renderer, { length: STREET_LEN, sidewalkY: SIDEWALK_Y, halfLen: HALF_LEN, southGap: sideGap });
+  const { envMap, roadMat } = createRoad(group, bag, renderer, { length: STREET_LEN, sidewalkY: SIDEWALK_Y, halfLen: HALF_LEN, southGap: sideGap });
   // The avenue across the open west end, and its bridge (spec 0018).
-  buildAvenue(group, bag, { asphalt: groundMat, walk: walkMat, chainLink: bag.track(chainLinkTexture()), sidewalkY: SIDEWALK_Y });
-  buildSideStreet(group, bag, { asphalt: groundMat, walk: walkMat, sidewalkY: SIDEWALK_Y });
+  buildAvenue(group, bag, { asphalt: groundMat, road: roadMat, walk: walkMat, chainLink: bag.track(chainLinkTexture()), sidewalkY: SIDEWALK_Y });
+  buildSideStreet(group, bag, { asphalt: groundMat, road: roadMat, walk: walkMat, sidewalkY: SIDEWALK_Y });
   const subway = buildSubwayEntrance(group, bag, envMap);
 
   // ---------------------------------------------------------------- buildings, fences, lamps, props
@@ -217,7 +217,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     }
   }
 
-  addStoryDressing(group, bag, link);
+  addStoryDressing(group, bag, link, roadMat);
   const dogs = addStreetDogs(group, bag, SIDEWALK_Y);
   const fireLadder = new FireLadder(bag);
   group.add(fireLadder.group);

@@ -74,6 +74,8 @@ export class GameStore implements GameSink {
   readonly xpToast = signal({ id: 0, amount: 0, levels: 0 });
   /** The case file is open over the pause screen. */
   readonly caseFileOpen = signal(false);
+  /** It was opened from play (Tab), not from the pause screen: closing it goes back to play. */
+  readonly caseFileFromPlay = signal(false);
   /** Spec 0016: spare rounds for the gun in hand (null = never runs out), cash, medkits, and a body's open pockets. */
   readonly reserve = signal<number | null>(null);
   readonly money = signal(0);
@@ -182,6 +184,7 @@ export class GameStore implements GameSink {
         this.xpToast.update((t) => ({ id: t.id + 1, amount: e.amount, levels: e.levels }));
         break;
       case 'case-file':
+        this.caseFileFromPlay.set(true);
         this.caseFileOpen.set(true);
         break;
       case 'loot':

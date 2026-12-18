@@ -299,13 +299,34 @@ export const BUILDINGS: readonly BuildingDef[] = [
   ...rowBuildings(NORTH, -1),
   ...rowBuildings(SOUTH, 1),
   ...SIDE_BUILDINGS,
-  // Backdrop buildings across the street beyond the east barricade, either side of the river road (spec 0011), which
-  // ends at a warehouse on the river.
-  { minX: 100, maxX: 114, minZ: -FRONT, maxZ: -RIVER_ROAD_HALF - 0.9, floors: 6, style: 'brownBrick' },
-  { minX: 100, maxX: 114, minZ: RIVER_ROAD_HALF + 0.9, maxZ: FRONT, floors: 5, style: 'darkBrick' },
-  { minX: 120, maxX: 136, minZ: -16, maxZ: 16, floors: 3, style: 'darkBrick' },
   ...AVENUE_BUILDINGS,
 ];
+
+/** Where the river road ends, east of the street (spec 0011): the quay's edge, the river beyond it. */
+export const QUAY_X = 174;
+
+/**
+ * Beyond the east barricade (spec 0011, rebuilt 2026-12-18): the river road runs on between two solid rows, as deep as
+ * Delancey's own, out to the quay; the last block on the north side is a warehouse on the water. Unreachable (the
+ * river gate's walls line the road), so backdrop: no collision, no shadows.
+ */
+const EAST_END: BuildingDef[] = (() => {
+  const out: BuildingDef[] = [];
+  const near = RIVER_ROAD_HALF + 0.9;
+  const rows: [side: -1 | 1, blocks: [x1: number, floors: number, style: FacadeStyle, tower?: boolean][]][] = [
+    [-1, [[112, 6, 'brownBrick', true], [126, 4, 'redBrick'], [141, 7, 'stone'], [154, 5, 'darkBrick', true], [QUAY_X - 2, 3, 'darkBrick']]],
+    [1, [[110, 5, 'darkBrick'], [127, 6, 'stone', true], [139, 4, 'brownBrick'], [157, 6, 'redBrick'], [QUAY_X - 2, 4, 'stone']]],
+  ];
+  for (const [side, blocks] of rows) {
+    let x0 = 96;
+    for (const [x1, floors, style, tower] of blocks) {
+      const zs = [side * near, side * BACK];
+      out.push({ minX: x0, maxX: x1, minZ: Math.min(...zs), maxZ: Math.max(...zs), floors, style, waterTower: tower });
+      x0 = x1;
+    }
+  }
+  return out;
+})();
 
 /** How deep the back rows are: from just behind Delancey's rows to just short of the El's deck (north). */
 const BACK_ROW_DEPTH = 6.6;
@@ -340,8 +361,11 @@ function backRow(side: -1 | 1, x0: number, x1: number, seed: number): BuildingDe
  * deck (RAILWAY, z -32.5 on). South: from the avenue's corner to the side street's first block.
  */
 export const BACKDROP_BUILDINGS: readonly BuildingDef[] = [
-  ...backRow(-1, AE, END + 8, 1941),
+  ...backRow(-1, AE, QUAY_X - 2, 1941),
   ...backRow(1, AE, SW - 18, 1946),
+  // Behind the yard and the east end (2026-12-18): from past the side street's blocks out to the quay.
+  ...backRow(1, SE + 22, QUAY_X - 2, 1951),
+  ...EAST_END,
 ];
 
 /** A chain-link fence closing an alley or the lot at the building line (spec 0004 D-2). */
@@ -489,13 +513,14 @@ export const BOUNDARY_WALLS: readonly Aabb[] = [
 
 /**
  * Invisible walls just behind the end barricades so they cannot be jumped (spec 0004 D-3). In the east they leave the
- * river gate open and line the river road out to the warehouse (spec 0011).
+ * river gate open and line the river road out to the quay (spec 0011).
  */
 export const END_WALLS: readonly Aabb[] = [
   wall(END + 0.6, END + 1.6, -FRONT, -RIVER_ROAD_HALF),
   wall(END + 0.6, END + 1.6, RIVER_ROAD_HALF, FRONT),
-  wall(END + 1.6, 120, -RIVER_ROAD_HALF - 1, -RIVER_ROAD_HALF),
-  wall(END + 1.6, 120, RIVER_ROAD_HALF, RIVER_ROAD_HALF + 1),
+  wall(END + 1.6, QUAY_X, -RIVER_ROAD_HALF - 1, -RIVER_ROAD_HALF),
+  wall(END + 1.6, QUAY_X, RIVER_ROAD_HALF, RIVER_ROAD_HALF + 1),
+  wall(QUAY_X, QUAY_X + 1, -RIVER_ROAD_HALF - 1, RIVER_ROAD_HALF + 1), // the quay's edge
 ];
 
 /** Every collision box of the map. */

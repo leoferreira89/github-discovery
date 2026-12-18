@@ -20,7 +20,9 @@ usage (from ~/ai_audio/EzAudio):
   --keep N    keep N takes per sound (overrides the table)
   --first N   number the kept takes from N (e.g. --first 2 --keep 3 adds _2.._4 beside an existing _1)
   --takes N   takes generated per sound (default 4)
-  --extend S  loops: outpaint S more seconds past the 10 s the model makes, so the loop is longer (default 0)
+  --extend S  loops: outpaint S more seconds past the 10 s the model makes, so the loop is longer (default 0; in steps
+              of 8 s past 8)
+  takes/<dir>/<x>  dry sources: tools/audio/takes/<dir>/<x>_<n>.ogg (layered or picked afterwards)
   --flatten   loops: even out the loudness envelope (no swells), keeping the loop seamless
   --redo      remake sounds whose files already exist (otherwise they are skipped, so a run can be resumed)
 """
@@ -100,6 +102,27 @@ SOUNDS = {
     "apartment/breath": ("a person breathing slowly and heavily into a telephone receiver, close up, quiet room", 4, 1, False),
     # Eleanor's scared intake of breath between her two phrases (gen_opening.py stitches it in): a dry source.
     "opening/eleanor_gasp": ("a frightened woman takes one short sharp gasp of breath, close up, silence after", 0.6, 1, False),
+    # 2026-12-17 (spec 0037 QA). The bar's room tone, remade: the old bar_murmur.wav was all below 500 Hz, a drone like
+    # wind in a tunnel. Two takes, each extended and flattened; they are layered into amb/bar_murmur.ogg afterwards
+    # (a dozen voices, not six) by tools/audio/mix_new_sfx.py.
+    "murmur": ("a crowded 1940s bar room at night, a dozen people talking at once, indistinct conversation and chatter, "
+               "glasses clinking, an occasional laugh, a chair scraping on a wooden floor, indoors, no music", 10, 2, True),
+    # The thug coming through the office window (cutscene office_intruder p4): the whole thing in one go, and its parts
+    # (dry sources in tools/audio/takes/office/, layered into sfx/office_window_smash.ogg by tools/audio/mix_new_sfx.py).
+    "takes/office/smash": ("a man crashes through an old wooden window, the wooden frame cracks and splinters, a large pane "
+                           "of glass shatters, broken glass rains down, a heavy body lands on the floor", 3, 3, False),
+    "takes/office/wood_crack": ("an old wooden window frame snaps and splinters loudly, a sharp crack of breaking wood", 1.0, 3, False),
+    "takes/office/pane_shatter": ("a large pane of window glass shatters loudly, a big crash of breaking glass", 1.5, 3, False),
+    "takes/office/shards": ("broken glass shards falling and tinkling onto a wooden window sill and the floor, glass debris "
+                            "settling, close up", 2.5, 3, False),
+    "takes/office/body_land": ("a heavy man falls and lands hard on a wooden floor, a loud body thud", 0.8, 3, False),
+    # The dive (game-engine updateFoley): his coat and clothes through the air, not the slow-motion whoosh. 13 takes over
+    # two prompts were all steady noise but one, so the game's files are mix_new_sfx.py dive_synth's, written over these.
+    "dive_whoosh": ("a single fast swoosh of a heavy wool coat swinging through the air, one short cloth whoosh and flap, "
+                    "then silence, close up", 0.6, 4, False),
+    # His efforts: a source to compare with Chatterbox's (tools/audio/gen_efforts.py) - dry, in takes/efforts/.
+    "takes/efforts/ez": ("a man in his forties grunts once with effort as he jumps, a short low grunt and a sharp exhale, close "
+                         "up, dry, quiet room", 0.5, 4, False),
 }
 TAKES = ARGS.takes
 
@@ -110,9 +133,11 @@ def out_path(name, i, is_loop, kept):
         return os.path.join(OUT, "tools", "audio", "takes", "opening", "breath_dry.ogg")
     if name.startswith("opening/"):  # dry sources for gen_opening.py, not game files
         return os.path.join(OUT, "tools", "audio", "takes", "opening", name.split("/", 1)[1] + ".ogg")
+    if name.startswith("takes/"):  # dry sources, layered or picked by hand afterwards
+        return os.path.join(OUT, "tools", "audio", name + f"_{i + ARGS.first}.ogg")
     if name.startswith("apartment/"):
         return os.path.join(OUT, "public", "audio", "sfx", "apartment", name.split("/", 1)[1] + ".ogg")
-    own = name.startswith(("dog_", "street_"))
+    own = name.startswith(("dog_", "street_", "dive_"))
     stem = name if own else f"bar_{name}"
     if is_loop:
         suffix = f"_{i + ARGS.first}" if kept > 1 or ARGS.first > 1 else ""
@@ -187,7 +212,11 @@ def norm_rms(audio, db, ceiling=0.95):
 
 
 def extend(audio, sr, prompt, secs):
-    """Outpaints `secs` more seconds past the clip's end (EzAudio's editing mode), joined back on with a short blend."""
+    """Outpaints `secs` more seconds past the clip's end (EzAudio's editing mode), joined back on with a short blend.
+    More than 8 s goes in steps of 8 (the model's window is 10 s: 2 s of context and 8 new)."""
+    while secs > 8:
+        audio = extend(audio, sr, prompt, 8)
+        secs -= 8
     with tempfile.TemporaryDirectory() as d:
         src = os.path.join(d, "gt.wav")
         sf.write(src, audio, sr)
@@ -217,6 +246,16 @@ def impulsive(audio, sr):
     w = max(1, int(sr * 0.025))
     r = np.array([np.sqrt(np.mean(audio[i : i + w] ** 2)) + 1e-9 for i in range(0, len(audio) - w + 1, w)])
     return len(r) < 3 or 20 * np.log10(r.max() / np.median(r)) > 10
+
+
+def write_ogg(path, audio, sr):
+    """In blocks: libsndfile crashes (the process just dies) writing a long Vorbis clip in one call. A wav copy first,
+    so a crash never loses a take."""
+    sf.write(os.path.splitext(path)[0] + ".tmp.wav", audio, sr)
+    with sf.SoundFile(path, "w", samplerate=sr, channels=1, format="OGG", subtype="VORBIS") as f:
+        for i in range(0, len(audio), 4096):
+            f.write(audio[i : i + 4096])
+    os.remove(os.path.splitext(path)[0] + ".tmp.wav")
 
 
 def lufs_ish(audio):
@@ -264,6 +303,6 @@ for name, (prompt, secs, kept, is_loop) in SOUNDS.items():
                 audio = norm(audio, 0.5)
         else:
             audio = norm(trim(audio, sr))
-        sf.write(path, audio, sr, format="OGG", subtype="VORBIS")
+        write_ogg(path, audio, sr)
         print("   ", os.path.basename(path), f"{len(audio) / sr:.2f}s rms {lufs_ish(audio):.1f} dB peak {np.abs(audio).max():.2f}", flush=True)
 print("done")

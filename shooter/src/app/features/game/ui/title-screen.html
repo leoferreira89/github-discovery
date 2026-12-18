@@ -46,6 +46,18 @@
   </section>
 }
 
+@if (showMaps()) {
+  <section class="controls maps" role="dialog" aria-label="Select map">
+    <h2>Select map <small>(dev)</small></h2>
+    <ul class="map-list">
+      @for (m of maps; track m.id) {
+        <li><button #map type="button" class="item" (click)="pickMap(m.id)"><span>{{ m.label }}</span></button></li>
+      }
+    </ul>
+    <button type="button" class="item lit back" (click)="closeMaps()"><span>BACK</span></button>
+  </section>
+}
+
 <p class="hint">↑ ↓ &nbsp;choose &nbsp;&nbsp;&nbsp; Enter &nbsp;select</p>
 
 @if (flash()) {

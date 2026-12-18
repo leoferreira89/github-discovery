@@ -5,7 +5,8 @@ import { ResourceBag } from './kit';
 import { licenceTexture, photoTexture, planksTexture, plasterTexture } from './office-textures';
 import { OUTLOOKS } from './rooms/outlook';
 import { grime, paint, Room, RoomKit } from './rooms/room-kit';
-import { buildBackView, buildStreetView } from './rooms/street-view';
+import { buildOfficeAlley } from './rooms/office-alley';
+import { buildStreetView } from './rooms/street-view';
 
 /**
  * The Pierce & Hart office (spec 0015, redone in spec 0027, re-laid to its facade): the front office on the ground
@@ -14,9 +15,9 @@ import { buildBackView, buildStreetView } from './rooms/street-view';
  *
  * The north wall is the street front, as tools/blender/pierce_hart.py builds it: the two big shop windows behind their
  * blinds, and between them the street door (the facade's vestibule is outside, in its recess). Looking out, room +x is
- * world west. The
- * south wall is the back of the building, two small windows over the back lot and the El; the west one (room +x) is
- * the way the man in the flat cap left (the office_intruder comic): smashed, its blind torn down.
+ * world west. The south wall is the back of the building, two small windows over the yard behind it
+ * (rooms/office-alley.ts); the west one (room +x) is the way the man in the flat cap left (the office_intruder comic):
+ * smashed, its blind torn down, the alley he ran down straight out of it, the El across its far end.
  *
  *      ▓▓▓▓ shop window ▓▓▓▓     ▒street door▒     ▓▓▓▓ shop window ▓▓▓▓
  *   ┌─────────────────────────────────────────────────────────────┐ north (Delancey)
@@ -156,7 +157,7 @@ export function buildOffice(bag: ResourceBag): Room {
   // What they look out on (spec 0032): Delancey at the street, the Riverside across, 309's dark corner window in it.
   buildStreetView(k, bag, N - 0.12, SHOP[0].from, SHOP[1].to, { below: OUTLOOKS.office.below, neon: false, across: OUTLOOKS.office });
 
-  // ------------------------------------------------------------ the back windows: the back lot and the El beyond
+  // ------------------------------------------------------------ the back windows: the yard, the alley, the El beyond
   // The west one (room +x) is the way the man in the flat cap left (the office_intruder comic): smashed, its blind torn.
   for (const [wi, w] of BACK.entries()) {
     const broken = wi === 1;
@@ -255,7 +256,8 @@ export function buildOffice(bag: ResourceBag): Room {
       sh.castShadow = false;
     }
   }
-  buildBackView(k, bag, 's', S + 0.12, BACK[0].from, BACK[1].to, OUTLOOKS.officeBack);
+  // What they look out on: the yard, and the alley he ran down straight out of the smashed one; the El at its end.
+  buildOfficeAlley(k, bag, S + 0.12, (BACK[1].from + BACK[1].to) / 2);
 
   // ------------------------------------------------------------ the props (Hunyuan models, boxes until they load)
   const { prop, load } = propPlacer(k, bag);

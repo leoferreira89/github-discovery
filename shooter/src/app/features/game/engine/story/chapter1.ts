@@ -19,7 +19,7 @@ import { HARTS_ROOM_SPOTS } from '../map/rooms/harts-room';
 import { SHAFT_SPOTS } from '../map/rooms/shaft';
 import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH } from '../map/rooms/tunnel';
 import { BACKROOM_GUARDS, BACKROOM_SPOTS } from '../map/rooms/backroom';
-import { BAR_SPOTS } from '../map/rooms/bar';
+import { BAR_SPOTS, BEHIND_BAR } from '../map/rooms/bar';
 import { FLAT_SPOTS } from '../map/rooms/flat';
 import { HOTEL_SPOTS } from '../map/rooms/hotel';
 import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
@@ -520,6 +520,13 @@ const TUNNEL_MEN: GuardSpec[] = [
 ];
 
 /** The Eye's "cousins" in 305 (spec 0026), still taking it apart, and the man they left smoking in the corridor. */
+/** The barman, friendly, when Thomas walks round behind his counter (tools/audio/gen_street.py voices them). */
+const BARMAN_SHOO = [
+  'Whoa there, mister. Customers stay on that side of the wood.',
+  "Easy, friend. Back here's my side. Pull up a stool.",
+  "Come on now. You want a drink, I'll pour it. Out you go.",
+];
+
 const HOTEL_MEN: GuardSpec[] = [
   { id: 'cousin1', role: 'room', ...HOTEL_FLOOR_GUARDS.dresser, facing: Math.PI / 2, kind: 'grunt', voice: 3, gun: 'pistol' },
   { id: 'cousin2', role: 'room', ...HOTEL_FLOOR_GUARDS.window, facing: Math.PI, kind: 'gunner', voice: 2, gun: 'pistol' },
@@ -675,7 +682,8 @@ const AMBUSH_BARKS = [
   { id: 'amb3', text: "Don't kill him, you idiot!", at: 2.8 },
 ] as const;
 const CAR_STOP_X = 97;
-const CAR_START_X = 130;
+/** Far down the river road, in the fog by the quay (map/layout.ts QUAY_X). */
+const CAR_START_X = 165;
 const AMBUSH_SECONDS = 40;
 
 export class Chapter1 {
@@ -698,6 +706,10 @@ export class Chapter1 {
   private salsUsed = false;
   /** The open conversation (spec 0017), and what has been asked in each. */
   private talk: Talk | null = null;
+  /** Behind the bar: whether he is now, the next of the barman's lines, and how long before he says another. */
+  private behindBar = false;
+  private shooLine = 0;
+  private shooWait = 0;
   private readonly asked = new Map<string, Set<string>>();
   private yardHinted = false;
   private riverHinted = 0;
@@ -837,7 +849,22 @@ export class Chapter1 {
     }
     if (this.riverOpen && p.x > END + 3.5) this.end();
 
+    this.updateBehindBar(dt, p.x, p.z);
     this.updateAmbush(dt);
+  }
+
+  /** Round behind the Last Call's counter: the barman, friendly, sends him back to the customers' side. */
+  private updateBehindBar(dt: number, x: number, z: number): void {
+    this.shooWait -= dt;
+    const B = BEHIND_BAR;
+    const inside = x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1;
+    // Once on the way in, and again if he stays put; not while they're talking.
+    if (inside && !this.talk && (!this.behindBar || this.shooWait <= -6) && this.shooWait <= 0) {
+      const text = BARMAN_SHOO[this.shooLine++ % BARMAN_SHOO.length];
+      this.say('THE BARMAN', text, streetVoice('barman', text), 0.9, 0, 'barman');
+      this.shooWait = 6;
+    }
+    this.behindBar = inside;
   }
 
   /** [E] pressed. */
@@ -1689,7 +1716,7 @@ export class Chapter1 {
             he('Under the till, where he left it. "For the night I lose mine," he says.'),
             he("Funny thing. A fella in a flat cap asked me for that key tonight. Said he was Hart's cousin."),
             me("Hart hasn't got a cousin."),
-            he("That's what I told him. Then I told him I never heard of Hart."),
+            he("That's what I told him. Then I told him there's no key."),
           ],
           then: () => {
             this.seen.add('hartsKey');
@@ -1835,7 +1862,9 @@ export class Chapter1 {
     add('aptMachine', A.machine, 0.8, () => (this.homeBusy ? null : !this.seen.has('messages') ? 'PLAY THE MESSAGES' : this.seen.has('called') ? null : 'CALL THE AGENCY'), () =>
       this.seen.has('messages') ? this.callAgency() : this.playMessages(),
     );
-    add('aptRadio', A.radio, 0.8, () => (this.bulletin ? null : 'THE RADIO'), () => {
+    // Once: the bulletin and the tag, then the radio is just furniture.
+    add('aptRadio', A.radio, 0.8, () => (this.bulletin || this.seen.has('radioHeard') ? null : 'THE RADIO'), () => {
+      this.seen.add('radioHeard');
       this.bulletin = true;
       this.homeVoice(BULLETIN);
       this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag')));
@@ -1902,7 +1931,7 @@ export class Chapter1 {
     });
     const messages = [
       { line: this.aptVoice('kowalski'), length: 4.8 },
-      { line: this.aptVoice('eleanor'), length: 4.6 },
+      { line: this.aptVoice('eleanor'), length: 7.0 }, // 6.9 s: her words, the phone grabbed, the receiver slammed down
       { line: { speaker: 'THE MACHINE · NOBODY', text: '(Breathing. Then the line goes dead.)', voice: APT_SFX('breath') }, length: 4.4 },
     ];
     let at = 3.7;
@@ -1956,6 +1985,29 @@ export class Chapter1 {
       if (then) return then();
       this.thought('coat');
     });
+  }
+
+  /**
+   * Dev map select (title screen): the apartment done with as if he had walked out of it, no fades. Washed, the .38
+   * and its rounds in his pocket, his coat on, the bulletin seen; the agency is next. Then `enterRoom` puts him anywhere.
+   */
+  devSkipHome(): void {
+    for (const k of ['washed', 'drawer', 'coat', 'tv', 'messages', 'radioHeard']) this.seen.add(k);
+    this.cues = [];
+    this.home = false;
+    this.homeBusy = false;
+    this.host.sounds.stop('home');
+    this.host.sounds.stop('tv');
+    this.hiss = false;
+    this.bulletin = false;
+    this.tvHum = false;
+    for (const bed of ['radio_loop', 'tape_hiss', 'tap', 'tv_hum']) this.host.sounds.bed(APT_SFX(bed), 0);
+    this.host.pocket({ kind: 'gun', weapon: 'pistol', amount: 1 });
+    this.host.pocket({ kind: 'ammo', weapon: 'pistol', amount: 12 });
+    this.host.player.setCoat(true);
+    this.host.apartment.takeCoat();
+    this.host.apartment.openDrawer();
+    this.setObjective(OBJECTIVES.agency);
   }
 
   private leaveHome(): void {
@@ -2418,7 +2470,7 @@ export class Chapter1 {
     const car = this.car;
     if (this.ambush === 'arriving') {
       // Rolls in from the river road and stops past the gate; or, if the model never loaded, they come on foot.
-      const t = Math.min(1, this.ambushTime / 5.5);
+      const t = Math.min(1, this.ambushTime / 8);
       if (car) car.position.x = CAR_START_X + (CAR_STOP_X - CAR_START_X) * (1 - Math.pow(1 - t, 3));
       if (t >= 1) {
         this.ambush = 'fight';

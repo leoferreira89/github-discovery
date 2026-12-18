@@ -59,11 +59,22 @@ export class GameOverlay {
     }
     if (e.code === 'Escape') {
       e.preventDefault();
-      this.store.caseFileOpen.set(false);
+      this.closeCaseFile(true);
     } else if (e.code === 'Tab') {
       e.preventDefault();
       this.store.caseFileOpen.set(false);
       this.playRequested.emit();
     }
+  }
+
+  /**
+   * Closing the case file goes back where it was opened from: the pause screen, or play (Tab). From play a click on
+   * Close resumes at once; Esc can't capture the mouse again, so it leaves the "click to resume" prompt instead.
+   */
+  protected closeCaseFile(byEsc: boolean): void {
+    this.store.caseFileOpen.set(false);
+    if (!this.store.caseFileFromPlay()) return;
+    if (byEsc) this.resumePrompt.set(true);
+    else this.playRequested.emit();
   }
 }

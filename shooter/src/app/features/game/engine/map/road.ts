@@ -483,6 +483,17 @@ function cityEnvironment(renderer: THREE.WebGLRenderer, bag: ResourceBag): THREE
   return rt.texture;
 }
 
+/**
+ * Another stretch of road in Delancey's own surface (the avenue, the side street, the river road): `length` along it,
+ * the texture's full width (gutters, lanes, centre line) squeezed or stretched to `width`. Along x, or along z when
+ * `alongZ`. Lying on the ground at the origin: place it.
+ */
+export function roadPlane(length: number, width: number, alongZ = false): THREE.PlaneGeometry {
+  const g = groundPlane(length, width, TILE_LEN, width);
+  if (alongZ) g.rotateY(Math.PI / 2);
+  return g;
+}
+
 /** Plane lying on the ground whose UVs repeat every `tileU` × `tileV` metres. */
 function groundPlane(w: number, d: number, tileU: number, tileV: number): THREE.PlaneGeometry {
   const g = new THREE.PlaneGeometry(w, d);
@@ -499,7 +510,7 @@ export function createRoad(
   renderer: THREE.WebGLRenderer,
   /** `southGap`: where the south curb breaks for a side street (spec 0019). */
   opts: { length: number; sidewalkY: number; halfLen: number; southGap?: { x0: number; x1: number } },
-): { envMap: THREE.Texture } {
+): { envMap: THREE.Texture; roadMat: THREE.Material } {
   const envMap = cityEnvironment(renderer, bag);
   const rnd = mulberry32(4242);
 
@@ -622,5 +633,5 @@ export function createRoad(
       place(group, inletGeo, inletMat, x, 0.06, s * (CURB - 0.051), { ry: s > 0 ? Math.PI : 0, shadow: false, receive: false });
     }
   }
-  return { envMap };
+  return { envMap, roadMat };
 }

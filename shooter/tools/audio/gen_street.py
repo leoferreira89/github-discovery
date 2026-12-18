@@ -68,6 +68,10 @@ def lines():
         talk = talk[: talk.index("\n  }\n")]
         said = [re.sub(r"\\(.)", r"\1", m.group(1)[1:-1]) for m in re.finditer(r"\bhe\(\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", talk)]
         out[who] = out.get(who, []) + said
+    # The barman sending him out from behind the counter (BARMAN_SHOO).
+    shoo = ch[ch.index("const BARMAN_SHOO = ["):]
+    shoo = shoo[: shoo.index("\n];")]
+    out["barman"] += [a or b for a, b in re.findall(r"\"([^\"]*)\"|'([^']*)'", shoo)]
     return out
 
 

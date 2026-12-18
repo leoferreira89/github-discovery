@@ -84,7 +84,7 @@ Why B is coherent:
   - a photograph of himself, smiling with a woman he has never met, in a frame he never bought;
   - a woman's voice on his own machine, "Whatever happens, don't be-";
   - a bus transfer to a street he has never been to.
-- **What it doesn't say.** Nothing in the apartment names her or says she is dead. Canon: the photograph is
+- **What it doesn't say.** *(Since §1b the TV names her and says she is dead; it still never says who she is to him.)* Nothing in the apartment names her or says she is dead. Canon: the photograph is
   Eleanor with Mercer, stood on the nightstand by Mercer before the switch (STORYLINE, chapter 4 table). Thomas
   reads it as himself. The player knows what Thomas knows (rule 9).
 - **Why Hart.** A man who wakes like that needs the one person who always shows up. He calls the agency, gets
@@ -148,7 +148,7 @@ There are no enemies and no combat. Gun and fists are disabled until the drawer:
 | 5 | Nightstand, 2nd [E] | THE DRAWER: the .38 and a box of rounds (a pocket item: he now owns the pistol) | `gun`: "The thirty-eight. Clean, oiled, the clip full. Whatever happened tonight, it didn't happen with this." | |
 | 6 | Armchair (sight) | His coat | `coat`: "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out." | |
 | 7 | Kitchen table | The keys (pocketed) and the transfer (a clue) | `transfer` (read): "A bus transfer. Linden Avenue. I've never been up the hill in my life." | |
-| 8 | Answering machine | Three messages play (voiced), with subtitles | after: `machine`: "I don't know her voice. She knows my number." | |
+| 8 | Answering machine | Three messages play (voiced), with subtitles | after: `machine`: "I don't know her voice. She knows my number. And somebody took the phone out of her hand." (the grab added 2026-12-17; reads right before or after the TV) | |
 | 9 | The phone | Call the agency: the ringing, then Hart's outgoing tape | `phone`: "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart." | **Check the agency. Hart always shows up.** (existing) |
 | 10 | Radio (optional sight) | The Health Board bulletin (the quarantine texts, STORYLINE §2, #4), then the built "The night is for living…" line | (no comment, rule 17) | |
 | 11 | Front door | Gated: before washing, `doorBlood`: "Not like this." Without the .38: `doorGun`: "Not without the thirty-eight." Open, it goes to the landing. A voice comes through the door of 4D. | Mrs. Abernathy (voice only, subtitle): "Mister Pierce? You looked straight through me on the stairs the other night, like you'd never seen me before." | |
@@ -452,7 +452,8 @@ is the line going dead.
 ## 6. Canon checks
 
 - The player never plays as Mercer. The apartment is Mercer's traces, read by Thomas.
-- The player knows what Thomas knows: nothing names her before the late edition, and nothing says who she is to him.
+- The player knows what Thomas knows: nothing names her before the TV bulletin (§1b), and nothing says who she is to him.
+  Nothing says whose hand took the phone from her on the machine either (Mercer's: Act IV).
 - The night schedule: he wakes at 23:47. The police call at 23:40 is "seven minutes before anybody is awake".
 - She is never "his wife" (rule 2). She is the woman in the photograph, then a name in the paper.
 - Fights aren't everywhere (rule 14): the opening has no combat.

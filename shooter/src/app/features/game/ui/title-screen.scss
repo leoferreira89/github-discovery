@@ -217,6 +217,33 @@ nav {
   }
 }
 
+// Dev map select: the same panel, a scrolling list of smaller items.
+.maps {
+  overflow-y: auto;
+
+  h2 small {
+    color: $grey;
+    letter-spacing: 0.1em;
+  }
+
+  .map-list {
+    margin: 0 0 1.6rem;
+    padding: 0;
+    list-style: none;
+
+    .item {
+      font-size: clamp(0.85rem, 2.2vh, 1.25rem);
+      letter-spacing: 0.06em;
+      text-align: left;
+
+      &:focus span {
+        color: $lit;
+        border-bottom: 2px solid $red;
+      }
+    }
+  }
+}
+
 .hint {
   position: absolute;
   left: 6.25vw;

@@ -29,13 +29,25 @@ export const SFX = {
   /** Looting (spec 0016): VESPER's pickup and coins. */
   pickup: set('pickup', 3),
   coins: set('coins', 2),
-  thomasPain: set('vo_thomas_pain', 6, 'wav'),
-  thomasEffort: set('vo_thomas_effort', 4, 'wav'),
-  thomasDeath: ['audio/sfx/vo_thomas_death.wav'],
+  /** Shot or punched: a low grunt or gasp (2026-12-18, gen_efforts.py --kind pain: his own voice, at one loudness). */
+  thomasPain: set('vo_thomas_pain', 6),
+  /** His breath and grunt on a jump or a dive (2026-12-17, tools/audio/gen_efforts.py: his own voice, low, at one loudness). */
+  thomasEffort: set('vo_thomas_effort', 6),
+  /** The dive: his coat and clothes through the air (EzAudio, gen_bar_sfx.py dive_whoosh; whoosh is slow motion's). */
+  diveWhoosh: set('dive_whoosh', 4),
+  /** His last breath (gen_efforts.py --kind death). */
+  thomasDeath: ['audio/sfx/vo_thomas_death.ogg'],
   /** Generic voices for the arena's thugs (VESPER's shared takes). */
   pain: Array.from({ length: 8 }, (_, i) => `audio/vo/vo_pain_${i + 1}.wav`),
   death: Array.from({ length: 8 }, (_, i) => `audio/vo/vo_death_${i + 1}.wav`),
 } as const;
+
+/**
+ * Thomas's body sounds' levels (2026-12-17/18). The efforts, pain, death and dive whooshes are made at -20 LUFS (their
+ * loudest 0.4 s); a pistol shot plays at about -30, so his breath sits ~4 dB under it, the coat ~10 dB under it, his
+ * pain ~2 dB under it and his death about level with it.
+ */
+export const EFFORT_LEVEL = { jump: 0.2, dive: 0.24, diveWhoosh: 0.32, pain: 0.25, death: 0.32 } as const;
 
 /** The bar's small sounds (2026-12-16, EzAudio, tools/audio/gen_bar_sfx.py), by the cue the bar's people give. */
 export const BAR_SFX = {
@@ -76,7 +88,8 @@ export const BEDS = {
   rain: 'audio/amb/rain_loop.ogg',
   city: 'audio/amb/amb_city.ogg',
   traffic: 'audio/amb/traffic.ogg',
-  bar: 'audio/amb/bar_murmur.wav',
+  /** The bar's room tone: a dozen people talking, glasses, a laugh (2026-12-17, gen_bar_sfx.py murmur + mix_new_sfx.py). */
+  bar: 'audio/amb/bar_murmur.ogg',
   /** Two men talking low: follows whoever is talking in the bar, louder as Thomas comes near. */
   barTalk: 'audio/amb/bar_talk.ogg',
   yard: 'audio/amb/amb_warehouse.ogg',
@@ -121,7 +134,7 @@ export const STREET_LEVEL = {
   cityHum: 0.16,
   city: 0.12,
   jazz: { volume: 0.38, range: 24 },
-  bar: { volume: 0.45, range: 16 },
+  bar: { volume: 0.3, range: 16 }, // the bar's room tone at its door (bar_murmur.ogg is -24 LUFS)
   neon: { volume: 0.12, range: 6 },
   sizzle: { volume: 0.3, range: 10 },
   subway: { volume: 0.3, range: 18 },

@@ -11,7 +11,8 @@ describe('TitleScreen (spec 0007)', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('Arena Ops');
     const labels = [...el.querySelectorAll('nav button')].map((b) => b.textContent?.trim());
-    expect(labels).toEqual(['NEW GAME', 'ARENA', 'CONTROLS', 'FULLSCREEN']);
+    // SELECT MAP is the dev map select (isDevMode: tests run in dev mode; production builds leave it out).
+    expect(labels).toEqual(['NEW GAME', 'ARENA', 'CONTROLS', 'FULLSCREEN', 'SELECT MAP']);
   });
 
   it('fires a shot, fades out and then starts on NEW GAME', async () => {

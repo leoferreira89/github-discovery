@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AVENUE, AVENUE_FENCES, CURB, FENCE_HEIGHT, FRONT, SIDE_STREET } from './layout';
 import { place, ResourceBag } from './kit';
+import { roadPlane } from './road';
 
 /** Plane lying on the ground whose UVs repeat every `tile` metres. */
 function groundPlane(w: number, d: number, tile: number): THREE.PlaneGeometry {
@@ -18,12 +19,12 @@ function groundPlane(w: number, d: number, tile: number): THREE.PlaneGeometry {
 export function buildAvenue(
   group: THREE.Group,
   bag: ResourceBag,
-  m: { asphalt: THREE.Material; walk: THREE.Material; chainLink: THREE.Texture; sidewalkY: number },
+  /** `road`: Delancey's own road surface, so the streets he can't walk look like the one he can. */
+  m: { asphalt: THREE.Material; road: THREE.Material; walk: THREE.Material; chainLink: THREE.Texture; sidewalkY: number },
 ): void {
   const A = AVENUE;
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
   const curbMat = bag.track(new THREE.MeshStandardMaterial({ color: 0x5d5a55, roughness: 0.8 }));
-  const paint = bag.track(new THREE.MeshStandardMaterial({ color: 0xbdb8a6, roughness: 0.7 }));
   const metal = bag.track(new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.55, metalness: 0.7 }));
   const stone = bag.track(new THREE.MeshStandardMaterial({ color: 0x4a4540, roughness: 0.95 }));
 
@@ -33,16 +34,8 @@ export function buildAvenue(
 
   // The road, from the bank to the far south; Delancey's own road meets it at x = A.x + A.half.
   const roadLen = A.southZ - A.bankZ;
-  place(group, bag.track(groundPlane(A.half * 2, roadLen, 8)), m.asphalt, A.x, 0.004, A.bankZ + roadLen / 2, { shadow: false });
-
-  // Broken centre line, 3 m dashes every 6 m (not across the junction).
-  const dashes: number[] = [];
-  for (let z = A.northZ + 2; z < A.southZ; z += 6) if (Math.abs(z) > CURB + 2) dashes.push(z);
-  const dashMesh = new THREE.InstancedMesh(unit, paint, dashes.length);
-  const mx = new THREE.Matrix4();
-  dashes.forEach((z, i) => dashMesh.setMatrixAt(i, mx.compose(new THREE.Vector3(A.x, 0.012, z), new THREE.Quaternion(), new THREE.Vector3(0.14, 0.01, 3))));
-  dashMesh.receiveShadow = true;
-  group.add(dashMesh);
+  // (Its gutters, wear and centre line are in the road texture, as on Delancey.)
+  place(group, bag.track(roadPlane(roadLen, A.half * 2, true)), m.road, A.x, 0.004, A.bankZ + roadLen / 2, { shadow: false });
 
   // Curbs and sidewalks either side; the near (east) side breaks for Delancey.
   const walkY = m.sidewalkY;
@@ -65,7 +58,7 @@ export function buildAvenue(
   const bz = (A.bankZ + A.northZ) / 2;
   const deckW = (A.half + 2) * 2;
   place(group, unit, stone, A.x, -0.7, bz, { sx: deckW, sy: 1.4, sz: bridgeLen, shadow: false });
-  place(group, bag.track(groundPlane(A.half * 2, bridgeLen, 8)), m.asphalt, A.x, 0.004, bz, { shadow: false });
+  place(group, bag.track(roadPlane(bridgeLen, A.half * 2, true)), m.road, A.x, 0.004, bz, { shadow: false });
   const lampHead = bag.track(new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xffc27a, emissiveIntensity: 2.4 }));
   for (const s of [-1, 1]) {
     const px = A.x + s * (deckW / 2 - 0.3);
@@ -95,24 +88,21 @@ export function buildAvenue(
  * The side street off Delancey's south side, before the yard fence (spec 0019): its road from Delancey's curb out to
  * the fog, a broken centre line, curbs and sidewalks, and the ground under its blocks.
  */
-export function buildSideStreet(group: THREE.Group, bag: ResourceBag, m: { asphalt: THREE.Material; walk: THREE.Material; sidewalkY: number }): void {
+export function buildSideStreet(
+  group: THREE.Group,
+  bag: ResourceBag,
+  m: { asphalt: THREE.Material; road: THREE.Material; walk: THREE.Material; sidewalkY: number },
+): void {
   const S = SIDE_STREET;
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
   const curbMat = bag.track(new THREE.MeshStandardMaterial({ color: 0x5d5a55, roughness: 0.8 }));
-  const paint = bag.track(new THREE.MeshStandardMaterial({ color: 0xbdb8a6, roughness: 0.7 }));
   // Ground south of the street (the street's own ground stops at z 40).
   const groundLen = S.southZ - 38;
   place(group, bag.track(groundPlane(70, groundLen, 8)), m.asphalt, S.x, 0, 38 + groundLen / 2, { shadow: false });
   const len = S.southZ - CURB;
   const cz = CURB + len / 2;
-  place(group, bag.track(groundPlane(S.half * 2, len, 8)), m.asphalt, S.x, 0.004, cz, { shadow: false });
-  const dashes: number[] = [];
-  for (let z = FRONT + 3; z < S.southZ; z += 6) dashes.push(z);
-  const dashMesh = new THREE.InstancedMesh(unit, paint, dashes.length);
-  const mx = new THREE.Matrix4();
-  dashes.forEach((z, i) => dashMesh.setMatrixAt(i, mx.compose(new THREE.Vector3(S.x, 0.012, z), new THREE.Quaternion(), new THREE.Vector3(0.14, 0.01, 3))));
-  dashMesh.receiveShadow = true;
-  group.add(dashMesh);
+  // Delancey's road surface, narrowed to the side street's width (its centre line comes with it).
+  place(group, bag.track(roadPlane(len, S.half * 2, true)), m.road, S.x, 0.004, cz, { shadow: false });
   for (const side of [-1, 1]) {
     place(group, unit, curbMat, S.x + side * (S.half + 0.15), m.sidewalkY / 2, cz, { sx: 0.3, sy: m.sidewalkY + 0.02, sz: len, shadow: false });
     place(group, bag.track(groundPlane(S.walk - 0.3, len, 3)), m.walk, S.x + side * (S.half + 0.3 + (S.walk - 0.3) / 2), m.sidewalkY, cz, { shadow: false });

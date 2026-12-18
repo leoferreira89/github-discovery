@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { tagWhilePrompted } from '../interact-highlight';
 import { place, ResourceBag } from './kit';
-import { END, FENCE_HEIGHT, FRONT, MACHINE_PARTS, RIVER_ROAD_HALF, YARD_FENCES, YARD_GATE_HALF, YARD_X } from './layout';
+import { roadPlane } from './road';
+import { BACK, END, FENCE_HEIGHT, FRONT, MACHINE_PARTS, QUAY_X, RIVER_ROAD_HALF, YARD_FENCES, YARD_GATE_HALF, YARD_X } from './layout';
 
 /** Where Chapter 1's things stand on the street (spec 0011). Shared by the dressing and the chapter script. */
 export const STORY_SPOTS = {
@@ -111,7 +112,37 @@ function drawEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numbe
 }
 
 /** Street furniture Chapter 1 needs: the yard fence and gate, its sign, the river gate, the poster, the alley door. */
-export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink: THREE.Texture): void {
+/**
+ * The end of the river road (2026-12-18): a granite quay edge across it from row to row, iron bollards, two lamps on
+ * the corners, and the river beyond, out into the fog. No lights (the lamp heads glow), no shadows.
+ */
+function addQuay(group: THREE.Group, bag: ResourceBag, unit: THREE.BufferGeometry, metal: THREE.Material): void {
+  const granite = bag.track(new THREE.MeshStandardMaterial({ color: 0x4d4a46, roughness: 0.9 }));
+  const iron = bag.track(new THREE.MeshStandardMaterial({ color: 0x1c1d1f, roughness: 0.6, metalness: 0.6 }));
+  const lampHead = bag.track(new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xffc27a, emissiveIntensity: 2.4 }));
+  const width = BACK * 2;
+  // The paved apron between the last blocks and the edge, and the edge's kerb.
+  place(group, unit, granite, QUAY_X + 1, -0.6, 0, { sx: 4, sy: 1.25, sz: width, shadow: false });
+  place(group, unit, granite, QUAY_X + 2.85, 0.12, 0, { sx: 0.3, sy: 0.24, sz: width, shadow: false });
+  for (let z = -BACK + 3; z <= BACK - 3; z += 4.5) {
+    place(group, unit, iron, QUAY_X + 2.3, 0.35, z, { sx: 0.32, sy: 0.7, sz: 0.32, shadow: false });
+    place(group, unit, iron, QUAY_X + 2.3, 0.72, z, { sx: 0.42, sy: 0.08, sz: 0.42, shadow: false });
+  }
+  for (const s of [-1, 1]) {
+    const z = s * (RIVER_ROAD_HALF + 2.2);
+    place(group, unit, metal, QUAY_X + 1.6, 2.1, z, { sx: 0.14, sy: 4.2, sz: 0.14, shadow: false });
+    place(group, unit, lampHead, QUAY_X + 1.6, 4.25, z, { sx: 0.38, sy: 0.28, sz: 0.38, shadow: false });
+  }
+  // The river, at the level of the one north of the street, out past the fog.
+  const water = new THREE.Mesh(
+    bag.track(new THREE.PlaneGeometry(240, 320).rotateX(-Math.PI / 2)),
+    bag.track(new THREE.MeshStandardMaterial({ color: 0x0b1624, roughness: 0.08, metalness: 0.6 })),
+  );
+  water.position.set(QUAY_X + 3 + 120, -0.6, -40);
+  group.add(water);
+}
+
+export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink: THREE.Texture, road: THREE.Material): void {
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
   const metal = bag.track(new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.55, metalness: 0.7 }));
 
@@ -179,10 +210,11 @@ export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink
 
   // River gate at the east end: two posts and the chain hanging loose; the road runs on between the buildings.
   for (const s of [-1, 1]) place(group, unit, metal, END + 0.5, 1.4, s * RIVER_ROAD_HALF, { sx: 0.2, sy: 2.8, sz: 0.2 });
-  // The river road itself, beyond the street's own asphalt, out to the warehouse on the water.
-  const tarmac = bag.track(new THREE.MeshStandardMaterial({ color: 0x1a1b1d, roughness: 0.55, metalness: 0.1 }));
-  const roadGeo = bag.track(new THREE.PlaneGeometry(24, RIVER_ROAD_HALF * 2 + 1.6).rotateX(-Math.PI / 2));
-  place(group, roadGeo, tarmac, 109, 0.001, 0, { shadow: false });
+  // The river road itself, beyond the street's own asphalt, out to the quay; in Delancey's own road surface, so it reads
+  // as the same road running on.
+  const roadEnd = QUAY_X - 0.3;
+  place(group, bag.track(roadPlane(roadEnd - 97, RIVER_ROAD_HALF * 2 + 1.6)), road, (97 + roadEnd) / 2, 0.001, 0, { shadow: false });
+  addQuay(group, bag, unit, metal);
 
   // The Eye's wanted poster on the fence of the vacant lot by the agency.
   const posterTex = bag.track(new THREE.TextureLoader().load('clues/wanted_poster.webp'));

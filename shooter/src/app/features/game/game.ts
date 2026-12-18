@@ -25,7 +25,7 @@ import { TitleScreen } from './ui/title-screen';
     <canvas #canvas aria-label="Game view" role="img"></canvas>
     @switch (store.gameStatus()) {
       @case ('menu') {
-        <app-title-screen (start)="start($event)" />
+        <app-title-screen (start)="start($event)" (devStart)="engine?.devStart($event)" />
       }
       @case ('cutscene') {
         <app-cutscene (done)="play()" />

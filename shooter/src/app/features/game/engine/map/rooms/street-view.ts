@@ -225,22 +225,50 @@ export function buildStreetView(k: RoomKit, bag: ResourceBag, wall: number, from
   };
 
   // ------------------------------------------------------------ people walking by, both sidewalks (silhouettes)
-  const walkers: { m: THREE.Mesh; v: number; phase: number }[] = [];
+  // A walk-cycle flipbook (one canvas atlas, WALK_FRAMES frames per kind), all of them one instanced draw call: each
+  // walker's frame is advanced by the distance it has walked (no skating feet), mirrored when it walks the other way.
+  const walkers: { x: number; z: number; v: number; dist: number; kind: number; stride: number }[] = [];
+  let crowd: THREE.InstancedMesh | null = null;
+  let cells: THREE.InstancedBufferAttribute | null = null;
+  const walkAt = new THREE.Matrix4();
   if (opts.walkers !== false) {
-    const shapes = [personTexture(false), personTexture(true)].map((t) =>
-      bag.track(new THREE.MeshBasicMaterial({ map: bag.track(t), color: 0x0b0b0e, alphaTest: 0.5, fog: false })),
-    );
+    const n = Math.min(8, Math.max(4, Math.round(len / 10)));
     const figure = bag.track(new THREE.PlaneGeometry(0.9, 1.9));
-    for (let i = 0; i < Math.min(8, Math.max(4, Math.round(len / 10))); i++) {
-      const m = new THREE.Mesh(figure, shapes[i % 2]);
+    cells = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
+    cells.setUsage(THREE.DynamicDrawUsage);
+    figure.setAttribute('iCell', cells);
+    crowd = new THREE.InstancedMesh(figure, walkerMaterial(bag), n);
+    crowd.frustumCulled = false; // they move; one draw call either way
+    crowd.userData['noBatch'] = true;
+    g.add(crowd);
+    for (let i = 0; i < n; i++) {
       const nearWalk = i % 4 < 2;
       const v = (i % 2 ? -1 : 1) * (1.1 + Math.random() * 0.5);
-      m.position.set(cx + (Math.random() - 0.5) * len, 1.07, nearWalk ? -1.6 - Math.random() * 1.6 : -CURB - ROAD - 1.2 - Math.random() * 1.8);
-      m.scale.x = v < 0 ? -1 : 1;
-      g.add(m);
-      walkers.push({ m, v, phase: Math.random() * 6 });
+      walkers.push({
+        x: cx + (Math.random() - 0.5) * len,
+        z: nearWalk ? -1.6 - Math.random() * 1.6 : -CURB - ROAD - 1.2 - Math.random() * 1.8,
+        v,
+        dist: Math.random(),
+        kind: i % WALK_KINDS,
+        stride: 1.35 + Math.random() * 0.2, // metres per full cycle (two steps)
+      });
     }
   }
+  const placeWalkers = () => {
+    if (!crowd || !cells) return;
+    const a = cells.array as Float32Array;
+    for (let i = 0; i < walkers.length; i++) {
+      const w = walkers[i];
+      walkAt.makeTranslation(w.x, 1.07, w.z);
+      crowd.setMatrixAt(i, walkAt);
+      const frame = Math.floor((w.dist / w.stride) * WALK_FRAMES) % WALK_FRAMES;
+      a[i * 2] = w.kind * WALK_FRAMES + frame;
+      a[i * 2 + 1] = w.v < 0 ? -1 : 1;
+    }
+    crowd.instanceMatrix.needsUpdate = true;
+    cells.needsUpdate = true;
+  };
+  placeWalkers();
 
   // ------------------------------------------------------------ the rain, falling between us and them
   const drops = 700;
@@ -270,11 +298,11 @@ export function buildStreetView(k: RoomKit, bag: ResourceBag, wall: number, from
     }
     rainGeo.attributes['position'].needsUpdate = true;
     for (const w of walkers) {
-      w.phase += dt * 7;
-      w.m.position.x += w.v * dt;
-      w.m.position.y = 1.07 + Math.abs(Math.sin(w.phase)) * 0.04;
-      if (Math.abs(w.m.position.x - cx) > len / 2 + 2) w.m.position.x = cx - Math.sign(w.v) * (len / 2 + 1);
+      w.x += w.v * dt;
+      w.dist = (w.dist + Math.abs(w.v) * dt) % w.stride;
+      if (Math.abs(w.x - cx) > len / 2 + 2) w.x = cx - Math.sign(w.v) * (len / 2 + 1);
     }
+    placeWalkers();
     if (!passing.visible) {
       wait -= dt;
       if (wait <= 0) startPass();
@@ -459,33 +487,130 @@ function acrossTexture(fronts: readonly Facade[], o: Pick<Outlook, 'row' | 'x'>,
   });
 }
 
-/** A passer-by in silhouette: hat and coat, or under an umbrella. Black on clear; the material tints it. */
-function personTexture(umbrella: boolean): THREE.Texture {
-  return paint(64, 128, (c) => {
-    c.clearRect(0, 0, 64, 128);
-    c.fillStyle = '#ffffff';
-    c.fillRect(24, 34, 16, 50); // the coat
-    c.beginPath();
-    c.moveTo(22, 40);
-    c.lineTo(42, 40);
-    c.lineTo(46, 92);
-    c.lineTo(18, 92);
-    c.fill();
-    c.fillRect(24, 90, 6, 38); // the legs, mid-stride
-    c.fillRect(34, 90, 6, 38);
-    c.beginPath();
-    c.arc(32, 26, 8, 0, Math.PI * 2); // the head
-    c.fill();
-    if (umbrella) {
-      c.beginPath();
-      c.ellipse(32, 14, 28, 10, 0, Math.PI, 0);
-      c.fill();
-      c.fillRect(31, 14, 2, 22);
-    } else {
-      c.fillRect(20, 18, 24, 3); // the hat's brim, and crown
-      c.fillRect(25, 10, 14, 9);
-    }
+/** Frames in one walk cycle (two steps), and the kinds of passer-by in the atlas (one row each). */
+export const WALK_FRAMES = 8;
+export const WALK_KINDS = 3;
+const CELL_W = 64;
+const CELL_H = 128;
+
+/**
+ * The passers-by's flipbook: WALK_KINDS rows (a man in hat and coat, a woman in a cloche and a long coat, a man under
+ * an umbrella) of WALK_FRAMES frames, each a white silhouette on clear facing +x; the material tints it black. The
+ * legs swing from the hip with the knee folding on the swing, the arms swing against them, the coat's hem follows the
+ * knees, and the whole figure rides up and down on the straight stance leg, so the bob is in the frames.
+ */
+export function walkCycleTexture(): THREE.Texture {
+  const t = paint(CELL_W * WALK_FRAMES, CELL_H * WALK_KINDS, (c) => {
+    c.clearRect(0, 0, CELL_W * WALK_FRAMES, CELL_H * WALK_KINDS);
+    c.fillStyle = c.strokeStyle = '#ffffff';
+    c.lineCap = c.lineJoin = 'round';
+    for (let kind = 0; kind < WALK_KINDS; kind++)
+      for (let f = 0; f < WALK_FRAMES; f++) drawWalker(c, f * CELL_W, kind * CELL_H, kind, (f / WALK_FRAMES) * Math.PI * 2);
   });
+  // No mipmaps: they'd bleed the frames into each other; the cut-out edge is smooth enough from a window.
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearFilter;
+  return t;
+}
+
+function drawWalker(c: CanvasRenderingContext2D, ox: number, oy: number, kind: number, p: number): void {
+  const woman = kind === 1;
+  const umbrella = kind === 2;
+  const L1 = woman ? 19 : 20; // thigh, shin (px; the cell is 1.9 m tall)
+  const L2 = woman ? 21 : 21;
+  const swing = woman ? 0.36 : 0.42;
+  const ground = oy + 126;
+  const hx = ox + 30;
+  // Each leg: the thigh swings sin(q); the knee folds while the leg comes forward (cos q > 0).
+  const legs = [0, 1].map((j) => {
+    const q = p + j * Math.PI;
+    const th = swing * Math.sin(q);
+    const sh = th - 0.95 * Math.max(0, Math.cos(q));
+    return { kx: Math.sin(th) * L1, ky: Math.cos(th) * L1, fx: Math.sin(th) * L1 + Math.sin(sh) * L2, fy: Math.cos(th) * L1 + Math.cos(sh) * L2 };
+  });
+  const hy = ground - Math.max(legs[0].fy, legs[1].fy); // the stance foot is on the ground: the bob
+  const line = (w: number, pts: number[]) => {
+    c.lineWidth = w;
+    c.beginPath();
+    c.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
+    c.stroke();
+  };
+  for (const l of legs) {
+    line(woman ? 4.5 : 6, [hx, hy, hx + l.kx, hy + l.ky, hx + l.fx, hy + l.fy]);
+    line(woman ? 3 : 4, [hx + l.fx - 1, hy + l.fy, hx + l.fx + (woman ? 4 : 6), hy + l.fy]); // the shoe
+  }
+  // The coat: from the shoulders, leaning a little into the walk, its hem out over the knees.
+  const sx = hx + 3;
+  const sy = hy - 40;
+  const hemY = hy + (woman ? 27 : 19);
+  const at = (l: (typeof legs)[0]) => (woman ? (l.kx + l.fx) * 0.5 : l.kx);
+  const front = Math.max(woman ? 9 : 8, Math.max(at(legs[0]), at(legs[1])) + 3);
+  const back = Math.min(woman ? -9 : -8, Math.min(at(legs[0]), at(legs[1])) - 3);
+  c.beginPath();
+  c.moveTo(sx - (woman ? 6 : 8), sy);
+  c.lineTo(sx + (woman ? 5 : 7), sy);
+  c.lineTo(hx + (woman ? 5 : 7), hy - 14); // the waist
+  c.lineTo(hx + front, hemY);
+  c.lineTo(hx + back, hemY);
+  c.lineTo(hx - (woman ? 6 : 8), hy - 14);
+  c.closePath();
+  c.fill();
+  // The arms, swinging against the legs; the umbrella man holds his up in front of him.
+  const arm = (a: number) => line(5, [sx, sy + 3, sx + Math.sin(a) * 15, sy + 3 + Math.cos(a) * 15, sx + Math.sin(a * 1.4) * 29, sy + 3 + Math.cos(a * 1.4) * 28]);
+  arm(-0.45 * Math.sin(p));
+  if (umbrella) line(5, [sx, sy + 3, sx + 9, sy + 14, sx + 5, sy + 5]);
+  else arm(0.45 * Math.sin(p));
+  // The neck, the head; the hat, or the cloche, or the umbrella over it all.
+  line(5, [sx, sy, sx + 1, sy - 5]);
+  c.beginPath();
+  c.arc(sx + 1, sy - 11, woman ? 6.5 : 7, 0, Math.PI * 2);
+  c.fill();
+  if (umbrella) {
+    line(2, [sx + 5, sy + 5, sx + 3, sy - 30]);
+    c.beginPath();
+    c.ellipse(sx + 3, sy - 26, 26, 11, 0, Math.PI, 0);
+    c.fill();
+  } else if (woman) {
+    c.beginPath();
+    c.ellipse(sx + 1, sy - 15, 8.5, 6, 0, Math.PI, 0); // the cloche
+    c.fill();
+    line(3, [sx - 8, sy - 14, sx + 10, sy - 14]);
+  } else {
+    line(3, [sx - 11, sy - 17, sx + 13, sy - 17]); // the brim, and the crown
+    c.fillRect(sx - 6, sy - 26, 13, 9);
+  }
+}
+
+/**
+ * The passers-by's material: the flipbook cut out (alpha test) and painted one dark ink, no fog, no lights. Instanced:
+ * each instance's `iCell` is (atlas cell, facing ±1); the mirror is done in the UVs, so the plane's face stays front.
+ */
+function walkerMaterial(bag: ResourceBag): THREE.ShaderMaterial {
+  return bag.track(
+    new THREE.ShaderMaterial({
+      uniforms: { map: { value: bag.track(walkCycleTexture()) }, ink: { value: new THREE.Color(0x0b0b0e) } },
+      vertexShader: /* glsl */ `
+        attribute vec2 iCell;
+        varying vec2 vUv;
+        void main() {
+          float row = floor((iCell.x + 0.5) / ${WALK_FRAMES.toFixed(1)});
+          float col = iCell.x - row * ${WALK_FRAMES.toFixed(1)};
+          float u = iCell.y < 0.0 ? 1.0 - uv.x : uv.x;
+          vUv = vec2((col + u) / ${WALK_FRAMES.toFixed(1)}, 1.0 - (row + 1.0 - uv.y) / ${WALK_KINDS.toFixed(1)});
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D map;
+        uniform vec3 ink;
+        varying vec2 vUv;
+        void main() {
+          if (texture2D(map, vUv).a < 0.5) discard;
+          gl_FragColor = vec4(ink, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }),
+  );
 }
 
 /**

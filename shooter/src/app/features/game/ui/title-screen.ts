@@ -5,12 +5,14 @@ import {
   DestroyRef,
   ElementRef,
   inject,
+  isDevMode,
   output,
   signal,
   viewChild,
   viewChildren,
 } from '@angular/core';
 import type { GameMode } from '../engine/game-events';
+import type { RoomId } from '../engine/map/rooms';
 import { ControlsList } from './controls-list';
 import { GraphicsSettings } from './graphics-settings';
 import { MenuAudio } from './menu-audio';
@@ -22,6 +24,23 @@ interface MenuItem {
 
 /** Seconds of the fade to black before the run starts (the music fades with it). */
 const LEAVE_SECONDS = 0.6;
+
+/** Dev map select: where a story game can start, in the order he meets them. */
+export const DEV_MAPS: readonly { id: RoomId | 'street'; label: string }[] = [
+  { id: 'apartment', label: 'His apartment (the opening)' },
+  { id: 'street', label: 'Delancey Street' },
+  { id: 'office', label: 'The agency office' },
+  { id: 'hartsRoom', label: "Hart's room" },
+  { id: 'bar', label: 'The Last Call' },
+  { id: 'backroom', label: "The Eye's back room" },
+  { id: 'flat', label: 'The tenement flat' },
+  { id: 'hall', label: 'The tenement hall' },
+  { id: 'shaft', label: 'The air shaft' },
+  { id: 'flat2', label: 'The flat across the shaft' },
+  { id: 'tunnel', label: 'The tunnel' },
+  { id: 'hotel', label: 'The Riverside lobby' },
+  { id: 'hotel3', label: 'The Riverside, third floor' },
+];
 
 /**
  * Title screen (spec 0007), after VESPER's: a painted night scene drifting slowly behind rain and film grain, the
@@ -38,6 +57,8 @@ const LEAVE_SECONDS = 0.6;
 export class TitleScreen {
   /** The player chose NEW GAME (the story) or ARENA (after the fade to black). */
   readonly start = output<GameMode>();
+  /** Dev map select: a story game straight into this map. */
+  readonly devStart = output<RoomId | 'street'>();
 
   protected readonly audio = inject(MenuAudio);
   protected readonly items: MenuItem[] = [
@@ -45,7 +66,12 @@ export class TitleScreen {
     { label: 'ARENA', action: () => this.newGame('arena') },
     { label: 'CONTROLS', action: () => this.showControls.set(true) },
     { label: 'FULLSCREEN', action: () => this.toggleFullscreen() },
+    // Dev builds only (ng serve), never in a production build.
+    ...(isDevMode() ? [{ label: 'SELECT MAP', action: () => this.showMaps.set(true) }] : []),
   ];
+  protected readonly maps = DEV_MAPS;
+  protected readonly showMaps = signal(false);
+  private readonly mapButtons = viewChildren<ElementRef<HTMLButtonElement>>('map');
   protected readonly focused = signal(0);
   protected readonly marker = signal({ x: 0, y: 0, w: 0, visible: false });
   protected readonly flash = signal(0);
@@ -70,6 +96,7 @@ export class TitleScreen {
     // The controls panel takes the focus while it is open.
     afterRenderEffect(() => {
       if (this.showControls()) this.backButton()?.nativeElement.focus();
+      if (this.showMaps()) this.mapButtons()[0]?.nativeElement.focus();
     });
   }
 
@@ -99,8 +126,36 @@ export class TitleScreen {
     this.buttons()[2]?.nativeElement.focus();
   }
 
+  protected closeMaps(): void {
+    this.showMaps.set(false);
+    this.buttons()[this.items.length - 1]?.nativeElement.focus();
+  }
+
+  protected pickMap(id: RoomId | 'street'): void {
+    if (this.leaving()) return;
+    this.audio.shot();
+    this.flash.update((n) => n + 1);
+    this.leaving.set(true);
+    this.audio.leaveMenu(LEAVE_SECONDS);
+    setTimeout(() => this.devStart.emit(id), LEAVE_SECONDS * 1000);
+  }
+
   protected onKey(e: KeyboardEvent): void {
     if (this.leaving()) return;
+    if (this.showMaps()) {
+      if (e.key === 'Escape' || e.key === 'Backspace') {
+        e.preventDefault();
+        this.closeMaps();
+        return;
+      }
+      const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const all = this.mapButtons().map((b) => b.nativeElement);
+      const i = all.indexOf(document.activeElement as HTMLButtonElement);
+      all[(i + step + all.length) % all.length]?.focus();
+      return;
+    }
     if (this.showControls()) {
       if (this.controlsList()?.listening) return; // Esc there cancels the new key, not the panel
       if (e.key === 'Escape' || e.key === 'Backspace') {
