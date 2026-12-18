@@ -5,7 +5,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Aabb, Vec2 } from '../collision';
 import { voiceSlug } from '../sound-bank';
-import { collisionBoxes, CURB, FRONT, SIDE_STREET, SUBWAY, SUBWAY_BOX, subwayFloorY } from './layout';
+import { collisionBoxes, CURB, FRONT, SIDE_STREET, SUBWAY, SUBWAY_BOX, streetFloorY } from './layout';
 
 /**
  * Vesper wakes at 23:47 (spec 0020): the night is the city's working day, so Delancey has people on it. Walkers under
@@ -342,7 +342,7 @@ export class Pedestrians {
   /** Thomas has a gun out (not bare hands): people notice. */
   armed = false;
   /** Someone in the street says something: the engine plays it from where they are (and subtitles it). */
-  onSay?: (said: { speaker: string; text: string; voice: string; x: number; z: number }, subtitle: boolean) => void;
+  onSay?: (said: { speaker: string; text: string; voice: string; x: number; z: number; at: { readonly x: number; readonly z: number } }, subtitle: boolean) => void;
   /** A walker's footstep within STEP_HEARD of the camera (spec 0033); `heavy`: a man's. */
   onStep?: (x: number, z: number, heavy: boolean) => void;
   /** The camera, as of this frame's update (for the footsteps). */
@@ -474,7 +474,7 @@ export class Pedestrians {
     const pool = pool0.length > 1 ? pool0.filter((l) => l !== this.lastLines.get(k)) : pool0;
     const text = pool[Math.floor(Math.random() * pool.length)];
     this.lastLines.set(k, text);
-    this.onSay({ speaker: set.who.replace(/^THE /, ''), text, voice: streetVoice(p.spec.name, text), x: p.pos.x, z: p.pos.z }, subtitle);
+    this.onSay({ speaker: set.who.replace(/^THE /, ''), text, voice: streetVoice(p.spec.name, text), x: p.pos.x, z: p.pos.z, at: p.pos }, subtitle);
   }
 
   /** Thomas walks by with a gun out: whoever's close and sees him says something (now and then, not everyone). */
@@ -573,7 +573,7 @@ export class Pedestrians {
   }
 
   /** Thomas speaks to them: a line back (never the same twice running), and they carry on. */
-  talk(from: { x: number; y: number; z: number }): { speaker: string; text: string; voice: string; x: number; z: number } | null {
+  talk(from: { x: number; y: number; z: number }): { speaker: string; text: string; voice: string; x: number; z: number; at: { readonly x: number; readonly z: number } } | null {
     const p = this.listener(from);
     if (!p) return null;
     const { who, lines } = PED_LINES[p.spec.name];
@@ -581,7 +581,7 @@ export class Pedestrians {
     const pool = lines.filter((l) => l !== last);
     const text = pool[Math.floor(Math.random() * pool.length)];
     this.lastLines.set(p.spec.name, text);
-    return { speaker: who.replace(/^THE /, ''), text, voice: streetVoice(p.spec.name, text), x: p.pos.x, z: p.pos.z };
+    return { speaker: who.replace(/^THE /, ''), text, voice: streetVoice(p.spec.name, text), x: p.pos.x, z: p.pos.z, at: p.pos };
   }
 
   /** Someone at their spot, at ease (not run off, not hiding his head). */
@@ -665,7 +665,7 @@ export class Pedestrians {
     p.speed = PED_WALK.min + Math.random() * (PED_WALK.max - PED_WALK.min);
     p.mode = 'walk';
     route.at(s, tmp);
-    p.pos.set(tmp.x, subwayFloorY(tmp.x, tmp.z), tmp.z);
+    p.pos.set(tmp.x, streetFloorY(tmp.x, tmp.z), tmp.z);
     p.yaw = Math.atan2(-tmp.dx * dir, -tmp.dz * dir);
     this.play(p, 'walk');
   }
@@ -677,7 +677,7 @@ export class Pedestrians {
     if (!p) return;
     p.spot = spot;
     p.mode = 'stand';
-    p.pos.set(spot.x, 0, spot.z);
+    p.pos.set(spot.x, streetFloorY(spot.x, spot.z), spot.z);
     p.yaw = spot.yaw;
     this.play(p, spot.role === 'sitter' ? 'sit' : 'smoke');
     // Not all in step.
@@ -817,7 +817,7 @@ export class Pedestrians {
     const mz = tz - p.pos.z;
     p.pos.x = tx;
     p.pos.z = tz;
-    p.pos.y = subwayFloorY(tx, tz);
+    p.pos.y = streetFloorY(tx, tz);
     if (mx * mx + mz * mz > 1e-8) p.yaw = turnToward(p.yaw, Math.atan2(-mx, -mz), dt * 8);
     if (this.onStep) this.step(p, Math.hypot(mx, mz));
   }

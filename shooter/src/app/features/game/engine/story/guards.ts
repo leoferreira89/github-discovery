@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Aabb, resolveAgainstWorld } from '../collision';
 import { CONFIG } from '../config';
 import { Enemy, hasLineOfSight } from '../enemy';
-import { YARD_X } from '../map/layout';
+import { streetFloorY, YARD_X } from '../map/layout';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import type { ThugLibrary } from '../thug-model';
@@ -223,7 +223,7 @@ export class GuardSystem {
   attachPhysics(physics: Physics): void {
     for (const g of this.guards) {
       const e = g.enemy;
-      if (e.alive && !e.character) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, 0, e.position.z);
+      if (e.alive && !e.character) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, streetFloorY(e.position.x, e.position.z), e.position.z);
     }
   }
 

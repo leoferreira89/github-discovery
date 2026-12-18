@@ -13,6 +13,7 @@ import {
   BuildingDef,
   collisionBoxes,
   CURB,
+  SIDEWALK_Y,
   FENCE_HEIGHT,
   FENCES,
   FRONT,
@@ -168,7 +169,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const slab = bag.track(sidewalkTexture());
   const walkMat = bag.track(new THREE.MeshStandardMaterial({ map: slab, roughness: 0.85 }));
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
-  const SIDEWALK_Y = 0.1;
+  // (SIDEWALK_Y, from the layout: the physics stand people on it.)
   // The south sidewalk breaks for the side street (spec 0019).
   const sideGap = { x0: SIDE_STREET.x - SIDE_STREET.half, x1: SIDE_STREET.x + SIDE_STREET.half };
   for (const [s, x0, x1] of [

@@ -84,6 +84,40 @@ export function subwayFloorY(x: number, z: number): number {
   return Math.max(bottom, SUBWAY_TOP_Y - ((SUBWAY_STAIR_TOP - x) / (S.steps * SUBWAY_RUN)) * S.depth);
 }
 
+/** The sidewalks' top: their slabs and curbs stand this far above the road. */
+export const SIDEWALK_Y = 0.1;
+/** Delancey's half length as built (arena STREET_LEN / 2): its sidewalks run this far either way. */
+const WALK_HALF = HALF_LEN + 10;
+const slab = (minX: number, maxX: number, minZ: number, maxZ: number): Aabb => ({ minX, maxX, minZ, maxZ, minY: 0, maxY: SIDEWALK_Y });
+/**
+ * The sidewalks as solid slabs, from each curb's road face to the building fronts, so feet stand on the paving and
+ * not 10 cm inside it: Delancey's (the south one broken for the side street), the avenue's and the side street's.
+ */
+export const SIDEWALK_SLABS: readonly Aabb[] = (() => {
+  const c = CURB - 0.05;
+  const A = AVENUE;
+  const S = SIDE_STREET;
+  const ax0 = A.x - A.half;
+  const ax1 = A.x + A.half;
+  return [
+    slab(-WALK_HALF, WALK_HALF, -FRONT, -c),
+    slab(-WALK_HALF, S.x - S.half, c, FRONT),
+    slab(S.x + S.half, WALK_HALF, c, FRONT),
+    slab(ax0 - A.walk, ax0, A.bankZ, A.southZ),
+    slab(ax1, ax1 + A.walk, A.bankZ, -c),
+    slab(ax1, ax1 + A.walk, c, A.southZ),
+    slab(S.x - S.half - S.walk, S.x - S.half, c, S.southZ),
+    slab(S.x + S.half, S.x + S.half + S.walk, c, S.southZ),
+  ];
+})();
+/** Height of the street's floor at (x, z): the subway's stairs and passage, the sidewalks, else the road (0). */
+export function streetFloorY(x: number, z: number): number {
+  const S = SUBWAY;
+  if (z >= S.z0 && z <= S.z1 && x >= S.passageX && x <= S.x1) return subwayFloorY(x, z);
+  for (const b of SIDEWALK_SLABS) if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return SIDEWALK_Y;
+  return 0;
+}
+
 /** The Eye's twelve crates of "machine parts", in the back of the yard (spec 0011). */
 export const MACHINE_PARTS: readonly Vec2[] = [
   { x: 81, z: -6 },

@@ -1,5 +1,7 @@
 import {
   CURB,
+  SIDEWALK_Y,
+  streetFloorY,
   SUBWAY,
   SUBWAY_BOX,
   subwayFloorY,
@@ -141,5 +143,16 @@ describe('Delancey Street layout (spec 0004)', () => {
     expect(subwayFloorY(SUBWAY.x1 - 0.05, -8.4)).toBeCloseTo(0.1);
     expect(subwayFloorY(SUBWAY.x0 + 0.1, -8.4)).toBeCloseTo(0.1 - SUBWAY.depth);
     expect(subwayFloorY(SUBWAY.x0, -10)).toBe(0);
+  });
+
+  it('stands people on the sidewalks, the road below them, and the subway stairs where they are', () => {
+    expect(streetFloorY(0, -(CURB + 2))).toBe(SIDEWALK_Y);
+    expect(streetFloorY(-40, FRONT - 0.5)).toBe(SIDEWALK_Y);
+    expect(streetFloorY(0, 0)).toBe(0);
+    expect(streetFloorY(42, CURB + 2)).toBe(0); // the side street's road
+    expect(streetFloorY(AVENUE.x, 20)).toBe(0); // the avenue's road
+    expect(streetFloorY(AVENUE.x - AVENUE.half - 1, 20)).toBe(SIDEWALK_Y);
+    expect(streetFloorY(SUBWAY.x0 + 0.1, -8.4)).toBeCloseTo(0.1 - SUBWAY.depth);
+    expect(streetFloorY(-15, -540)).toBe(0); // the rooms off the street
   });
 });

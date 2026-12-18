@@ -20,7 +20,7 @@ import { HOTEL_FLOOR_PEOPLE } from './map/rooms/hotel-floor';
 import { RoomPeople } from './map/rooms/room-people';
 import type { ShootableLight } from './map/lights';
 import { STORY_SPOTS } from './map/story-dressing';
-import { AVENUE, BOUNDARY_WALLS, SUBWAY_BOX, YARD_X } from './map/layout';
+import { AVENUE, BOUNDARY_WALLS, streetFloorY, SUBWAY_BOX, YARD_X } from './map/layout';
 
 /** What Thomas says at the edge of where he can go (spec 0019). */
 const BOUNDARY_LINES = [
@@ -246,7 +246,7 @@ export class GameEngine {
       }
       // Close by, on the voice bus: the street ducks under it (spec 0033).
       const near = Math.hypot(said.x - this.camera.position.x, said.z - this.camera.position.z) < 8;
-      this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0, near ? 'voice' : 'sfx');
+      this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0, near ? 'voice' : 'sfx', 1, said.at);
     };
     this.post = new NoirPost(this.renderer, this.scene, this.camera);
     this.highlight = new InteractHighlight(this.scene);
@@ -340,8 +340,8 @@ export class GameEngine {
       for (const { kind, root } of this.arena.looseProps) physics.addLoose(kind, root);
       const P = CONFIG.player;
       const pp = this.player.position;
-      this.player.setCharacter(physics.addCharacter(P.bodyRadius, P.height, pp.x, pp.y, pp.z));
-      for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, 0, e.position.z);
+      this.player.setCharacter(physics.addCharacter(P.bodyRadius, P.height, pp.x, Math.max(pp.y, streetFloorY(pp.x, pp.z)), pp.z));
+      for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, streetFloorY(e.position.x, e.position.z), e.position.z);
       this.physics = physics;
     } catch (err) {
       console.warn('Physics failed to load; using simple box collision.', err);
@@ -711,7 +711,7 @@ export class GameEngine {
     const seconds = Math.max(2.4, said.text.split(/\s+/).length * 0.38 + 1);
     this.sink.event({ type: 'say', speaker: said.speaker, text: said.text, seconds });
     // In their own voice, from where they stand.
-    this.sounds.playAt(said.voice, said.x, said.z, 1, 30, 0);
+    this.sounds.playAt(said.voice, said.x, said.z, 1, 30, 0, 'sfx', 1, said.at);
   }
 
   /** The street's people (spec 0020): a fight sends them running; indoors, nobody's drawn. */

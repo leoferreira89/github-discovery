@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { Aabb } from './collision';
 import { CONFIG } from './config';
-import { PropKind } from './map/layout';
+import { PropKind, SIDEWALK_SLABS } from './map/layout';
 
 /** Collision shape and mass of each loose prop (origin at its base). */
 export const PROP_BODIES: Partial<Record<PropKind, { shape: 'cyl'; r: number; h: number; mass: number } | { shape: 'box'; hx: number; hy: number; hz: number; mass: number }>> = {
@@ -105,7 +105,8 @@ export class Physics {
   static async create(boxes: readonly Aabb[]): Promise<Physics> {
     await RAPIER.init();
     const physics = new Physics(new RAPIER.World({ x: 0, y: -CONFIG.gravity, z: 0 }));
-    physics.addStatic(boxes);
+    // The sidewalks too (their top is 10 cm up): only Rapier needs them, so bullets and sight lines don't see them.
+    physics.addStatic([...boxes, ...SIDEWALK_SLABS]);
     // A zero-length step fills the query structures, so characters see the scenery before the first real step.
     physics.world.timestep = 0;
     physics.world.step();

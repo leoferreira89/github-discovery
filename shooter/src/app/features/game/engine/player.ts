@@ -3,7 +3,7 @@ import { Aabb, damp, groundHeightAt, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
 import { animateLegs, Humanoid, Motion } from './humanoid';
 import { InputController } from './input';
-import { PLAYER_START } from './map/layout';
+import { PLAYER_START, streetFloorY } from './map/layout';
 import type { Character } from './physics';
 import { Progression } from './progression';
 import { buildThomas } from './thomas';
@@ -68,8 +68,9 @@ export class Player {
   reset(): void {
     this.ladder = null;
     this.rise = null;
-    this.position.set(PLAYER_START.x, 0, PLAYER_START.z);
-    this.character?.teleport(PLAYER_START.x, 0, PLAYER_START.z);
+    const y0 = streetFloorY(PLAYER_START.x, PLAYER_START.z);
+    this.position.set(PLAYER_START.x, y0, PLAYER_START.z);
+    this.character?.teleport(PLAYER_START.x, y0, PLAYER_START.z);
     this.health = this.maxHealth;
     this.velocityY = 0;
     this.grounded = true;
@@ -345,10 +346,11 @@ export class Player {
   teleport(x: number, z: number): void {
     this.ladder = null;
     this.rise = null;
-    this.position.set(x, 0, z);
+    const y = streetFloorY(x, z);
+    this.position.set(x, y, z);
     this.velocityY = 0;
     this.diving = null;
-    this.character?.teleport(x, 0, z);
+    this.character?.teleport(x, y, z);
     this.syncModel();
   }
 

@@ -263,6 +263,15 @@ class Loop implements Emitter, LoopState {
   }
 }
 
+/** A placed sound following its source (`SoundBank.playAt`'s `follow`). */
+interface Follower {
+  gain: GainNode;
+  panner: StereoPannerNode;
+  at: { readonly x: number; readonly z: number };
+  volume: number;
+  range: number;
+}
+
 export class SoundBank {
   private readonly ctx: AudioContext | null;
   private readonly out: GainNode | null;
@@ -286,6 +295,9 @@ export class SoundBank {
   /** The jukebox's song (spec 0025): one at a time, its level and muffling set every frame by where Thomas is. */
   private songNodes: { src: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
   private listener: Listener = { x: 0, z: 0, rightX: 1, rightZ: 0 };
+  /** Placed sounds that follow a moving source (a passer-by talking as they walk): re-aimed every few frames. */
+  private readonly followers = new Set<Follower>();
+  private followTick = 0;
   /** Every new sound's speed: slow motion plays them slower and deeper (spec 0013). */
   rate = 1;
 
@@ -336,6 +348,8 @@ export class SoundBank {
   setListener(l: Listener): void {
     this.listener = l;
     this.updateEmitters();
+    // Every 4th frame is plenty: the level and pan glide there (40 ms), so nobody hears the steps.
+    if (this.followers.size && ++this.followTick % 4 === 0) this.updateFollowers();
     this.updateMix();
   }
 
@@ -367,7 +381,18 @@ export class SoundBank {
    * Plays `url` at `volume`, panned −1..1, pitched ±`jitter` (× `pitch`). On a `channel` it cuts what that channel was
    * playing, and goes on the voice bus unless told otherwise; otherwise it counts against the one-shot cap.
    */
-  play(url: string, volume = 1, pan = 0, jitter = 0.04, channel?: string, onEnded?: () => void, bus?: Bus, pitch = 1, far = false): void {
+  play(
+    url: string,
+    volume = 1,
+    pan = 0,
+    jitter = 0.04,
+    channel?: string,
+    onEnded?: () => void,
+    bus?: Bus,
+    pitch = 1,
+    far = false,
+    onStart?: (gain: GainNode, panner: StereoPannerNode, src: AudioBufferSourceNode) => void,
+  ): void {
     const ctx = this.ctx;
     // No sound to wait for: whatever follows it happens now.
     if (!ctx || !this.out || !this.busses || volume <= 0.001) return onEnded?.();
@@ -400,6 +425,7 @@ export class SoundBank {
         onEnded?.();
       };
       src.start();
+      onStart?.(gain, panner, src);
       if (slot) {
         // Cut for a fight's sound: a quick fade, not a click.
         slot.stop = () => {
@@ -453,17 +479,50 @@ export class SoundBank {
 
   /**
    * Plays `url` from a point in the world: quieter with distance (silent past `range` metres), panned to its side.
-   * Past half its range it goes through the far low-pass (amb and sfx only).
+   * Past half its range it goes through the far low-pass (amb and sfx only). With `follow` (a live position, such as
+   * a walker's), the level and pan keep up with it, and with the listener, while it plays.
    */
-  playAt(url: string, x: number, z: number, volume = 1, range = 40, jitter = 0.05, bus: Bus = 'sfx', pitch = 1): void {
+  playAt(
+    url: string,
+    x: number,
+    z: number,
+    volume = 1,
+    range = 40,
+    jitter = 0.05,
+    bus: Bus = 'sfx',
+    pitch = 1,
+    follow?: { readonly x: number; readonly z: number },
+  ): void {
+    const { level, pan, d } = this.placed(x, z, volume, range);
+    if (d >= range) return;
+    const onStart = follow
+      ? (gain: GainNode, panner: StereoPannerNode, src: AudioBufferSourceNode) => {
+          const f: Follower = { gain, panner, at: follow, volume, range };
+          this.followers.add(f);
+          src.addEventListener('ended', () => this.followers.delete(f));
+        }
+      : undefined;
+    this.play(url, level, pan, jitter, undefined, undefined, bus, pitch, d > range / 2, onStart);
+  }
+
+  /** A sound at (x, z) from the listener: its level (fading to nothing at `range`), its pan and its distance. */
+  private placed(x: number, z: number, volume: number, range: number): { level: number; pan: number; d: number } {
     const l = this.listener;
     const dx = x - l.x;
     const dz = z - l.z;
     const d = Math.hypot(dx, dz);
-    if (d >= range) return;
-    const fall = 1 - d / range;
+    const fall = Math.max(0, 1 - d / range);
     const pan = d > 0.5 ? ((dx * l.rightX + dz * l.rightZ) / d) * 0.75 : 0;
-    this.play(url, volume * fall * fall, pan, jitter, undefined, undefined, bus, pitch, d > range / 2);
+    return { level: volume * fall * fall, pan, d };
+  }
+
+  private updateFollowers(): void {
+    const t = this.ctx?.currentTime ?? 0;
+    for (const f of this.followers) {
+      const { level, pan } = this.placed(f.at.x, f.at.z, f.volume, f.range);
+      f.gain.gain.setTargetAtTime(level, t, 0.04);
+      f.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.04);
+    }
   }
 
   stop(channel: string): void {
