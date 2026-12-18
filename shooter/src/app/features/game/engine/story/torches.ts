@@ -30,7 +30,7 @@ interface Lamp {
 }
 
 const BeamShader = {
-  uniforms: { length: { value: TORCH.beam as number }, opacity: { value: 0.08 } },
+  uniforms: { reach: { value: TORCH.beam as number }, opacity: { value: 0.08 } },
   vertexShader: /* glsl */ `
     varying vec3 vPos;
     varying vec3 vNormalView;
@@ -44,13 +44,13 @@ const BeamShader = {
     }
   `,
   fragmentShader: /* glsl */ `
-    uniform float length;
+    uniform float reach;
     uniform float opacity;
     varying vec3 vPos;
     varying vec3 vNormalView;
     varying vec3 vViewPos;
     void main() {
-      float t = clamp(-vPos.z / length, 0.0, 1.0);
+      float t = clamp(-vPos.z / reach, 0.0, 1.0);
       // Brightest near the lens, gone at the far end; soft at its silhouette.
       float along = pow(1.0 - t, 1.6) * smoothstep(0.0, 0.06, t);
       float face = pow(abs(dot(normalize(vNormalView), normalize(-vViewPos))), 1.4);

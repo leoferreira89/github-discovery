@@ -277,6 +277,151 @@ def shirt_body():
 
 shirt = shirt_body()
 
+# =========================================================================== the new coat body (2026-12-18)
+# Thomas as redesigned from the canon art (thomas5: images/thomas5/sheet_a.png, his head built on its own and set on,
+# thomas_head_graft.py -> images/hunyuan/thomas5_full.glb). It takes the place of the body Mixamo skinned: turned and
+# scaled onto it, its shins over the old shins, the old body's skin weights (nearest face), each side's arm and leg
+# bones kept off the other side. The skeleton and every clip stay as they are.
+COAT_SRC = os.path.join(HERE, "images", "hunyuan", "thomas5_full.glb")
+
+
+def coat_body(old):
+    if not os.path.exists(COAT_SRC):
+        print(f"COAT kept: no {COAT_SRC}")
+        return old
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=COAT_SRC)
+    new = [o for o in bpy.data.objects if o not in before]
+    nb = next(o for o in new if o.type == "MESH")
+    for o in new:
+        if o is not nb:
+            bpy.data.objects.remove(o, do_unlink=True)
+    nb.parent = None
+    for mat in nb.data.materials:
+        for n in mat.node_tree.nodes:
+            if n.type == "TEX_IMAGE" and n.image:
+                n.image.name = mat.name.lower() + "_albedo"
+    rest = rig.data.pose_position
+    rig.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+
+    def world(o):
+        ev = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        return [ev.matrix_world @ v.co for v in ev.data.vertices]
+
+    def shins(vs, z0):
+        b = [v for v in vs if z0 + 0.1 < v.z < z0 + 0.45]
+        return Vector(((min(v.x for v in b) + max(v.x for v in b)) / 2, (min(v.y for v in b) + max(v.y for v in b)) / 2, 0))
+
+    def hands(vs):  # where the arms end: the outermost 4 cm on his +X side
+        x1 = max(v.x for v in vs)
+        b = [v for v in vs if v.x > x1 - 0.04]
+        return x1, sum(v.z for v in b) / len(b), sum(v.y for v in b) / len(b)
+
+    ov = world(old)
+    nb.matrix_world = Matrix.Rotation(math.pi, 4, "Z") @ nb.matrix_world
+    bpy.context.view_layer.update()
+    nv = world(nb)
+    ozs, nzs = [v.z for v in ov], [v.z for v in nv]
+    s = (max(ozs) - min(ozs)) / (max(nzs) - min(nzs))
+    ho, hn = shins(ov, min(ozs)), shins([v * s for v in nv], min(nzs) * s)
+    off = Vector((ho.x - hn.x, ho.y - hn.y, min(ozs) - min(nzs) * s))
+    nb.matrix_world = Matrix.Translation(off) @ Matrix.Diagonal((s, s, s, 1)) @ nb.matrix_world
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    nb.select_set(True)
+    bpy.context.view_layer.objects.active = nb
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    a, b = hands(ov), hands([v.co for v in nb.data.vertices])
+    print(f"COAT scaled x{s:.3f}, moved ({off.x:+.3f}, {off.y:+.3f}, {off.z:+.3f}); {len(nb.data.polygons)} faces")
+    print(f"COAT hands: old x {a[0]:.3f} z {a[1]:.3f} y {a[2]:+.3f}; new x {b[0]:.3f} z {b[1]:.3f} y {b[2]:+.3f}")
+
+    # His arms hang lower than the body Mixamo bound (its A-pose is wider). The rig's arms are turned down onto his
+    # for the transfer, and he is then taken back out of that pose (inverse skinning), so he is bound in the rig's
+    # own rest pose like the body he replaces.
+    rig.data.pose_position = "POSE"
+    rig.animation_data.action = None
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
+    bpy.context.view_layer.update()
+    for side, sx in (("Right", 1), ("Left", -1)):
+        sh_w = bone_w(f"mixamorig:{side}Arm")
+        d0 = Vector((sx * a[0], a[2], a[1])) - sh_w
+        d1 = Vector((sx * b[0], b[2], b[1])) - sh_w
+        q = d0.rotation_difference(d1).to_matrix().to_4x4()
+        pb = rig.pose.bones[f"mixamorig:{side}Arm"]
+        turn_w = Matrix.Translation(sh_w) @ q @ Matrix.Translation(-sh_w)
+        pb.matrix = rig.matrix_world.inverted() @ turn_w @ rig.matrix_world @ pb.matrix
+        bpy.context.view_layer.update()
+        print(f"COAT {side} arm turned {math.degrees(d0.angle(d1)):.1f} deg onto his")
+
+    dt = nb.modifiers.new("weights", "DATA_TRANSFER")
+    dt.object = old
+    dt.use_object_transform = True
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    with bpy.context.temp_override(object=nb, active_object=nb, selected_objects=[nb]):
+        bpy.ops.object.datalayout_transfer(modifier=dt.name)
+        bpy.ops.object.modifier_apply(modifier=dt.name)
+
+    hips = bone_w(HIPS)
+    chest = abs(bone_w("mixamorig:RightArm").x - hips.x) * 0.8
+    feet = bone_w("mixamorig:LeftLeg").z  # below the knees the legs are apart, under the hem
+    groups = {g.index: g.name for g in nb.vertex_groups}
+    cleaned = 0
+    for v in nb.data.vertices:
+        dx = v.co.x - hips.x
+        if abs(dx) < 0.02:
+            continue
+        other = "Left" if dx > 0 else "Right"  # his right is +X
+        for g in list(v.groups):
+            n = groups[g.group]
+            if not n.startswith("mixamorig:" + other) or g.weight == 0:
+                continue
+            leg = any(p in n for p in ("UpLeg", "Leg", "Foot", "ToeBase"))
+            if (leg and v.co.z < feet) or (not leg and abs(dx) > chest):
+                nb.vertex_groups[g.group].remove([v.index])
+                cleaned += 1
+    with bpy.context.temp_override(object=nb, active_object=nb, selected_objects=[nb]):
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+        bpy.ops.object.vertex_group_limit_total(limit=4)
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+    print(f"COAT weights from Mixamo's body; {cleaned} other-side weights dropped")
+    mw, mwi = rig.matrix_world, rig.matrix_world.inverted()
+    skin = {pb.name: mw @ pb.matrix @ rig.data.bones[pb.name].matrix_local.inverted() @ mwi for pb in rig.pose.bones}
+    moved = 0
+    for v in nb.data.vertices:
+        m = Matrix.Diagonal((0, 0, 0, 0))
+        tot = 0.0
+        for g in v.groups:
+            if g.weight > 0 and groups.get(g.group) in skin:
+                m = m + skin[groups[g.group]] * g.weight
+                tot += g.weight
+        if tot > 0:
+            p = (m * (1 / tot)).inverted() @ v.co
+            moved = max(moved, (p - v.co).length)
+            v.co = p
+    nb.data.update()
+    print(f"COAT taken out of the transfer pose (furthest vertex moved {moved:.2f} m)")
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
+    nb.parent = rig
+    nb.matrix_parent_inverse = rig.matrix_world.inverted()
+    am = nb.modifiers.new("Armature", "ARMATURE")
+    am.object = rig
+    rig.data.pose_position = rest
+    bpy.data.objects.remove(old, do_unlink=True)
+    nb.name = "Thomas"
+    nb.data.name = "Thomas"
+    bpy.context.view_layer.update()
+    return nb
+
+
+body = coat_body(body)
+
 # The hips' location channel that is (mostly) world up.
 hb = rig.data.bones[HIPS]
 basis = rig.matrix_world.to_3x3() @ hb.matrix_local.to_3x3()

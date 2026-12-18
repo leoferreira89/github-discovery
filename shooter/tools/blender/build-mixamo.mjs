@@ -51,6 +51,9 @@ export const MODELS = [
   { name: 'pensioner', out: 'ped_pensioner_umbrella', height: 1.65, prop: 'umbrella', clips: 'idle,walk,run,cower' },
   { name: 'dandy', out: 'ped_dandy_smoker', height: 1.86, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
   { name: 'cook', out: 'ped_cook_smoker', height: 1.78, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
+  // Jack Hart (2026-12-18): his own Mixamo rig and idle; the walk, run, cower and sit are the gent's. Not in a scene yet
+  // (he is missing all through chapter 1).
+  { name: 'hart', out: 'npc_hart', height: 1.9, clips: 'idle,walk,run,cower,sit_chair' },
 ];
 
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));

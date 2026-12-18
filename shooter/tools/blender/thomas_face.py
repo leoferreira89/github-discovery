@@ -32,6 +32,21 @@ CROWN_Z, CROWN_PX = 1.86, 10.0
 FRONT_CX = 455.0  # the face's middle in the front view
 NOSE_PX, NOSE_FWD = 1020.0, 0.160  # the nose's tip in the profile, and how far in front it is on the mesh
 CHIN_Z = 1.595
+if NAME == "thomas5":
+    # The 2026-12-18 A-pose Thomas: his own close-up (images/thomas5/head.png), lined up on this mesh's measured head
+    # (crown 1.86, nose tip at 1.68 and 0.146 m in front, beard's end at 1.595).
+    PHOTO = os.path.join(HERE, "images", "thomas5", "head.png")
+    SCALE = 2245.0
+    FRONT_CX = 455.0
+    NOSE_PX, NOSE_FWD = 1098.0, 0.146
+DZ = 0.0  # how much taller than Thomas the man is (his head's landmarks are Thomas's, this much higher)
+if NAME == "hart":
+    # Jack Hart (2026-12-18), 1.90 m: images/hart/head.png on his measured head (nose tip 1.73, 0.159 m in front).
+    PHOTO = os.path.join(HERE, "images", "hart", "head.png")
+    SCALE, CROWN_PX, FRONT_CX = 1990.0, 18.0, 448.0
+    NOSE_PX, NOSE_FWD = 1022.0, 0.159
+    DZ = 0.04
+T5 = NAME in ("thomas5", "hart")
 
 
 def smooth(a, b, v):
@@ -51,6 +66,15 @@ W, H = base.size
 print("texture", base.name, W, H)
 photo = bpy.data.images.load(PHOTO)
 PW, PH = photo.size
+if T5:
+    # The backdrop must not land on the head where the mesh's hair is bigger than the photo's: alpha 0 on the grey.
+    px = np.array(photo.pixels[:], np.float32).reshape(PH, PW, 4)
+    bgc = np.median(px[-40:, :40, :3].reshape(-1, 3), 0)
+    d = np.abs(px[..., :3] - bgc).sum(-1)
+    al = np.clip((d - 0.10) / 0.10, 0, 1)
+    px[..., 3] = al * al * (3 - 2 * al)
+    photo.alpha_mode = "STRAIGHT"
+    photo.pixels.foreach_set(px.ravel())
 
 # Per vertex: where it lands on each photo, and how much of each photo it takes.
 me = body.data
@@ -61,19 +85,27 @@ wts = me.color_attributes.new("face_w", "FLOAT_COLOR", "POINT")
 vw = {}
 for v in me.vertices:
     p = mw @ v.co
+    p.z -= DZ
     n = (mw.to_3x3() @ v.normal).normalized()
     fwd, nf = -p.y, -n.y  # the mesh faces -Y
     head = smooth(CHIN_Z - 0.03, CHIN_Z + 0.005, p.z) * (1 - smooth(1.83, 1.86, p.z))
-    wf = head * smooth(0.3, 0.75, nf) * (1 - smooth(0.11, 0.13, abs(p.x)))
+    if T5:
+        # Nothing below the beard's end (the photo's collar sits lower than the mesh's), and the whole face takes the
+        # front photo, the sides of the eye sockets and the nose too (the generated paint drew rings there).
+        head = smooth(CHIN_Z - 0.006, CHIN_Z + 0.012, p.z) * (1 - smooth(1.83, 1.86, p.z))
+    wf = head * (smooth(0.15, 0.55, nf) if T5 and abs(p.x) < 0.07 else smooth(0.3, 0.75, nf)) * (1 - smooth(0.11, 0.13, abs(p.x)))
     wf *= 1 - (1 - smooth(1.6, 1.625, p.z)) * smooth(0.05, 0.07, abs(p.x))  # below the jaw, only the neck
     ws = head * smooth(0.3, 0.75, abs(n.x)) * (1 - wf) * smooth(-0.06, 0.0, fwd)  # not the back of the head
     ws *= (1 - smooth(0.1, 0.12, abs(p.x))) * smooth(1.625, 1.65, p.z)  # not the collar or the coat's shoulders
+    if NAME == "hart":
+        ws *= smooth(-0.025, 0.015, fwd)  # his ears and the hair behind them keep the generated paint (the photo's don't line up)
     vw[v.index] = (wf, ws)
     wts.data[v.index].color = (wf, ws, 0, 1)
 for poly in me.polygons:
     for li in poly.loop_indices:
         vi = me.loops[li].vertex_index
         p = mw @ me.vertices[vi].co
+        p.z -= DZ
         vpx = CROWN_PX + (CROWN_Z - p.z) * SCALE
         ufront = FRONT_CX + p.x * SCALE
         uside = NOSE_PX + (NOSE_FWD + p.y) * SCALE
@@ -95,24 +127,33 @@ def node(kind, **kw):
     return n
 
 
-def tex(img, uvname):
+def tex(img, uvname, alpha=False):
     uvn = node("ShaderNodeUVMap", uv_map=uvname)
     ti = node("ShaderNodeTexImage", image=img, extension="EXTEND")
     t.links.new(uvn.outputs[0], ti.inputs[0])
-    return ti.outputs[0]
+    return (ti.outputs[0], ti.outputs[1]) if alpha else ti.outputs[0]
+
+
+def times(a, b):
+    m = node("ShaderNodeMath", operation="MULTIPLY")
+    t.links.new(a, m.inputs[0])
+    t.links.new(b, m.inputs[1])
+    return m.outputs[0]
 
 
 attr = node("ShaderNodeAttribute", attribute_name="face_w")
 sep = node("ShaderNodeSeparateColor")
 t.links.new(attr.outputs[0], sep.inputs[0])
 m1 = node("ShaderNodeMix", data_type="RGBA")
-t.links.new(sep.outputs[1], m1.inputs[0])
+side_c, side_a = tex(photo, "side", True)
+front_c, front_a = tex(photo, "front", True)
+t.links.new(times(sep.outputs[1], side_a) if T5 else sep.outputs[1], m1.inputs[0])
 t.links.new(tex(base, orig_uv), m1.inputs[6])
-t.links.new(tex(photo, "side"), m1.inputs[7])
+t.links.new(side_c, m1.inputs[7])
 m2 = node("ShaderNodeMix", data_type="RGBA")
-t.links.new(sep.outputs[0], m2.inputs[0])
+t.links.new(times(sep.outputs[0], front_a) if T5 else sep.outputs[0], m2.inputs[0])
 t.links.new(m1.outputs[2], m2.inputs[6])
-t.links.new(tex(photo, "front"), m2.inputs[7])
+t.links.new(front_c, m2.inputs[7])
 em = node("ShaderNodeEmission")
 t.links.new(m2.outputs[2], em.inputs[0])
 out = node("ShaderNodeOutputMaterial")
