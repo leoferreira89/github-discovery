@@ -14,6 +14,8 @@ export const SFX = {
   hitMetal: set('hit_metal', 11),
   hitWood: set('hit_wood', 8),
   impact: set('impact', 5),
+  /** A thrown rock landing: stone on stone, a bounce or two (gen_rock.py). */
+  rock: set('rock', 4),
   bodyFall: set('body_fall', 5),
   glass: set('glass', 6),
   paper: set('paper', 3),

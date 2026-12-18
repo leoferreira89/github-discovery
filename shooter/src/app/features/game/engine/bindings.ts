@@ -18,7 +18,7 @@ export type Action =
   | 'reload'
   | 'interact'
   | 'takedown'
-  | 'whistle'
+  | 'throw'
   | 'medkit'
   | 'caseFile';
 
@@ -39,7 +39,7 @@ export const ACTIONS: readonly { id: Action; label: string }[] = [
   { id: 'reload', label: 'Reload' },
   { id: 'interact', label: 'Examine · use · talk' },
   { id: 'takedown', label: 'Takedown' },
-  { id: 'whistle', label: 'Whistle' },
+  { id: 'throw', label: 'Throw a rock (hold to aim)' },
   { id: 'medkit', label: 'Medkit' },
   { id: 'caseFile', label: 'Case file · close' },
 ];
@@ -59,7 +59,7 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   reload: 'KeyR',
   interact: 'KeyE',
   takedown: 'KeyF',
-  whistle: 'KeyG',
+  throw: 'KeyG',
   medkit: 'KeyH',
   caseFile: 'Tab',
 };

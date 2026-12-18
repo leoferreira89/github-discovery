@@ -49,6 +49,8 @@ export interface HudSnapshot {
   /** Cash and medkits from the dead (spec 0016). */
   money: number;
   medkits: number;
+  /** Rocks in his pockets (optional: 0 when absent). */
+  rocks?: number;
   /** The slow-motion meter (spec 0013): shown once the skill is bought. */
   slowMotion: { available: boolean; active: boolean; energy: number };
 }

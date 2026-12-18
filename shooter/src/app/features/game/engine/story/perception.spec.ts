@@ -5,6 +5,7 @@ import {
   AMBUSH,
   ambushIntent,
   canSee,
+  heardIndoors,
   hears,
   inViewCone,
   shotHeardRadius,
@@ -73,6 +74,17 @@ describe('perception: hearing', () => {
     expect(shoutReaches(me, other(0, -(SHOUT_SIGHT - 2)), between)).toBe(false);
     expect(shoutReaches(me, other(0, -(SHOUT_SIGHT - 2)), [])).toBe(true);
     expect(shoutReaches(me, other(0, -(SHOUT_SIGHT + 5)), [])).toBe(false);
+  });
+});
+
+describe('perception: indoors, a sound through a wall (spec 0041 E3)', () => {
+  it('reaches a man close by through it, or one further off with a line to it', () => {
+    const between = [wall(-5, 5, -1.1, -0.9)];
+    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR - 1), between)).toBe(true);
+    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR + 3), between)).toBe(false);
+    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR + 3), [])).toBe(true);
+    // Behind him counts too: he hears it, he doesn't have to be looking.
+    expect(heardIndoors(me, 0, 2.4, SHOUT_NEAR + 3, [])).toBe(true);
   });
 });
 

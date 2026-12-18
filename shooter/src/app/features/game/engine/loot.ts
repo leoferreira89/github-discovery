@@ -4,7 +4,7 @@
  */
 import type { WeaponId } from './weapon';
 
-export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue' | 'gun';
+export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue' | 'gun' | 'rock';
 
 export interface LootItem {
   kind: LootKind;
@@ -84,6 +84,8 @@ export function lootLabel(it: LootItem): string {
       return it.name ?? 'SOMETHING';
     case 'gun':
       return `HIS GUN  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
+    case 'rock':
+      return it.amount === 1 ? 'A ROCK' : `${it.amount} ROCKS`;
   }
 }
 
@@ -104,12 +106,15 @@ export function lootIcon(it: LootItem): string {
 export class Inventory {
   money = 0;
   medkits = 0;
+  /** Rocks to throw (picked up from the piles, at most ROCK.max). */
+  rocks = 0;
   /** Brass knuckles from Morelli's (spec 0023). */
   knuckles = false;
 
   reset(): void {
     this.money = 0;
     this.medkits = 0;
+    this.rocks = 0;
     this.knuckles = false;
   }
 

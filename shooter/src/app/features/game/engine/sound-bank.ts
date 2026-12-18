@@ -505,6 +505,30 @@ export class SoundBank {
     this.play(url, level, pan, jitter, undefined, undefined, bus, pitch, d > range / 2, onStart);
   }
 
+  /**
+   * A line or loop from someone or something in the world that may be on a channel (a guard's bark, the barman, the TV):
+   * fades with distance and keeps up with `at`, and with the listener, while it plays. Unlike `playAt` it still plays
+   * (silent) out of range, so a channel's `onEnded` always comes.
+   */
+  playFrom(
+    url: string,
+    at: { readonly x: number; readonly z: number },
+    volume: number,
+    range: number,
+    channel?: string,
+    onEnded?: () => void,
+    bus?: Bus,
+  ): void {
+    const { level, pan, d } = this.placed(at.x, at.z, volume, range);
+    const onStart = (gain: GainNode, panner: StereoPannerNode, src: AudioBufferSourceNode) => {
+      const f: Follower = { gain, panner, at, volume, range };
+      this.followers.add(f);
+      src.addEventListener('ended', () => this.followers.delete(f));
+    };
+    // Silent now, it may not stay so: a floor's worth of gain, and the follower brings it up as he walks back.
+    this.play(url, Math.max(level, 0.002), pan, 0, channel, onEnded, bus, 1, d > range / 2, onStart);
+  }
+
   /** A sound at (x, z) from the listener: its level (fading to nothing at `range`), its pan and its distance. */
   private placed(x: number, z: number, volume: number, range: number): { level: number; pan: number; d: number } {
     const l = this.listener;

@@ -80,6 +80,7 @@ export class GameStore implements GameSink {
   readonly reserve = signal<number | null>(null);
   readonly money = signal(0);
   readonly medkits = signal(0);
+  readonly rocks = signal(0);
   readonly loot = signal<LootView | null>(null);
   readonly shop = signal<ShopView | null>(null);
   /** An open conversation (spec 0017). */
@@ -137,6 +138,7 @@ export class GameStore implements GameSink {
     this.reserve.set(s.reserve);
     this.money.set(s.money);
     this.medkits.set(s.medkits);
+    this.rocks.set(s.rocks ?? 0);
   }
 
   event(e: GameEvent): void {

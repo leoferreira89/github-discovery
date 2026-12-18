@@ -78,6 +78,18 @@ export function hears(lx: number, lz: number, sx: number, sz: number, radius: nu
   return Math.hypot(lx - sx, lz - sz) <= radius;
 }
 
+const heardTmp = new THREE.Vector3();
+
+/**
+ * Indoors (spec 0041 E3) a sound in another room carries only through the wall close by: a man hears it within
+ * SHOUT_NEAR, or with a clear line from his eyes to where it was made (`sy` high). There is no pathfinding, so a man
+ * who heard it through a wall from further off would walk straight at it and slide along the partition.
+ */
+export function heardIndoors(listener: Viewer, sx: number, sy: number, sz: number, boxes: readonly Aabb[]): boolean {
+  if (Math.hypot(listener.x - sx, listener.z - sz) <= SHOUT_NEAR) return true;
+  return lineOfSight(listener, heardTmp.set(sx, sy, sz), boxes);
+}
+
 /** Does a shouting guard reach another: one he can see (no cone: a shout turns heads), or one close enough to hear through a wall. */
 export function shoutReaches(from: Viewer, to: Viewer, boxes: readonly Aabb[]): boolean {
   const d = Math.hypot(to.x - from.x, to.z - from.z);

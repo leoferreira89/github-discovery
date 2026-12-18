@@ -60,6 +60,7 @@ export const THOMAS = {
   lightOut: 'Better. In the dark a man is a rumour, not a target.',
   backroomIn: "The bolt's off. Two voices, and the light of a card game. Stay out of the light.",
   cash: "Forty dollars of the Eye's. Call it a retainer.",
+  cashBox: "The night's take, before anybody counted it. Nobody's reporting it missing.",
   flatIn: 'Nobody home. The lamp is on, and the kettle is still warm.',
   intruder: 'One of the Eye\'s men, in our office. He went for Hart\'s door and it held. Hart leaves a spare with the barman at the Last Call.',
   hartsRoomIn: 'Three nights of cigars. He\'d been sleeping in here, on the case.',
@@ -121,6 +122,10 @@ export const THOMAS_READS: Record<string, string> = {
   crate: 'Stencilled machine parts. Inside, no parts. A lining of tin, cold and wet, like the inside of an icebox. Whatever rides in these has to be kept cold.',
   ledger: 'A ledger in pencil. Dates, and twelve crates against each. No names. Every line ends with the same word. Collected.',
   shutter: 'The shutter to the yard. Down and chained. A new padlock on an old chain.',
+  // The back room's counting room and tin shop (spec 0041).
+  brPhone: 'An army field telephone on the brick, its wire in over the alley door from across the street. Chalked on the case. One, room. Two, yard. Three, hotel. The room is this one.',
+  brPhoneRang: "The receiver hangs off its hook, still swinging. Somebody got through to the yard. They know I'm coming.",
+  brTinning: "Sheets of tin cut to size, solder, a blowlamp still warm. A crate half lined, machine parts stencilled on it like the rest. They make the iceboxes here. Twelve a night don't line themselves.",
   trapdoor: 'A hoist on a rail, from the open crate to bare floor. Why hoist a crate onto the floor? Under the rail, a steel plate on hinges, swept clean. Cold air comes up round the edges.',
   tunnelPhone: 'The same army set as in three-oh-nine, its wire running both ways. Chalked next to it. One, room. Two, yard.',
   trolley: 'Two crates roped on a trolley. Machine parts. Tin under the lids, cold and wet, like the inside of an icebox.',

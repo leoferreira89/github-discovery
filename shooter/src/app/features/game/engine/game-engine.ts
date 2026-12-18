@@ -34,10 +34,9 @@ const MORELLI_VO = (line: string) => streetVoice('morelli', line);
 /** Bare hands (spec 0023): reach (m), damage, seconds between punches and until one lands, how far it's heard. */
 /** `toDown`: plain punches it takes to put any man down (each takes that share of his full health). */
 const PUNCH = { reach: 1.7, toDown: 6, cooldown: 0.6, lands: 0.17, heard: 8 };
-/** How far a guard hears Thomas whistle, and run (m). */
 /** How far a shot-out lamp's pop carries (m). */
 const LAMP_HEARD = 12;
-const WHISTLE_HEARD = 22;
+/** How far a guard hears Thomas run (m). */
 const STEPS_HEARD = 4.5;
 /** At the top of the subway stairs (spec 0021). */
 const SUBWAY_LINES = [
@@ -66,6 +65,8 @@ import { composeWave, EnemyKind, pickSpawnPoint } from './waves';
 import { GunAudio } from './gun-audio';
 import { GunModels } from './gun-models';
 import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponId, WeaponSpec } from './weapon';
+import { ROCK, RockThrow } from './rock-throw';
+import { bindings, codeLabel } from './bindings';
 import { Inventory, LootItem, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
 import type { TalkView } from './dialogue';
 
@@ -201,7 +202,9 @@ export class GameEngine {
   /** Seconds until a thrown punch lands (-1: none on the way). */
   private punchLands = -1;
   private fistHeld = false;
-  private whistleCooldown = 0;
+  /** The rock's arc and flight (hold G, let go), and whether G was held last frame. */
+  private rockThrow!: RockThrow;
+  private rockAiming = false;
   /** A song on the Last Call's jukebox. */
   private songOn = false;
   /** The jukebox's song while it plays (the jazz club plays another). */
@@ -279,6 +282,7 @@ export class GameEngine {
     for (const { kind, root } of this.arena.looseProps) this.propKinds.set(root, kind);
     loads.track(this.loadPhysics());
     this.effects = new Effects(this.scene);
+    this.rockThrow = new RockThrow(this.scene);
     this.scene.add(this.camera);
     this.input = new InputController(canvas, (locked) => this.onLockChange(locked));
 
@@ -581,7 +585,12 @@ export class GameEngine {
   private pocket(it: LootItem): void {
     if (it.kind === 'money') this.inventory.money += it.amount;
     else if (it.kind === 'medkit') this.inventory.medkits += it.amount;
-    else if (it.kind === 'ammo' && it.weapon) this.arsenal.addRounds(it.weapon, it.amount);
+    else if (it.kind === 'rock') {
+      const had = this.inventory.rocks;
+      this.inventory.rocks = Math.min(ROCK.max, had + it.amount);
+      this.sink.event({ type: 'note', text: this.inventory.rocks > had ? `ROCKS ${this.inventory.rocks} · HOLD ${codeLabel(bindings().throw)} TO AIM` : 'HANDS FULL' });
+      if (this.inventory.rocks > had) this.sounds.play(pick(SFX.pickup), 0.4);
+    } else if (it.kind === 'ammo' && it.weapon) this.arsenal.addRounds(it.weapon, it.amount);
     else if (it.kind === 'gun' && it.weapon && this.arsenal.grant(it.weapon)) {
       // A gun of his own now (spec 0031): its key on the HUD lights up.
       this.sink.event({ type: 'note', text: `${WEAPONS[it.weapon].name.toUpperCase()} · KEY ${WEAPON_ORDER.indexOf(it.weapon) + 1}` });
@@ -885,6 +894,7 @@ export class GameEngine {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.clearEntities();
     this.effects.dispose();
+    this.rockThrow.dispose();
     this.player.dispose(this.scene);
     this.thugs.dispose();
     this.pedestrians.dispose();
@@ -979,6 +989,8 @@ export class GameEngine {
     this.punchCooldown = 0;
     this.punchLands = -1;
     this.inventory.reset();
+    this.rockThrow?.reset();
+    this.rockAiming = false;
     if (this.mode === 'story') this.inventory.money = START_MONEY;
     this.wasReloading = false;
     this.tps.reset();
@@ -1298,6 +1310,7 @@ export class GameEngine {
       reserve: this.arsenal.current.reserve,
       money: this.inventory.money,
       medkits: this.inventory.medkits,
+      rocks: this.inventory.rocks,
       slowMotion: {
         available: this.player.progress.has('slow_motion'),
         active: this.slowMo.active,
@@ -1454,20 +1467,56 @@ export class GameEngine {
     this.sink.event({ type: 'hit', kill: killed, crit: false });
   }
 
-  /** Thomas whistles (G), and runs (heard close by): the Eye's men come to look (spec 0023). */
+  /** Thomas throws rocks (hold G to aim, let go), and runs (heard close by): the Eye's men come to look (spec 0023). */
   private updateNoise(dt: number): void {
-    this.whistleCooldown = Math.max(0, this.whistleCooldown - dt);
     const p = this.player.position;
-    if (this.input.consumeWhistle() && this.whistleCooldown <= 0 && !this.indoors) {
-      this.whistleCooldown = 3;
-      this.sounds.whistle();
-      this.story?.guards.hearNoise(p.x, p.z, WHISTLE_HEARD, 'whistle');
-    }
+    this.updateRock(dt);
     this.stepNoise -= dt;
     if (this.story && this.player.running && !this.player.crouching && this.stepNoise <= 0) {
       this.stepNoise = 0.6;
       this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD, 'steps');
     }
+  }
+
+  /**
+   * G held, with a rock in his pocket: the arc it would fly from his hand to where the camera looks, and a ring where
+   * it lands. G let go: it flies that arc, and where it lands it clatters and the men near it go to look.
+   */
+  private updateRock(dt: number): void {
+    const landed = this.rockThrow.update(dt);
+    if (landed) this.rockLands(landed.x, landed.y, landed.z, landed.wall);
+    const can = !!this.story && this.inventory.rocks > 0 && !this.player.rising && !this.player.climbing && this.player.health > 0 && !this.rockThrow.flying;
+    const held = can && this.input.has('throw');
+    if (held) {
+      const p = this.player.position;
+      const dir = this.camera.getWorldDirection(this.rockDir);
+      const yaw = Math.atan2(-dir.x, -dir.z);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, dir.y))) + ROCK.lift;
+      // From his right hand, a little above the shoulder.
+      const rx = Math.cos(yaw) * 0.25;
+      const rz = -Math.sin(yaw) * 0.25;
+      const floor = this.indoors ? () => p.y : (x: number, z: number) => streetFloorY(x, z);
+      this.rockThrow.aim(p.x + rx, p.y + 1.6, p.z + rz, yaw, pitch, this.arena.boxes, floor);
+      this.player.face(yaw);
+    } else if (this.rockAiming) {
+      // Let go (or he can't any more: then it's put away, not thrown).
+      const thrown = this.rockThrow.stopAim(can);
+      if (thrown) {
+        this.inventory.rocks--;
+        this.player.model.attack?.();
+        this.sounds.play(pick(SFX.whoosh), 0.18, 0, 0.1, undefined, undefined, 'foley');
+        this.pushSnapshot();
+      }
+    }
+    this.rockAiming = held;
+  }
+
+  private readonly rockDir = new THREE.Vector3();
+
+  /** The rock hits the ground or a wall: a clatter, and the Eye's men within earshot come to see what it was. */
+  private rockLands(x: number, y: number, z: number, wall: boolean): void {
+    this.sounds.playAt(pick(SFX.rock), x, z, wall ? 0.9 : 0.75, 30, 0.08);
+    this.story?.guards.hearNoise(x, z, ROCK.heard, 'rock', this.indoors ? { y: y + 0.2 } : undefined);
   }
 
   /** One shot: a bullet, or the shotgun's pellets, each spread inside the current cone. */
@@ -1480,7 +1529,8 @@ export class GameEngine {
     if (!this.arena.lights.shoot(l)) return;
     for (let i = 0; i < 3; i++) this.effects.spark(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, -Math.random() * 0.5, (Math.random() - 0.5) * 0.4)), 0xffe2a0);
     this.sounds.playAt(pick(SFX.glass), at.x, at.z, 0.7, 40);
-    this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch');
+    // Indoors, only a man close by or with a line to the glass hears it (spec 0041 E3); on the street, all within reach.
+    this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch', this.indoors ? { y: at.y } : undefined);
     this.story?.onLightOut();
   }
 

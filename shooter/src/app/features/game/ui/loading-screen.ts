@@ -30,7 +30,7 @@ const TIPS: readonly ((key: (a: Action) => string) => string)[] = [
   (k) => `${k('caseFile')} opens the case file: the notes, the clues, and the points to spend.`,
   (k) => `Out of the lamps’ light the Eye’s men see less. ${k('crouch')} keeps you low.`,
   (k) => `Behind a man who hasn’t seen you, ${k('takedown')} puts him down quietly.`,
-  (k) => `${k('whistle')} whistles: somebody comes to see who it was.`,
+  (k) => `Hold ${k('throw')} to aim a rock, let go to throw it: somebody comes to see what it was.`,
   (k) => `Hold ${k('aim')} to aim: the shots go where you look.`,
   () => 'Innocent people can’t be shot: the bullets go straight through them.',
 ];

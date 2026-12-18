@@ -89,6 +89,31 @@ export function offsetFrom(x: number, z: number, f: number, o: Offset): { x: num
   return { x: x - Math.sin(f) * o.fwd + Math.cos(f) * o.right, z: z - Math.cos(f) * o.fwd - Math.sin(f) * o.right };
 }
 
+/** The takedown that ends where it starts, the body close by (≤ 1.05 m): the one that fits anywhere (spec 0041 E2). */
+export const FITS_ANYWHERE = 3;
+
+/**
+ * The first of the takedowns in `order` that stays clear of the walls (spec 0041 E2; `choreograph` doesn't look):
+ * `clear(ax, az, bx, bz)` must pass from the thug to Thomas's start, from that start to Thomas's end, and from the
+ * thug to where the body lies. If none does, FITS_ANYWHERE. `pick` chooses each one's fall.
+ */
+export function choreographClear(
+  order: readonly number[],
+  px: number,
+  pz: number,
+  gx: number,
+  gz: number,
+  gFacing: number,
+  clear: (ax: number, az: number, bx: number, bz: number) => boolean,
+  pick: () => number = Math.random,
+): Choreography {
+  for (const n of order) {
+    const c = choreograph(n, px, pz, gx, gz, pick(), gFacing);
+    if (clear(gx, gz, c.x, c.z) && clear(c.x, c.z, c.thomasEnd.x, c.thomasEnd.z) && clear(gx, gz, c.body.x, c.body.z)) return c;
+  }
+  return choreograph(FITS_ANYWHERE, px, pz, gx, gz, pick(), gFacing);
+}
+
 /**
  * Lines up takedown `n` on a thug standing at (gx, gz), with Thomas at (px, pz): Thomas is turned so his blow's line
  * runs at the thug, and slid to where it lands from; the thug stays put. `pick` (0..1) chooses his fall; `gFacing` is

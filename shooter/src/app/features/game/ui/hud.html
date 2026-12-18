@@ -106,7 +106,9 @@
   </ol>
   <div class="rounds">
     @if (store.weapon() === 'fists') {
-      <span class="label">G · whistle</span>
+      @if (store.rocks()) {
+        <span class="label">Rocks {{ store.rocks() }} · hold G</span>
+      }
     } @else if (store.reloading()) {
       <span class="reloading">RELOADING</span>
     } @else {

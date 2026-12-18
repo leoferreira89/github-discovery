@@ -211,3 +211,27 @@ describe('GuardSystem: the black car takes him alive', () => {
     expect(g.lethal).toBe(true);
   });
 });
+
+describe('GuardSystem: takedowns', () => {
+  it('works from behind on a man at his post, and on one searching for a noise (the "?")', () => {
+    // Thomas 1 m behind a man looking north (down -z): behind him is +z.
+    const { sys, spawn } = setup([], fakePlayer(0, 1));
+    const g = spawn(0, 0, NORTH);
+    expect(sys.canTakedown()).toBe(true);
+    g.setState('search');
+    expect(sys.canTakedown()).toBe(true);
+    expect(sys.tryTakedown()).toBe(g);
+  });
+
+  it('not on a man warning Thomas off or fighting, nor from in front', () => {
+    const { sys, spawn } = setup([], fakePlayer(0, 1));
+    const g = spawn(0, 0, NORTH);
+    for (const s of ['warn', 'alert'] as const) {
+      g.setState(s);
+      expect(sys.canTakedown()).toBe(false);
+    }
+    g.setState('search');
+    g.enemy.facing = SOUTH; // now he faces Thomas
+    expect(sys.canTakedown()).toBe(false);
+  });
+});

@@ -39,7 +39,7 @@ becomes the turning point, and it changes about 30 lines and 6 small pieces of l
 - **The Eye's men.**
   - 4 lookouts: they know his name and only watch;
   - 6 yard guards;
-  - 2 in the back room;
+  - 5 in the back room (spec 0041; it was 2);
   - 2 in the tunnel;
   - 3 at the hotel: two "cousins" and the hall man with the pass key;
   - 4 in the ambush;

@@ -35,7 +35,8 @@ is teleported in and out (`ROOM_DOORS` in `rooms/index.ts`), and the room sets i
   the desk and cork board on the back wall, workbench and fuse box on the front wall, the chained shutter on the east,
   the stove and cot in the far corner. Two men (`role: 'room'`: they see him, they shoot, no warning): one at the
   card table, one walking the aisle. Three bulbs to shoot out. Clue: the cork board (Dock Seven, "midnight"). Also the
-  crate, the ledger, the shutter, $40 on the card table.
+  crate, the ledger, the shutter, $40 on the card table. (Since spec 0041 the old room is the storeroom of four spaces,
+  21 × 15 m: the counting room, the tin shop and the loading bay; five men.)
 - **The Last Call's street windows** (2026-12-13, the user's ask): two big plate-glass windows, one each side of the
   door, and outside them a cheap slice of Delancey Street (`street-view.ts`): the sidewalk under the bar's own pink
   neon, the curb, the wet road with light streaked on it and a car going by every few seconds, a parked sedan, a lamp

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { Aabb } from '../collision';
 import type { Effects } from '../effects';
-import type { Enemy } from '../enemy';
+import { type Enemy, hasLineOfSight } from '../enemy';
 import type { CaseNote, ChapterResults, ClueView, GameEvent, RoomView } from '../game-events';
-import { END, MACHINE_PARTS, YARD_X } from '../map/layout';
+import { END, MACHINE_PARTS, streetFloorY, YARD_X } from '../map/layout';
 import { SCRIPTED_SEDAN } from '../map/cars';
 import { setLateEdition } from '../map/props';
 import { type FireLadder, LADDER_CLIMB } from '../map/fire-ladder';
@@ -32,9 +32,10 @@ import type { ThugLibrary } from '../thug-model';
 import { XP } from '../progression';
 import type { WeaponId } from '../weapon';
 import { pick, SFX } from '../sfx';
+import { ROCK } from '../rock-throw';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
 import { subdueOutcome } from './perception';
-import { choreograph, TAKEDOWNS } from './takedowns';
+import { choreographClear, TAKEDOWNS } from './takedowns';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
 
 type ThomasLine = keyof typeof THOMAS;
@@ -145,6 +146,10 @@ const PUNCHES = SFX.punch;
 const THUDS = SFX.thud;
 /** Seconds from a takedown's blow until the body is down (spec 0040: the falls take about this long). */
 const TAKEDOWN_LANDS = 1.2;
+/** How far past a takedown's end points the floor must be clear (spec 0041 E2): a body's or a man's half width. */
+const TAKEDOWN_CLEAR = 0.3;
+const clearFrom = new THREE.Vector3();
+const clearTo = new THREE.Vector3();
 /** Metres from his post at which the alley lookout still keeps his door shut. */
 const ALLEY_POST_REACH = 3;
 /** Seconds the river gate takes to swing open, and how far down the river road he walks before the chapter ends. */
@@ -383,6 +388,25 @@ const SIGHTS: Record<string, ClueView> = {
     isClue: false,
   },
   shutter: { title: 'THE LOADING SHUTTER', picture: null, text: 'THE SHUTTER TO THE YARD, DOWN AND CHAINED, A NEW PADLOCK ON AN OLD CHAIN.', isClue: false },
+  // The back room's counting room and tin shop (spec 0041).
+  brPhone: {
+    title: 'THE FIELD TELEPHONE',
+    picture: null,
+    text: 'AN ARMY FIELD TELEPHONE ON THE BRICK, ITS WIRE IN OVER THE ALLEY DOOR FROM ACROSS THE STREET. CHALKED ON THE CASE: "1 · ROOM. 2 · YARD. 3 · HOTEL." THE ROOM IS THIS ONE.',
+    isClue: false,
+  },
+  brPhoneRang: {
+    title: 'THE FIELD TELEPHONE',
+    picture: null,
+    text: "THE RECEIVER HANGS OFF ITS HOOK, STILL SWINGING. SOMEBODY GOT THROUGH TO THE YARD. THEY KNOW I'M COMING.",
+    isClue: false,
+  },
+  brTinning: {
+    title: 'THE PACKING BENCH',
+    picture: null,
+    text: "SHEETS OF TIN CUT TO SIZE, SOLDER, A BLOWLAMP STILL WARM. A CRATE HALF LINED, MACHINE PARTS STENCILLED ON IT LIKE THE REST. THEY MAKE THE ICEBOXES HERE. TWELVE A NIGHT DON'T LINE THEMSELVES.",
+    isClue: false,
+  },
   // The flat (spec 0025).
   kettle: { title: 'THE KETTLE', picture: null, text: 'THE KETTLE ON THE STOVE. STILL WARM. SOMEBODY PUT IT ON AND NEVER CAME BACK FOR IT.', isClue: false },
   flatPaper: {
@@ -449,6 +473,7 @@ const OBJECTIVES = {
   agency: 'Check the agency. Hart always shows up.',
   riverside: 'Find out what Hart found at the Riverside.',
   room: 'Find the Eye\'s "room" on Delancey.',
+  backroom: "Find where the Eye's crates go from here.",
   docks: 'Follow Hart to the docks: through Delancey Freight.',
   yard: 'Find what the Eye is moving through the yard.',
   ambush: 'Survive.',
@@ -465,6 +490,23 @@ const HOTEL_LEADS: readonly string[] = [...OFFICE_LEADS, OBJECTIVES.riverside];
 const TURN_CLUES = ['phone309', 'watchLog', 'ashes', 'notebook'] as const;
 /** The apartment's sounds (spec 0037; audio/sfx/apartment/<name>.ogg). */
 const APT_SFX = (name: string) => `audio/sfx/apartment/${name}.ogg`;
+/** Where the loose rocks lie (world x, floor y, z): east of the alley door, short of the yard, inside the back room's door. */
+const ROCK_PILES: readonly { x: number; y: number; z: number }[] = [
+  { x: -54.5, y: streetFloorY(-54.5, 9.2), z: 9.2 },
+  { x: YARD_X - 7, y: streetFloorY(YARD_X - 7, -9.2), z: -9.2 },
+  { x: BACKROOM_SPOTS.arrive.x - 0.5, y: 0, z: BACKROOM_SPOTS.arrive.z + 0.7 },
+];
+/**
+ * The apartment's loops, each from its own spot (2026-12-18: they used to be the same in every room): their level close
+ * to, and the metres to silence. The radio's next door, through the wall by it.
+ */
+const APT_LOOP = { radio_loop: 0.17, tape_hiss: 0.2, tv_hum: 0.24 } as const;
+const APT_RANGE = 10;
+/** The radio's, the machine's and the TV's voices, close to (they fade over APT_RANGE + 2). */
+const APT_VOICE = 1.3;
+/** The Eye's men, close to; silent this far off (2026-12-18: they fade as he walks away, mid-line too). */
+const GUARD_VOICE = 1.2;
+const GUARD_VOICE_RANGE = 30;
 /**
  * He wakes sitting on the bed's edge and gets up (spec 0037, the stand_up clip: 4.83 s). The seat is the bed's south
  * edge (z -1.25 in the room) 0.08 m behind him, facing away from it, south; the clip leaves him 0.27 m ahead, and 0.1 m
@@ -506,20 +548,19 @@ const BULLETIN = {
 const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
 
 
-/** The Eye's two men in the back room (spec 0025): one at the card table, his back to the crates, one walking the aisle. */
+/**
+ * The Eye's five men in the back room (spec 0041 §4): the card man, his back to the crates; one walking the aisle; the
+ * bookkeeper between his desk and the door; the tinsmith; and the bay man with the Thompson.
+ */
 const BACKROOM_MEN: GuardSpec[] = [
   { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol' },
-  {
-    id: 'aisle',
-    role: 'room',
-    ...BACKROOM_GUARDS.aisle[0],
-    facing: Math.PI,
-    kind: 'gunner',
-    voice: 4,
-    gun: 'pistol',
-    patrol: BACKROOM_GUARDS.aisle,
-  },
+  { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI, kind: 'gunner', voice: 4, gun: 'pistol', patrol: BACKROOM_GUARDS.aisle },
+  { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', patrol: BACKROOM_GUARDS.desk },
+  { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol' },
+  { id: 'bay', role: 'room', ...BACKROOM_GUARDS.bay[0], facing: -Math.PI / 2, kind: 'gunner', voice: 3, gun: 'tommy', patrol: BACKROOM_GUARDS.bay },
 ];
+/** O1 (spec 0041 §6): the bookkeeper, alerted this many seconds while he lives, has rung the yard. */
+const RING_YARD_AFTER = 5;
 
 /** The Eye's two men in the tunnel (spec 0025): one at the telephone, one walking the track. */
 const TUNNEL_MEN: GuardSpec[] = [
@@ -702,6 +743,8 @@ export class Chapter1 {
   private time = 0;
   private kills = 0;
   private takedowns = 0;
+  /** Seconds the back room's bookkeeper has been alerted and alive (spec 0041 O1: at RING_YARD_AFTER he rings the yard). */
+  private bookkeeperAlert = 0;
   /** The body whose pockets are open (spec 0016), and a clue taken from them, read once they're put away. */
   private searching: Guard | null = null;
   private takenClue: string | null = null;
@@ -836,6 +879,7 @@ export class Chapter1 {
       this.seen.add('logBurnt');
       this.thought('logBurnt');
     }
+    this.updateBookkeeper(dt);
     // Into 305 for the first time (spec 0026).
     const r305 = HOTEL_FLOOR_SPOTS.eye;
     if (!this.seen.has('in305') && Math.abs(p.x - (r305.x + 1.0)) < 2.7 && p.z > r305.z - 4.2 && p.z < r305.z + 1.0) {
@@ -860,6 +904,21 @@ export class Chapter1 {
 
     this.updateBehindBar(dt, p.x, p.z);
     this.updateAmbush(dt);
+  }
+
+  /**
+   * The back room's stake (spec 0041 O1, its version of 309's burnt log): the bookkeeper, alive and alerted for
+   * RING_YARD_AFTER seconds in all, rings the yard on the field telephone, and the yard's men give no warning after.
+   */
+  private updateBookkeeper(dt: number): void {
+    if (this.seen.has('roomRang')) return;
+    const g = this.guards.guards.find((x) => x.spec.id === 'counter' && x.spec.role === 'room');
+    if (!g?.alive || g.state !== 'alert') return;
+    this.bookkeeperAlert += dt;
+    if (this.bookkeeperAlert < RING_YARD_AFTER) return;
+    this.seen.add('roomRang');
+    this.guards.yardWarned = true;
+    this.host.emit({ type: 'note', text: 'SOMEBODY RANG THE YARD' });
   }
 
   /** The river gate: chained shut until the river road opens to him, then its leaves swing back (and stay so). */
@@ -893,7 +952,7 @@ export class Chapter1 {
     // Once on the way in, and again if he stays put; not while they're talking.
     if (inside && !this.talk && (!this.behindBar || this.shooWait <= -6) && this.shooWait <= 0) {
       const text = BARMAN_SHOO[this.shooLine++ % BARMAN_SHOO.length];
-      this.say('THE BARMAN', text, streetVoice('barman', text), 0.9, 0, 'barman');
+      this.say('THE BARMAN', text, streetVoice('barman', text), 1.3, 0, 'barman', BAR_SPOTS.barman, 14);
       this.shooWait = 6;
     }
     this.behindBar = inside;
@@ -916,10 +975,16 @@ export class Chapter1 {
     this.kills++;
     this.rollLoot(g, true);
     this.host.addXp(this.host.killXp(g.enemy, true));
-    // One of the four, at random, each with its own fall on him (spec 0040): lined up so the blow lands.
+    // One of the four, at random, each with its own fall on him (spec 0040): lined up so the blow lands. Kept only if it
+    // stays clear of the walls (spec 0041 E2), else the zombie punch, which ends where it starts.
     const p = this.host.player.position;
     const e = g.enemy;
-    const c = choreograph(1 + Math.floor(Math.random() * TAKEDOWNS.length), p.x, p.z, e.position.x, e.position.z, Math.random(), e.facing);
+    const order = TAKEDOWNS.map((t) => t.n);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    const c = choreographClear(order, p.x, p.z, e.position.x, e.position.z, e.facing, (ax, az, bx, bz) => this.clearLine(ax, az, bx, bz));
     this.host.player.takedown(`takedown_${c.takedown.n}`, c.x, c.z, c.facing, c.thomasWait, c.seconds, c.thomasEnd, c.rate);
     e.fallTo(c.fall, c.thugFacing, c.thugWait, c.body.x, c.body.z, c.rate);
     const hit = c.impactAt * 1000;
@@ -930,6 +995,13 @@ export class Chapter1 {
     setTimeout(() => this.host.effects.bloodPool(at), hit + TAKEDOWN_LANDS * 1000 + 300); // spec 0014
     setTimeout(() => this.host.emit({ type: 'hit', kill: true }), hit);
     if (g.spec.carries) setTimeout(() => this.thought('pocket'), (c.thomasWait + c.seconds) * 1000);
+  }
+
+  /** A clear line at knee height from (ax, az) to (bx, bz) and 0.3 m on past it: room for a man to end up there (E2). */
+  private clearLine(ax: number, az: number, bx: number, bz: number): boolean {
+    const d = Math.hypot(bx - ax, bz - az);
+    const k = d > 1e-6 ? (d + TAKEDOWN_CLEAR) / d : 1;
+    return hasLineOfSight(clearFrom.set(ax, 0.5, az), clearTo.set(ax + (bx - ax) * k, 0.5, az + (bz - az) * k), this.host.boxes);
   }
 
   /** Thomas fired a shot. */
@@ -996,6 +1068,11 @@ export class Chapter1 {
     this.guards.dispose();
     if (this.car) this.host.scene.remove(this.car);
     this.car = null;
+    for (const pile of this.rockMeshes) this.host.scene.remove(pile);
+    const first = this.rockMeshes[0]?.children[0] as THREE.Mesh | undefined;
+    first?.geometry.dispose();
+    (first?.material as THREE.Material | undefined)?.dispose();
+    this.rockMeshes.length = 0;
   }
 
   // ---------------------------------------------------------------- the street's things
@@ -1064,12 +1141,14 @@ export class Chapter1 {
       if (!this.seen.has('inBackroom')) {
         this.seen.add('inBackroom');
         this.thought('backroomIn');
+        if (this.objective === OBJECTIVES.room) this.setObjective(OBJECTIVES.backroom); // the room found (spec 0041 O0)
       }
     });
     this.backroomInteractables(add, sight);
     this.flatInteractables(add, sight);
     this.barInteractables(add, sight);
     this.hotelInteractables(add, sight);
+    this.rockPiles(add);
     // The lookouts (spec 0017): E at his post, while the street is quiet, to talk.
     for (const spec of LOOKOUTS) {
       const g = () => this.guards.guards.find((x) => x.spec.id === spec.id && x.alive && x.role === 'lookout');
@@ -1150,6 +1229,34 @@ export class Chapter1 {
   // ---------------------------------------------------------------- the rooms off the street (spec 0025)
 
   /** The Eye's back room: the cork board (a clue), the open crate, the ledger, the cash on the card table, the way out. */
+  /**
+   * Loose rocks (2026-12-18): broken kerb and brick by the alley, the yard and the back room's door. [E] fills his
+   * pockets (ROCK.max); hold G to throw one. A pile never runs out: one mesh of a few stones each, sharing one material.
+   */
+  private rockPiles(add: AddInteractable): void {
+    const stone = new THREE.MeshStandardMaterial({ color: 0x55524b, roughness: 0.95 });
+    const geo = new THREE.DodecahedronGeometry(1);
+    for (const [i, at] of ROCK_PILES.entries()) {
+      const pile = new THREE.Group();
+      pile.name = `rockPile${i}`;
+      for (let k = 0; k < 5; k++) {
+        const m = new THREE.Mesh(geo, stone);
+        const a = k * 2.4;
+        const r = k === 0 ? 0 : 0.09 + (k % 2) * 0.05;
+        m.position.set(Math.cos(a) * r, 0.035, Math.sin(a) * r);
+        m.scale.set(0.06 + (k % 3) * 0.015, 0.04 + (k % 2) * 0.012, 0.055 + ((k + 1) % 3) * 0.015);
+        m.rotation.set(a, a * 1.7, a * 0.6);
+        pile.add(m);
+      }
+      pile.position.set(at.x, at.y, at.z);
+      this.host.scene.add(pile);
+      this.rockMeshes.push(pile);
+      add(`rocks${i}`, at, 1.1, () => 'PICK UP ROCKS', () => this.host.pocket({ kind: 'rock', amount: ROCK.max }));
+    }
+  }
+
+  private readonly rockMeshes: THREE.Object3D[] = [];
+
   private backroomInteractables(add: AddInteractable, sight: AddSight): void {
     const B = BACKROOM_SPOTS;
     add('backroomExit', B.alleyDoor, 1.2, () => 'BACK TO THE ALLEY', () => {
@@ -1165,7 +1272,8 @@ export class Chapter1 {
       if (!this.seen.has('trapdoor')) return this.look('trapdoor', SIGHTS['trapdoor']);
       this.host.sounds.play(pick(DOORS), 0.3);
       this.host.enterRoom('tunnel');
-      if (this.objective === OBJECTIVES.room) this.setObjective(OBJECTIVES.docks); // the room found: on down the line
+      // The room found, and the way its crates go: on down the line.
+      if (this.objective === OBJECTIVES.room || this.objective === OBJECTIVES.backroom) this.setObjective(OBJECTIVES.docks);
       if (!this.seen.has('inTunnel')) {
         this.seen.add('inTunnel');
         this.thought('tunnelIn');
@@ -1186,6 +1294,19 @@ export class Chapter1 {
       this.host.sounds.play(pick(SFX.coins), 0.5);
       this.host.emit({ type: 'note', text: '+$40' });
       this.thought('cash');
+    });
+    // The counting room and the tin shop (spec 0041).
+    add('brPhone', B.phone, 1.0, () => 'THE FIELD TELEPHONE', () => {
+      const id = this.seen.has('roomRang') ? 'brPhoneRang' : 'brPhone';
+      this.look(id, SIGHTS[id]);
+    });
+    sight('brTinning', B.tinning, 1.1, 'THE PACKING BENCH');
+    add('brCashBox', B.cashBox, 0.9, () => (this.seen.has('cashBoxTaken') ? null : 'OPEN THE CASH BOX'), () => {
+      this.seen.add('cashBoxTaken');
+      this.host.pocket({ kind: 'money', amount: 25 });
+      this.host.sounds.play(pick(SFX.coins), 0.5);
+      this.host.emit({ type: 'note', text: '+$25' });
+      this.thought('cashBox');
     });
   }
 
@@ -1827,6 +1948,12 @@ export class Chapter1 {
     return this.found.has('notebook') || this.seen.has('in309');
   }
 
+  /** The apartment falls quiet: its loops off (the tap too). */
+  private quietHome(): void {
+    for (const name of Object.keys(APT_LOOP) as (keyof typeof APT_LOOP)[]) this.aptLoop(name, APARTMENT_SPOTS[name === 'radio_loop' ? 'radio' : name === 'tv_hum' ? 'tv' : 'machine'], false);
+    this.host.sounds.bed(APT_SFX('tap'), 0);
+  }
+
   /** Runs `run` `seconds` from now, in the chapter's time (it waits while the game is paused). */
   private later(seconds: number, run: () => void): void {
     this.cues.push({ at: this.time + seconds, run });
@@ -1840,16 +1967,26 @@ export class Chapter1 {
       s.bed(APT_SFX('alarm'), this.alarm > 0 ? 0.5 : 0);
     }
     if (!this.home) return;
-    s.bed(APT_SFX('radio_loop'), this.bulletin ? 0 : 0.1);
-    s.bed(APT_SFX('tape_hiss'), this.hiss ? 0.12 : 0);
-    s.bed(APT_SFX('tv_hum'), this.tvHum ? 0.14 : 0);
+    this.aptLoop('radio_loop', APARTMENT_SPOTS.radio, !this.bulletin);
+    this.aptLoop('tape_hiss', APARTMENT_SPOTS.machine, this.hiss);
+    this.aptLoop('tv_hum', APARTMENT_SPOTS.tv, this.tvHum);
+  }
+
+  /** One of the apartment's sounds, from where it is in the room (quieter from the bedroom or the bathroom). */
+  private aptLoop(name: keyof typeof APT_LOOP, at: { x: number; z: number }, on: boolean): void {
+    const e = this.host.sounds.emitter(`apt_${name}`, APT_SFX(name), { volume: APT_LOOP[name], range: APT_RANGE });
+    e.setPos(at.x, at.z);
+    e.setLevel(on ? 1 : 0);
   }
 
   /** Someone other than Thomas, heard in the apartment: on the voice bus, not from anywhere in the room. */
-  private homeVoice(v: { speaker: string; text: string; voice: string | null }): void {
+  private homeVoice(v: { speaker: string; text: string; voice: string | null }, at?: { x: number; z: number }): void {
     const seconds = Math.max(2.4, v.text.split(/\s+/).length * 0.36 + 1);
     this.host.emit({ type: 'say', speaker: v.speaker, text: v.text, seconds });
-    if (v.voice) this.host.sounds.play(v.voice, 1, 0, 0, 'home', undefined, 'voice');
+    if (!v.voice) return;
+    // The radio and the machine speak from where they stand; a voice on the phone, in his ear.
+    if (at) this.host.sounds.playFrom(v.voice, at, APT_VOICE, APT_RANGE + 2, 'home', undefined, 'voice');
+    else this.host.sounds.play(v.voice, 1, 0, 0, 'home', undefined, 'voice');
   }
 
   private aptVoice(key: keyof typeof APARTMENT_VOICES): { speaker: string; text: string; voice: string } {
@@ -1913,8 +2050,8 @@ export class Chapter1 {
     add('aptRadio', A.radio, 0.8, () => (this.bulletin || this.seen.has('radioHeard') ? null : 'THE RADIO'), () => {
       this.seen.add('radioHeard');
       this.bulletin = true;
-      this.homeVoice(BULLETIN);
-      this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag')));
+      this.homeVoice(BULLETIN, APARTMENT_SPOTS.radio);
+      this.later(18.5, () => this.homeVoice(this.aptVoice('radioTag'), APARTMENT_SPOTS.radio));
       this.later(25, () => (this.bulletin = false));
     });
     add('aptTv', A.tv, 0.9, () => (this.homeBusy || this.seen.has('tvOn') ? null : 'TURN ON THE TV'), () => this.watchTv());
@@ -1953,7 +2090,7 @@ export class Chapter1 {
       const start = this.time;
       const read = (ANCHOR.text.split(/\s+/).length * 0.36 + 1) * 0.8;
       this.host.emit({ type: 'say', speaker: ANCHOR.speaker, text: ANCHOR.text, seconds: read / 0.8 });
-      this.host.sounds.play(ANCHOR.voice, 1, 0, 0, 'tv', () => {
+      this.host.sounds.playFrom(ANCHOR.voice, APARTMENT_SPOTS.tv, APT_VOICE, APT_RANGE + 2, 'tv', () => {
         if (this.home) this.later(Math.max(0, start + read - this.time) + 0.6, after);
       }, 'voice');
     });
@@ -1984,7 +2121,7 @@ export class Chapter1 {
     let at = 3.7;
     for (const m of messages) {
       this.later(at, sfx('machine_beep', 0.35));
-      this.later(at + 0.5, () => this.homeVoice(m.line));
+      this.later(at + 0.5, () => this.homeVoice(m.line, APARTMENT_SPOTS.machine));
       at += 0.9 + m.length;
     }
     this.later(at, () => {
@@ -2048,7 +2185,7 @@ export class Chapter1 {
     this.hiss = false;
     this.bulletin = false;
     this.tvHum = false;
-    for (const bed of ['radio_loop', 'tape_hiss', 'tap', 'tv_hum']) this.host.sounds.bed(APT_SFX(bed), 0);
+    this.quietHome();
     this.host.pocket({ kind: 'gun', weapon: 'pistol', amount: 1 });
     this.host.pocket({ kind: 'ammo', weapon: 'pistol', amount: 12 });
     this.host.player.setCoat(true);
@@ -2069,7 +2206,7 @@ export class Chapter1 {
     this.bulletin = false;
     const s = this.host.sounds;
     this.tvHum = false;
-    for (const bed of ['radio_loop', 'tape_hiss', 'tap', 'tv_hum']) s.bed(APT_SFX(bed), 0);
+    this.quietHome();
     s.play(APT_SFX('lock'), 0.6, 0, 0);
     setTimeout(() => !this.disposed && s.play(APT_SFX('chain'), 0.6, 0, 0), 450);
     if (this.objective === OBJECTIVES.wash || this.objective === OBJECTIVES.call) this.setObjective(OBJECTIVES.agency);
@@ -2413,25 +2550,26 @@ export class Chapter1 {
     this.say('THOMAS', THOMAS[key], THOMAS_VO(key), 1, 0, 'thomas');
   }
 
-  private say(speaker: string, text: string, voice: string | null, volume = 1, pan = 0, channel?: string): void {
+  /** A line, subtitled; with `at`, heard from there (fading as he walks off, `range` metres to silence). */
+  private say(speaker: string, text: string, voice: string | null, volume = 1, pan = 0, channel?: string, at?: { x: number; z: number }, range = 30): void {
     // Thomas takes his time; the Eye's men bark.
     const perWord = speaker === 'THOMAS' ? 0.42 : 0.36;
     const seconds = Math.max(2.4, text.split(/\s+/).length * perWord + 1);
     this.host.emit({ type: 'say', speaker, text, seconds });
-    if (voice) this.host.sounds.play(voice, volume, pan, 0, channel);
+    if (!voice) return;
+    if (at) this.host.sounds.playFrom(voice, at, volume, range, channel, undefined, 'sfx');
+    else this.host.sounds.play(voice, volume, pan, 0, channel);
   }
 
+  /** From where he stands, and it keeps with him: walk off and it fades (silent at GUARD_VOICE_RANGE). */
   private guardSays(g: Guard, text: string, subtitle: boolean): void {
     const e = g.enemy.position;
     const cam = this.host.camera.position;
     const d = Math.hypot(e.x - cam.x, e.z - cam.z);
-    const volume = Math.max(0, Math.min(1, 1.25 - d / 24));
-    this.right.set(1, 0, 0).applyQuaternion(this.host.camera.quaternion);
-    const pan = this.right.dot(this.tmp.set(e.x - cam.x, 0, e.z - cam.z).normalize()) * 0.8;
     const voice = `${VO}vo_guard${g.spec.voice}_${voiceSlug(text)}.ogg`;
     const speaker = g.role === 'lookout' ? 'LOOKOUT' : g.role === 'yard' ? 'YARD GUARD' : "THE EYE'S MAN";
-    if (subtitle && volume > 0.05) this.say(speaker, text, voice, volume, pan);
-    else this.host.sounds.play(voice, volume, pan, 0.02);
+    if (subtitle && d < GUARD_VOICE_RANGE * 0.8) this.say(speaker, text, voice, GUARD_VOICE, 0, undefined, e, GUARD_VOICE_RANGE);
+    else if (d < GUARD_VOICE_RANGE) this.host.sounds.playAt(voice, e.x, e.z, GUARD_VOICE, GUARD_VOICE_RANGE, 0.02, 'sfx', 1, e);
   }
 
   private guardShoots(g: Guard, from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void {

@@ -22,7 +22,6 @@ export class InputController {
   /** F: takedown from behind (spec 0011). */
   private takedownQueued = false;
   private slowQueued = false;
-  private whistleQueued = false;
   private medkitQueued = false;
   private dryHeld = false;
   private caseFileQueued = false;
@@ -169,12 +168,6 @@ export class InputController {
     return pull;
   }
 
-  /** G: Thomas whistles (spec 0023). */
-  consumeWhistle(): boolean {
-    const v = this.whistleQueued;
-    this.whistleQueued = false;
-    return v;
-  }
 
   /** L: slow motion on or off (spec 0013). */
   consumeSlowMotion(): boolean {
@@ -249,7 +242,6 @@ export class InputController {
       else if (a === 'interact') this.interactQueued = true;
       else if (a === 'takedown') this.takedownQueued = true;
       else if (a === 'slowmo') this.slowQueued = true;
-      else if (a === 'whistle') this.whistleQueued = true;
       else if (a === 'medkit') this.medkitQueued = true;
       else if (a === 'caseFile') this.caseFileQueued = true;
     }

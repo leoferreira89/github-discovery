@@ -16,6 +16,7 @@ import {
   BODY_SIGHT,
   canSee,
   EYE_HEIGHT,
+  heardIndoors,
   hears,
   inViewCone,
   KILL_SIGHT,
@@ -107,6 +108,14 @@ export class Guard {
   /** Hasn't noticed Thomas: a takedown works, and a silenced shot hits harder. */
   get unaware(): boolean {
     return this.state === 'post' || this.state === 'patrol' || this.state === 'walk' || this.state === 'watch';
+  }
+
+  /**
+   * Can be taken down from behind: unaware, or searching for a noise (the "?": he hasn't seen Thomas, he's looking
+   * for whatever it was; 2026-12-18). Not while warning Thomas off or fighting.
+   */
+  get takeable(): boolean {
+    return this.unaware || this.state === 'search';
   }
 
   setState(s: GuardState): void {
@@ -295,13 +304,15 @@ export class GuardSystem {
   /**
    * A sound at (x, z) that carries `radius` metres (spec 0023): Thomas's whistle, a punch, running feet. A guard who
    * hasn't noticed him and hears it turns from his beat and goes to look; a lookout too, while the street's at peace
-   * (he only looks). Then they go back to what they were doing.
+   * (he only looks). Then they go back to what they were doing. `needsSight` (indoors, spec 0041 E3): the sound was
+   * made that high, and a man further than SHOUT_NEAR hears it only with a clear line to it.
    */
-  hearNoise(x: number, z: number, radius: number, kind: 'whistle' | 'punch' | 'steps'): Guard[] {
+  hearNoise(x: number, z: number, radius: number, kind: 'whistle' | 'punch' | 'steps' | 'rock', needsSight?: { y: number }): Guard[] {
     const heard: Guard[] = [];
     for (const g of this.guards) {
       if (!g.alive || !g.unaware || g.role === 'ambush') continue;
       if (Math.hypot(g.enemy.position.x - x, g.enemy.position.z - z) > radius) continue;
+      if (needsSight && !heardIndoors(viewerOf(g), x, needsSight.y, z, this.host.boxes)) continue;
       if (g.role === 'lookout' && !this.peace) continue;
       g.lastSeen.set(x, 0, z);
       g.setState('search');
@@ -334,11 +345,11 @@ export class GuardSystem {
     }
   }
 
-  /** [F] right behind a guard who hasn't seen him: a silent kill. Returns the guard, or null. */
+  /** [F] right behind a guard who hasn't seen him (or is searching for a noise): a silent kill. Returns the guard, or null. */
   tryTakedown(): Guard | null {
     const p = this.host.player.position;
     for (const g of this.guards) {
-      if (!g.alive || !g.unaware) continue;
+      if (!g.alive || !g.takeable) continue;
       const e = g.enemy;
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;
@@ -360,7 +371,7 @@ export class GuardSystem {
   canTakedown(): boolean {
     const p = this.host.player.position;
     return this.guards.some((g) => {
-      if (!g.alive || !g.unaware) return false;
+      if (!g.alive || !g.takeable) return false;
       const e = g.enemy;
       const dx = p.x - e.position.x;
       const dz = p.z - e.position.z;

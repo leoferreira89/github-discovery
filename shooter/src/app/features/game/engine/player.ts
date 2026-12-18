@@ -162,6 +162,8 @@ export class Player {
         const sprint = input.has('sprint');
         // Mostly sideways (not a diagonal): a sidestep, with its own clips and pace (spec 0030).
         this.sidestep = Math.abs(ix) > Math.abs(iz) * 1.5 ? Math.sign(ix) : 0;
+        // Sprint from a crouch, going forward: he stands up and runs (2026-12-18).
+        if (sprint && this.crouching && iz < 0 && !aiming && !this.sidestep) this.crouching = false;
         // Sprinting forward is the only run: the run clip plays then and only then.
         this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep;
         speed = this.progress.moveMult * (this.crouching
