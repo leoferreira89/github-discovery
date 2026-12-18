@@ -206,7 +206,7 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       current.timeScale = speed / (stride / current.getClip().duration);
       if (isStrafe(m.state)) current.timeScale = Math.min(current.timeScale, STRAFE_MAX_RATE);
     }
-    else if (current) current.timeScale = 1;
+    else if (current) current.timeScale = m.rate ?? 1;
     // On a ladder both hands are on the rungs, and a takedown (spec 0040) needs them both: no arm holds, gun away.
     const climbing = m.state === 'climb' || m.state.startsWith('takedown');
     for (const { o } of mounts) o.visible = !climbing;

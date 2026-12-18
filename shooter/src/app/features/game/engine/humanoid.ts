@@ -35,6 +35,8 @@ export interface Motion {
   state: MotionState;
   /** Ground speed in m/s; negative when moving backwards (plays the gait in reverse). */
   speed: number;
+  /** Playback rate of a clip played once (a quicker takedown); 1 if unset. */
+  rate?: number;
 }
 
 export interface Humanoid {
@@ -72,7 +74,7 @@ export interface Humanoid {
   /** Plays a flinch from being hit on top of whatever the body is doing (thugs). */
   flinch?: () => void;
   /** Dead to a takedown (thugs, spec 0040): his death is this clip instead, after `wait` seconds standing. */
-  fall?: (clip: string, wait: number) => void;
+  fall?: (clip: string, wait: number, rate?: number) => void;
   /** A gunman's gun out (in his hands) or put away, arms hanging (spec 0024). */
   setArmed?: (armed: boolean) => void;
   dispose(): void;

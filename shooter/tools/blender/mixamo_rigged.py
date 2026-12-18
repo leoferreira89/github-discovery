@@ -231,6 +231,79 @@ for name in names:
     CLIP_ACTS.append((name, act))
 ACTS = dict(CLIP_ACTS)
 
+
+def settle(act, lie_act, frames, only=None):
+    """
+    Ends `act` lying flat (2026-12-18: Turn To Knocked Unconscious stops sitting up): over `frames` more frames every
+    bone eases into `lie_act`'s last pose, his hips turned to his own heading and left where `act` put them. With `only`
+    (a test on bone names), just those bones ease, in their own parents' frames (the ground and pound's arms, left up).
+    """
+    f_end = int(round(act.frame_range[1]))
+    use(lie_act)
+    scene.frame_set(int(round(lie_act.frame_range[1])))
+    lie = {pb.name: pb.matrix_basis.copy() for pb in rig.pose.bones if only is None or only(pb.name)}
+    if only is not None:
+        use(act)
+        yaw = 0.0
+    else:
+        yaw = _hips_onto(act, f_end, lie)
+    _ease_to(act, f_end, f_end + frames, lie)
+    print(f"SETTLE {act.name}: +{frames} frames into {lie_act.name}'s last pose ({len(lie)} bones, turned {math.degrees(yaw):+.0f} deg)")
+
+
+def _hips_onto(act, f_end, lie):
+    """The lying hips turned to `act`'s heading at f_end and put where its hips are (into lie[HIPS]); the yaw."""
+    lie_hips_w = rig.matrix_world @ rig.pose.bones[HIPS].matrix
+    lat_lie = bone_w(B("RightUpLeg")) - bone_w(B("LeftUpLeg"))
+    use(act)
+    scene.frame_set(f_end)
+    lat_end = bone_w(B("RightUpLeg")) - bone_w(B("LeftUpLeg"))
+    end_hips = bone_w(HIPS)
+    yaw = math.atan2(lat_end.y, lat_end.x) - math.atan2(lat_lie.y, lat_lie.x)
+    target = Matrix.Rotation(yaw, 4, "Z") @ lie_hips_w
+    target.translation = Vector((end_hips.x, end_hips.y, lie_hips_w.translation.z))
+    hp = rig.pose.bones[HIPS]
+    hp.matrix = rig.matrix_world.inverted() @ target
+    bpy.context.view_layer.update()
+    lie[HIPS] = hp.matrix_basis.copy()
+    return yaw
+
+
+def _ease_to(act, f_end, f_new, lie):
+    """Keys every bone in `lie` at f_new to its pose there, eased from f_end."""
+    by = {}
+    for fc in fcurves(act):
+        if '"' in fc.data_path:
+            by.setdefault((fc.data_path.split('"')[1], fc.data_path.rsplit(".", 1)[1]), {})[fc.array_index] = fc
+    for (bn, chan), comps in by.items():
+        if bn not in lie:
+            continue
+        if chan == "rotation_quaternion" and len(comps) == 4:
+            q0 = Quaternion([comps[i].evaluate(f_end) for i in range(4)])
+            q1 = lie[bn].to_quaternion()
+            if q0.dot(q1) < 0:
+                q1.negate()
+            vals = list(q1)
+        elif chan == "location":
+            vals = list(lie[bn].translation)
+        else:
+            continue
+        for i, fc in comps.items():
+            for kp in fc.keyframe_points:
+                if abs(kp.co.x - f_end) < 0.5:
+                    kp.interpolation = "SINE"
+                    kp.easing = "EASE_IN_OUT"
+            fc.keyframe_points.insert(f_new, vals[i]).interpolation = "LINEAR"
+            fc.update()
+
+
+if "td_unconscious" in ACTS and "knocked_back" in ACTS:
+    settle(ACTS["td_unconscious"], ACTS["knocked_back"], 24)
+if "dl_victim_ground" in ACTS and "knocked_back" in ACTS:
+    # The ground and pound leaves his arms up: down on the ground, as the man knocked onto his back has them.
+    ARM = ("Shoulder", "Arm", "ForeArm", "Hand")
+    settle(ACTS["dl_victim_ground"], ACTS["knocked_back"], 18, lambda n: any(n.endswith(side + p) for side in ("Left", "Right") for p in ARM) or "Hand" in n)
+
 # =========================================================================== keyed clips (mixamo_keyed.py)
 # --keyed=name:base:kind,... : clips keyed over a Mixamo clip of this rig (a drink, talking, a drunk's sway).
 if "keyed" in OPT:

@@ -24,7 +24,7 @@ import { FLAT_SPOTS } from '../map/rooms/flat';
 import { HOTEL_SPOTS } from '../map/rooms/hotel';
 import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
 import { PED_SPOTS, streetVoice } from '../map/pedestrians';
-import { STORY_SPOTS } from '../map/story-dressing';
+import { RIVER_GATE_CHAIN, RIVER_GATE_LEAF, riverGateYaw, STORY_SPOTS } from '../map/story-dressing';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import { SoundBank, voiceSlug } from '../sound-bank';
@@ -145,6 +145,11 @@ const PUNCHES = SFX.punch;
 const THUDS = SFX.thud;
 /** Seconds from a takedown's blow until the body is down (spec 0040: the falls take about this long). */
 const TAKEDOWN_LANDS = 1.2;
+/** Metres from his post at which the alley lookout still keeps his door shut. */
+const ALLEY_POST_REACH = 3;
+/** Seconds the river gate takes to swing open, and how far down the river road he walks before the chapter ends. */
+const RIVER_GATE_SWING = 1.6;
+const RIVER_WALK_X = 115;
 const DOORS = SFX.door;
 
 /** The clues that go on the case notes (the chapter's "clues found"). */
@@ -586,11 +591,7 @@ const LOOKOUTS: GuardSpec[] = [
     kind: 'gunner',
     voice: 3,
     lines: ["Bar's next door, Pierce.", "This door's taken.", 'Move along.'],
-    // He keeps to his door: a few steps either way.
-    patrol: [
-      { x: STORY_SPOTS.alleyDoor.x - 1.4, z: 9.4 },
-      { x: STORY_SPOTS.alleyDoor.x + 1.4, z: 9.4 },
-    ],
+    // He stands his door, back to the fence and eyes on the street: along the wall from either side is behind him.
   },
   {
     id: 'pawn',
@@ -716,6 +717,9 @@ export class Chapter1 {
   private readonly asked = new Map<string, Set<string>>();
   private yardHinted = false;
   private riverHinted = 0;
+  /** The river gate's parts (found by name once built) and how far it has swung open, 0..1. */
+  private riverGate: { chain: THREE.Object3D; leaves: { side: number; o: THREE.Object3D }[] } | null = null;
+  private riverGateOpen = 0;
   /** Counts down once he is on Delancey (spec 0037: the game opens at home). */
   private streetHint = 0;
   /** The opening (spec 0037): still in the apartment; something playing that [E] waits for; the radio's bulletin on. */
@@ -850,10 +854,35 @@ export class Chapter1 {
         this.thought(this.ambush === 'over' ? 'riverHotel' : this.ambush ? 'riverBusy' : 'riverNotYet');
       }
     }
-    if (this.riverOpen && p.x > END + 3.5) this.end();
+    this.updateRiverGate(dt);
+    // Through the gate he walks the river road a way, out into the fog, before the chapter ends.
+    if (this.riverOpen && p.x > RIVER_WALK_X) this.end();
 
     this.updateBehindBar(dt, p.x, p.z);
     this.updateAmbush(dt);
+  }
+
+  /** The river gate: chained shut until the river road opens to him, then its leaves swing back (and stay so). */
+  private updateRiverGate(dt: number): void {
+    if (this.riverGateOpen >= 1) return;
+    if (!this.riverGate) {
+      const scene = this.host.scene;
+      const chain = scene.getObjectByName(RIVER_GATE_CHAIN);
+      const leaves = [-1, 1].map((side) => ({ side, o: scene.getObjectByName(RIVER_GATE_LEAF + side) }));
+      if (!chain || leaves.some((l) => !l.o)) return;
+      this.riverGate = { chain, leaves: leaves.map((l) => ({ side: l.side, o: l.o! })) };
+    }
+    if (!this.riverOpen) return;
+    if (this.riverGate.chain.visible) {
+      // The chain drops and the leaves swing: heard from up the street.
+      this.riverGate.chain.visible = false;
+      this.host.sounds.playAt(pick(DOORS), END + 0.5, 0, 0.7);
+    }
+    this.riverGateOpen = Math.min(1, this.riverGateOpen + dt / RIVER_GATE_SWING);
+    const k = 1 - (1 - this.riverGateOpen) ** 2; // eases to a stop
+    for (const { side, o } of this.riverGate.leaves) {
+      o.rotation.y = riverGateYaw(side, false) + (riverGateYaw(side, true) - riverGateYaw(side, false)) * k;
+    }
   }
 
   /** Round behind the Last Call's counter: the barman, friendly, sends him back to the customers' side. */
@@ -890,9 +919,9 @@ export class Chapter1 {
     // One of the four, at random, each with its own fall on him (spec 0040): lined up so the blow lands.
     const p = this.host.player.position;
     const e = g.enemy;
-    const c = choreograph(1 + Math.floor(Math.random() * TAKEDOWNS.length), p.x, p.z, e.position.x, e.position.z, Math.random());
-    this.host.player.takedown(`takedown_${c.takedown.n}`, c.x, c.z, c.facing, c.thomasWait, c.takedown.seconds, c.thomasEnd);
-    e.fallTo(c.fall, c.thugFacing, c.thugWait, c.body.x, c.body.z);
+    const c = choreograph(1 + Math.floor(Math.random() * TAKEDOWNS.length), p.x, p.z, e.position.x, e.position.z, Math.random(), e.facing);
+    this.host.player.takedown(`takedown_${c.takedown.n}`, c.x, c.z, c.facing, c.thomasWait, c.seconds, c.thomasEnd, c.rate);
+    e.fallTo(c.fall, c.thugFacing, c.thugWait, c.body.x, c.body.z, c.rate);
     const hit = c.impactAt * 1000;
     setTimeout(() => this.host.sounds.play(pick(PUNCHES), 0.8), hit);
     setTimeout(() => this.host.sounds.play(pick(THUDS), 0.7), hit + 120);
@@ -900,7 +929,7 @@ export class Chapter1 {
     setTimeout(() => this.host.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.8), hit + TAKEDOWN_LANDS * 1000);
     setTimeout(() => this.host.effects.bloodPool(at), hit + TAKEDOWN_LANDS * 1000 + 300); // spec 0014
     setTimeout(() => this.host.emit({ type: 'hit', kill: true }), hit);
-    if (g.spec.carries) setTimeout(() => this.thought('pocket'), (c.thomasWait + c.takedown.seconds) * 1000);
+    if (g.spec.carries) setTimeout(() => this.thought('pocket'), (c.thomasWait + c.seconds) * 1000);
   }
 
   /** Thomas fired a shot. */
@@ -975,7 +1004,15 @@ export class Chapter1 {
     const S = STORY_SPOTS;
     const add = (id: string, at: { x: number; z: number }, radius: number, prompt: () => string | null, use: () => void) =>
       this.interactables.push({ id, x: at.x, z: at.z, radius, prompt, use });
-    const alleyGuard = () => this.guards.guards.find((g) => g.spec.id === 'alley' && g.alive && g.role === 'lookout');
+    // The door's lookout keeps it shut while he stands at it: whistled off (spec 0031 beat 9) or dead, it's open.
+    const alleyGuard = () =>
+      this.guards.guards.find(
+        (g) =>
+          g.spec.id === 'alley' &&
+          g.alive &&
+          g.role === 'lookout' &&
+          Math.hypot(g.enemy.position.x - g.spec.x, g.enemy.position.z - g.spec.z) < ALLEY_POST_REACH,
+      );
 
     add('agency', S.agencyDoor, 1.9, () => 'ENTER PIERCE & HART', () => {
       this.host.sounds.play(pick(DOORS), 0.6);
@@ -1103,7 +1140,6 @@ export class Chapter1 {
       this.afterClue = () => this.startAmbush();
       this.look('manifest', CLUES['manifest']);
     });
-    add('river', S.riverGate, 2.5, () => (this.riverOpen ? 'TAKE THE RIVER ROAD' : null), () => this.end());
     // The collection slip (spec 0031), dropped in the road if the man who had it got back in the car.
     add('slip', SLIP_ROAD, 1.4, () => (this.seen.has('slipDropped') && !this.found.has('slip') ? 'A SLIP OF PAPER' : null), () => {
       this.host.sounds.play(pick(SFX.pickup), 0.3);

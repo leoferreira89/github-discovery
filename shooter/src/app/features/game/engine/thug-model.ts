@@ -206,10 +206,12 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   /** A takedown's fall (spec 0040), played for his death after a wait (standing) so the blow lands with it. */
   let fallClip: string | undefined;
   let fallWait = 0;
-  h.fall = (clip: string, wait: number) => {
+  let fallRate = 1;
+  h.fall = (clip: string, wait: number, rate = 1) => {
     if (!thug.clips.has(clip)) return; // an older build: the plain death
     fallClip = clip;
     fallWait = wait;
+    fallRate = rate;
     // The fall carries him past the sphere he's culled by (up to 4 m): the body is drawn wherever it lands.
     model.traverse((o) => {
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
@@ -226,7 +228,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     let m = motion;
     if (m.state === 'death' && fallClip) {
       fallWait -= dt;
-      m = { state: fallWait > 0 ? 'idle' : (fallClip as MotionState), speed: 0 };
+      m = { state: fallWait > 0 ? 'idle' : (fallClip as MotionState), speed: 0, rate: fallRate };
     }
     if (relaxed && relaxed.weight !== relaxedTarget) {
       const step = dt / DRAW_TIME;
@@ -255,7 +257,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     if (current && (m.state === 'walk' || m.state === 'run')) {
       current.timeScale = m.speed / (strideOf(current.getClip().name, m.state) / current.getClip().duration);
     } else if (current) {
-      current.timeScale = 1;
+      current.timeScale = m.rate ?? 1;
     }
     pending += dt;
     if (!characterView.animates(model, model.id) && motion.state !== 'death') return;

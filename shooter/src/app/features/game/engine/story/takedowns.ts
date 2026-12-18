@@ -7,7 +7,7 @@
  * (-sin f, -cos f) on the ground (x, z), right is (cos f, -sin f).
  */
 
-export type ThugFall = 'td_unconscious' | 'knocked_back' | 'knocked_stomach' | 'dl_victim_standing';
+export type ThugFall = 'td_unconscious' | 'knocked_back' | 'knocked_stomach' | 'dl_victim_ground';
 
 interface Offset {
   readonly fwd: number;
@@ -26,10 +26,13 @@ interface Fall {
 
 const FALLS: Record<ThugFall, Fall> = {
   // Turns round to the noise, takes it, and flies back the way he was facing (he started with his back to Thomas).
-  td_unconscious: { clip: 'td_unconscious', facesThomas: false, impact: 2.2, lies: { fwd: 3.9, right: -0.15 } },
-  knocked_back: { clip: 'knocked_back', facesThomas: true, impact: 0.05, lies: { fwd: -1.05, right: 0.9 } },
-  knocked_stomach: { clip: 'knocked_stomach', facesThomas: false, impact: 0.05, lies: { fwd: 0.86, right: 0.97 } },
-  dl_victim_standing: { clip: 'dl_victim_standing', facesThomas: true, impact: 0, lies: { fwd: -1.15, right: 0.14 } },
+  // His head snaps at 2.2 s; he takes it 0.3 s before the kick's farthest reach (the owner's call, 2026-12-18).
+  td_unconscious: { clip: 'td_unconscious', facesThomas: false, impact: 2.5, lies: { fwd: 3.9, right: -0.15 } },
+  // The Knocked Out falls stand a moment first: the head snaps at 0.95 s and 1.12 s (measured on the built clips).
+  knocked_back: { clip: 'knocked_back', facesThomas: true, impact: 0.95, lies: { fwd: -1.05, right: 0.9 } },
+  knocked_stomach: { clip: 'knocked_stomach', facesThomas: false, impact: 1.12, lies: { fwd: 0.86, right: 0.97 } },
+  // Mixamo's pair: the tackle lands about 1 s in on both clips (his hips go at 1.0 s).
+  dl_victim_ground: { clip: 'dl_victim_ground', facesThomas: true, impact: 1.0, lies: { fwd: -1.33, right: -0.25 } },
 };
 
 export interface Takedown {
@@ -43,22 +46,29 @@ export interface Takedown {
   /** Where Thomas's root ends (the clip's travel). */
   readonly ends: Offset;
   readonly falls: readonly ThugFall[];
+  /** He's not turned to take it: he keeps the way he faced (the zombie punch: no snapping round, 2026-12-18). */
+  readonly keepsFacing?: boolean;
+  /** Both clips played this many times as fast (the ground and pound: 1.3, the owner's call, 2026-12-18). */
+  readonly rate?: number;
 }
 
 export const TAKEDOWNS: readonly Takedown[] = [
-  // Drop kick: both feet into his chest.
-  { n: 1, seconds: 2.9, hit: 1.38, thug: { fwd: 1.9, right: -0.39 }, ends: { fwd: 0, right: -0.92 }, falls: ['td_unconscious'] },
+  // Drop kick: both feet into his chest (in close: both land on him, 2026-12-18).
+  { n: 1, seconds: 2.9, hit: 1.38, thug: { fwd: 1.45, right: -0.39 }, ends: { fwd: 0, right: -0.92 }, falls: ['td_unconscious'] },
   // Martelo: a spinning kick to the head, travelling ahead and to the right.
-  { n: 2, seconds: 1.97, hit: 0.96, thug: { fwd: 2.1, right: 1.0 }, ends: { fwd: 0.95, right: 1.17 }, falls: ['knocked_back', 'knocked_stomach'] },
+  { n: 2, seconds: 1.97, hit: 0.96, thug: { fwd: 2.1, right: 1.0 }, ends: { fwd: 0.95, right: 1.17 }, falls: ['knocked_back', 'knocked_stomach'], keepsFacing: true },
   // Zombie punching (mirrored): the right hand.
-  { n: 3, seconds: 3.83, hit: 1.29, thug: { fwd: 1.0, right: 0.16 }, ends: { fwd: 0, right: 0 }, falls: ['knocked_back', 'knocked_stomach'] },
-  // Double leg takedown, Mixamo's pair (to standing): authored together, so started together.
-  { n: 4, seconds: 3.5, hit: 0, thug: { fwd: 1.5, right: 0 }, ends: { fwd: 0.97, right: 0.2 }, falls: ['dl_victim_standing'] },
+  { n: 3, seconds: 3.83, hit: 1.29, thug: { fwd: 1.0, right: 0.16 }, ends: { fwd: 0, right: 0 }, falls: ['knocked_back', 'knocked_stomach'], keepsFacing: true },
+  // Double leg takedown, Mixamo's pair (ground and pound): authored together, so started together.
+  { n: 4, seconds: 7.23, hit: 1.0, thug: { fwd: 1.5, right: 0 }, ends: { fwd: 3.3, right: 0.45 }, falls: ['dl_victim_ground'], rate: 1.3 },
 ];
 
 export interface Choreography {
   readonly takedown: Takedown;
   readonly fall: ThugFall;
+  /** How fast both clips play, and Thomas's clip's length at that pace. */
+  readonly rate: number;
+  readonly seconds: number;
   /** Thomas's start and facing (he's slid there from where he stood). */
   readonly x: number;
   readonly z: number;
@@ -81,9 +91,10 @@ export function offsetFrom(x: number, z: number, f: number, o: Offset): { x: num
 
 /**
  * Lines up takedown `n` on a thug standing at (gx, gz), with Thomas at (px, pz): Thomas is turned so his blow's line
- * runs at the thug, and slid to where it lands from; the thug stays put. `pick` (0..1) chooses his fall.
+ * runs at the thug, and slid to where it lands from; the thug stays put. `pick` (0..1) chooses his fall; `gFacing` is
+ * the way he faces now (kept by a takedown that doesn't turn him).
  */
-export function choreograph(n: number, px: number, pz: number, gx: number, gz: number, pick: number): Choreography {
+export function choreograph(n: number, px: number, pz: number, gx: number, gz: number, pick: number, gFacing?: number): Choreography {
   const takedown = TAKEDOWNS.find((t) => t.n === n) ?? TAKEDOWNS[0];
   const fallName = takedown.falls[Math.min(takedown.falls.length - 1, Math.floor(pick * takedown.falls.length))];
   const fall = FALLS[fallName];
@@ -95,18 +106,21 @@ export function choreograph(n: number, px: number, pz: number, gx: number, gz: n
   // Back from the thug along the line toward Thomas, by the blow's reach.
   const x = gx + Math.sin(toward) * reach;
   const z = gz + Math.cos(toward) * reach;
-  const lead = fall.impact - takedown.hit;
-  const thugFacing = fall.facesThomas ? toward + Math.PI : toward;
+  const rate = takedown.rate ?? 1;
+  const lead = (fall.impact - takedown.hit) / rate;
+  const thugFacing = takedown.keepsFacing && gFacing !== undefined ? gFacing : fall.facesThomas ? toward + Math.PI : toward;
   return {
     takedown,
     fall: fallName,
+    rate,
+    seconds: takedown.seconds / rate,
     x,
     z,
     facing,
     thomasWait: Math.max(0, lead),
     thugWait: Math.max(0, -lead),
     thugFacing,
-    impactAt: Math.max(fall.impact, takedown.hit),
+    impactAt: Math.max(fall.impact, takedown.hit) / rate,
     thomasEnd: offsetFrom(x, z, facing, takedown.ends),
     body: offsetFrom(gx, gz, thugFacing, fall.lies),
   };

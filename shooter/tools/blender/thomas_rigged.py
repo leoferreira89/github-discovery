@@ -65,11 +65,11 @@ CLIPS = [
     ("shoot_shotgun", "thomas/shooting shotgun", "once"),
     ("climb", "thomas/Climbing Ladder", "climb"),
     ("stand_up", "thomas/Stand Up", "once"),  # the opening (spec 0037): up off the bed's edge; another upload: retargeted  # in place: the rise per cycle goes into strides (the game lifts him)
-    # The takedowns (spec 0040): each plays with its own clip on the thug (td_unconscious, knocked_*, dl_victim_standing).
+    # The takedowns (spec 0040): each plays with its own clip on the thug (td_unconscious, knocked_*, dl_victim_ground).
     ("takedown_1", "thomas/Takedown Drop Kick", "once"),
     ("takedown_2", "thomas/Takedown Martelo 3", "once"),
     ("takedown_3", "thomas/Takedown Zombie Punching attack mirrored", "once"),
-    ("takedown_4", "thomas/Takedown Double Leg Attacker standing", "once"),
+    ("takedown_4", "thomas/Takedown Double Leg Attacker ground", "once"),  # ground and pound (the owner's pick, 2026-12-18)
 ]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)

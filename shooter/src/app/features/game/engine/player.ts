@@ -58,6 +58,7 @@ export class Player {
     seconds: number;
     end: { x: number; z: number };
     t: number;
+    rate: number;
   } | null = null;
 
   constructor(scene: THREE.Scene) {
@@ -334,7 +335,7 @@ export class Player {
   standUp(x: number, z: number, facing: number, seconds: number, forward: number): void {
     this.teleport(x, z);
     const end = { x: x - Math.sin(facing) * forward, z: z - Math.cos(facing) * forward };
-    this.rise = { state: 'stand_up', from: { x, z, facing }, x, y: 0, z, facing, wait: 0, seconds, end, t: 0 };
+    this.rise = { state: 'stand_up', from: { x, z, facing }, x, y: 0, z, facing, wait: 0, seconds, end, t: 0, rate: 1 };
     this.facing = facing;
     this.crouching = false;
     this.moving = false;
@@ -345,14 +346,14 @@ export class Player {
    * A takedown (spec 0040): from where he stands he's slid to (x, z) and turned to `facing`, waits `wait` seconds, then
    * plays `state` (`seconds` long, no input) and ends at `end`.
    */
-  takedown(state: MotionState, x: number, z: number, facing: number, wait: number, seconds: number, end: { x: number; z: number }): void {
+  takedown(state: MotionState, x: number, z: number, facing: number, wait: number, seconds: number, end: { x: number; z: number }, rate = 1): void {
     this.ladder = null;
     this.diving = null;
     this.crouching = false;
     this.moving = false;
     this.velocityY = 0;
     const from = { x: this.position.x, z: this.position.z, facing: this.facing };
-    this.rise = { state, from, x, y: streetFloorY(x, z), z, facing, wait, seconds, end, t: 0 };
+    this.rise = { state, from, x, y: streetFloorY(x, z), z, facing, wait, seconds, end, t: 0, rate };
   }
 
   private updateRise(dt: number, input: InputController): void {
@@ -369,7 +370,9 @@ export class Player {
     const playing = r.t >= r.wait && r.t < r.wait + r.seconds;
     this.motion.state = playing ? r.state : 'idle';
     this.motion.speed = 0;
+    this.motion.rate = r.rate;
     this.model.animate?.(dt, this.motion);
+    this.motion.rate = undefined;
     if (r.t >= r.wait + r.seconds) {
       // Done: the root goes where the clip left him (the idle cross-fades in from there).
       this.rise = null;

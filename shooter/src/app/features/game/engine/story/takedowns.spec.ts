@@ -7,7 +7,7 @@ describe('takedowns (spec 0040)', () => {
     expect(TAKEDOWNS[0].falls).toEqual(['td_unconscious']);
     expect(TAKEDOWNS[1].falls).toEqual(['knocked_back', 'knocked_stomach']);
     expect(TAKEDOWNS[2].falls).toEqual(['knocked_back', 'knocked_stomach']);
-    expect(TAKEDOWNS[3].falls).toEqual(['dl_victim_standing']);
+    expect(TAKEDOWNS[3].falls).toEqual(['dl_victim_ground']);
     expect(choreograph(2, 0, 0, 0, -1.5, 0).fall).toBe('knocked_back');
     expect(choreograph(2, 0, 0, 0, -1.5, 0.99).fall).toBe('knocked_stomach');
   });
@@ -38,5 +38,18 @@ describe('takedowns (spec 0040)', () => {
     expect(Math.cos(front.thugFacing)).toBeCloseTo(-1, 6);
     // Drop-kicked from behind, he flies on, away from Thomas.
     expect(away.body.z).toBeLessThan(-1.4);
+    // The zombie punch never turns him: he keeps the way he faced.
+    expect(choreograph(3, 0, 0, 0, -1.4, 0, 0.7).thugFacing).toBe(0.7);
+    expect(choreograph(3, 0, 0, 0, -1.4, 0.99, 0.7).thugFacing).toBe(0.7);
+    // Nor does the Martelo.
+    expect(choreograph(2, 0, 0, 0, -1.4, 0, 0.7).thugFacing).toBe(0.7);
+  });
+
+  it('plays the ground and pound 1.3 times as fast, timings with it', () => {
+    const c = choreograph(4, 0, 0, 0, -1.4, 0);
+    expect(c.rate).toBe(1.3);
+    expect(c.seconds).toBeCloseTo(7.23 / 1.3, 6);
+    expect(c.impactAt).toBeCloseTo(1.0 / 1.3, 6);
+    expect(choreograph(1, 0, 0, 0, -1.4, 0).rate).toBe(1);
   });
 });

@@ -111,6 +111,15 @@ function drawEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numbe
   ctx.restore();
 }
 
+/** The river gate's leaves (`RIVER_GATE_LEAF + side`, side -1 or 1) and its chain, by name, for the story to open. */
+export const RIVER_GATE_LEAF = 'riverGateLeaf';
+export const RIVER_GATE_CHAIN = 'riverGateChain';
+
+/** A river gate leaf's yaw, hinged at side `s` (z = s * RIVER_ROAD_HALF): across the road, or swung back toward the river. */
+export function riverGateYaw(s: number, open: boolean): number {
+  return (s > 0 ? Math.PI / 2 : -Math.PI / 2) + (open ? -s * 1.25 : 0);
+}
+
 /** Street furniture Chapter 1 needs: the yard fence and gate, its sign, the river gate, the poster, the alley door. */
 /**
  * The end of the river road (2026-12-18): a granite quay edge across it from row to row, iron bollards, two lamps on
@@ -208,8 +217,24 @@ export function addStoryDressing(group: THREE.Group, bag: ResourceBag, chainLink
   const signMat = bag.track(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7, side: THREE.DoubleSide }));
   place(group, bag.track(new THREE.PlaneGeometry(1.6, 0.8)), signMat, YARD_X - 0.08, 1.9, -YARD_GATE_HALF - 1.4, { ry: -Math.PI / 2, shadow: false });
 
-  // River gate at the east end: two posts and the chain hanging loose; the road runs on between the buildings.
-  for (const s of [-1, 1]) place(group, unit, metal, END + 0.5, 1.4, s * RIVER_ROAD_HALF, { sx: 0.2, sy: 2.8, sz: 0.2 });
+  // River gate at the east end: two posts with a lamp each, and two chain-link leaves chained shut across the road. The
+  // story swings them open (named: RIVER_GATE_LEAF + side, and RIVER_GATE_CHAIN) when the river road opens to him.
+  const riverLamp = bag.track(new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xffc27a, emissiveIntensity: 2.4 }));
+  const riverLeafMap = chainLink.clone();
+  riverLeafMap.repeat.set(RIVER_ROAD_HALF / 0.5, FENCE_HEIGHT / 0.5);
+  riverLeafMap.needsUpdate = true;
+  bag.track(riverLeafMap);
+  const riverLeafMat = bag.track(new THREE.MeshStandardMaterial({ map: riverLeafMap, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 }));
+  const riverLeafGeo = bag.track(new THREE.PlaneGeometry(RIVER_ROAD_HALF, FENCE_HEIGHT - 0.2).translate(RIVER_ROAD_HALF / 2, 0, 0));
+  for (const s of [-1, 1]) {
+    place(group, unit, metal, END + 0.5, 1.4, s * RIVER_ROAD_HALF, { sx: 0.2, sy: 2.8, sz: 0.2 });
+    place(group, unit, riverLamp, END + 0.5, 2.95, s * RIVER_ROAD_HALF, { sx: 0.34, sy: 0.26, sz: 0.34, shadow: false });
+    const leaf = place(group, riverLeafGeo, riverLeafMat, END + 0.5, FENCE_HEIGHT / 2, s * RIVER_ROAD_HALF, { ry: riverGateYaw(s, false), receive: false });
+    leaf.castShadow = false;
+    leaf.name = RIVER_GATE_LEAF + s;
+  }
+  const chain = place(group, unit, metal, END + 0.5, 1.1, 0, { sx: 0.12, sy: 0.5, sz: 0.3, shadow: false });
+  chain.name = RIVER_GATE_CHAIN;
   // The river road itself, beyond the street's own asphalt, out to the quay; in Delancey's own road surface, so it reads
   // as the same road running on.
   const roadEnd = QUAY_X - 0.3;
