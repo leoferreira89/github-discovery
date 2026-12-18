@@ -11,6 +11,7 @@ Writes images/hunyuan/thomas5_full.glb (A-pose, 1.86 m, feet at 0, facing -Y).
 """
 
 import os
+import sys
 
 import bmesh
 import bpy
@@ -20,16 +21,18 @@ from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HY = os.path.join(HERE, "images", "hunyuan")
-BODY = os.path.join(HY, "thomas5_baked_noface.glb")
+# "-- shirt": the same head on him in his shirt sleeves (images/thomas5/sheet_shirt.png -> thomas5s_baked.glb).
+SHIRT = "shirt" in sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else False
+BODY = os.path.join(HY, "thomas5s_baked.glb" if SHIRT else "thomas5_baked_noface.glb")
 HEAD = os.path.join(HY, "thomas5head_baked.glb")
-OUT = os.path.join(HY, "thomas5_full.glb")
+OUT = os.path.join(HY, "thomas5s_full.glb" if SHIRT else "thomas5_full.glb")
 
 K = 0.344  # head units -> metres: crown to the beard's end is 0.80 units, 0.275 m on him
 CROWN = 1.865  # where the new crown sits (the old one: 1.86)
 FWD = 0.010  # the head's shift forward, to put its nose where the old one was
 HEAD_CUT = 0.15  # head units: below this the bust's rim (painted as a white collar) goes
-SHEET = os.path.join(HERE, "images", "thomas5", "sheet_a.png")
-SH_SCALE, SH_CX, SH_TOP = 483.3, 338.0, 15.0  # the sheet's front view: px per metre, his centre line, his crown
+SHEET = os.path.join(HERE, "images", "thomas5", "sheet_shirt.png" if SHIRT else "sheet_a.png")
+SH_SCALE, SH_CX, SH_TOP = (483.3, 335.0, 14.0) if SHIRT else (483.3, 338.0, 15.0)  # the sheet's front view: px per metre, his centre line, his crown
 CH_X, CH_Z0, CH_Z1 = 0.10, 1.32, 1.60  # the box that is painted again
 NECK_Z = 1.60
 NECK_BLEND = 1.605  # below this the new neck's tone runs into the throat's  # the body is cut away above this, inside the collar

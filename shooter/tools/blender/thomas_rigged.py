@@ -130,7 +130,7 @@ print(f"RIG turned {math.degrees(turn):+.0f} deg, scaled x{k:.3f}; head at ({rx:
 # (Hunyuan3D-2mv from thomas4_front/back.png, 2.1 paint, thug_painted.py): 1.86 m, feet at 0, facing -Y. It is turned
 # to face +Y like the rig, its shins put over the coat body's shins, and given the coat body's skin weights (nearest
 # face), with each side's leg and arm bones kept off the other side.
-SHIRT_SRC = os.path.join(HERE, "images", "hunyuan", "thomas4_baked.glb")
+SHIRT_SRC = os.path.join(HERE, "images", "hunyuan", "thomas5s_full.glb")
 
 
 def shirt_body():
@@ -152,6 +152,8 @@ def shirt_body():
     for n in mat.node_tree.nodes:
         if n.type == "TEX_IMAGE" and n.image:
             n.image.name = "thomas_shirt_albedo"
+    for m in sh.data.materials[1:]:  # his head: the coat body's own, set once both are in (below)
+        m.name = "ThomasShirtHead"
     rest = rig.data.pose_position
     rig.data.pose_position = "REST"  # the coat body in its bind pose
     bpy.context.view_layer.update()
@@ -182,6 +184,30 @@ def shirt_body():
     bpy.context.view_layer.objects.active = sh
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     print(f"SHIRT scaled x{s:.3f}, moved ({off.x:+.3f}, {off.y:+.3f}, {off.z:+.3f}); {len(sh.data.polygons)} faces")
+
+    # As for the coat body below: his arms hang lower than the body Mixamo bound, so the rig's arms are turned down
+    # onto his for the transfer and he is taken back out of that pose at the end.
+    def hands(vs):
+        x1 = max(v.x for v in vs)
+        b = [v for v in vs if v.x > x1 - 0.04]
+        return x1, sum(v.z for v in b) / len(b), sum(v.y for v in b) / len(b)
+
+    ha, hb = hands(coat), hands([v.co for v in sh.data.vertices])
+    rig.data.pose_position = "POSE"
+    rig.animation_data.action = None
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
+    bpy.context.view_layer.update()
+    for side, sx in (("Right", 1), ("Left", -1)):
+        sh_w = bone_w(f"mixamorig:{side}Arm")
+        d0 = Vector((sx * ha[0], ha[2], ha[1])) - sh_w
+        d1 = Vector((sx * hb[0], hb[2], hb[1])) - sh_w
+        q = d0.rotation_difference(d1).to_matrix().to_4x4()
+        pb = rig.pose.bones[f"mixamorig:{side}Arm"]
+        turn_w = Matrix.Translation(sh_w) @ q @ Matrix.Translation(-sh_w)
+        pb.matrix = rig.matrix_world.inverted() @ turn_w @ rig.matrix_world @ pb.matrix
+        bpy.context.view_layer.update()
+        print(f"SHIRT {side} arm turned {math.degrees(d0.angle(d1)):.1f} deg onto his")
 
     # Skin weights from the coat body: nearest face, interpolated, vertex groups by name.
     dt = sh.modifiers.new("weights", "DATA_TRANSFER")
@@ -264,7 +290,23 @@ def shirt_body():
     with bpy.context.temp_override(object=sh, active_object=sh, selected_objects=[sh]):
         bpy.ops.object.vertex_group_normalize_all(lock_active=False)
         bpy.ops.object.vertex_group_limit_total(limit=4)
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
     print(f"SHIRT weights from the coat body; {cleaned} other-side weights dropped")
+    groups = {g.index: g.name for g in sh.vertex_groups}
+    mw, mwi = rig.matrix_world, rig.matrix_world.inverted()
+    skin = {pb.name: mw @ pb.matrix @ rig.data.bones[pb.name].matrix_local.inverted() @ mwi for pb in rig.pose.bones}
+    for v in sh.data.vertices:
+        m = Matrix.Diagonal((0, 0, 0, 0))
+        tot = 0.0
+        for g in v.groups:
+            if g.weight > 0 and groups.get(g.group) in skin:
+                m = m + skin[groups[g.group]] * g.weight
+                tot += g.weight
+        if tot > 0:
+            v.co = (m * (1 / tot)).inverted() @ v.co
+    sh.data.update()
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
 
     sh.parent = rig
     sh.matrix_parent_inverse = rig.matrix_world.inverted()
@@ -421,6 +463,13 @@ def coat_body(old):
 
 
 body = coat_body(body)
+# One head for both bodies: the shirt body's head is the same mesh, so it takes the coat body's material and texture.
+_head = next((m for m in body.data.materials if m.name.startswith("ThomasHead")), None)
+if shirt and _head:
+    for i, m in enumerate(shirt.data.materials):
+        if m.name.startswith("ThomasShirtHead"):
+            shirt.data.materials[i] = _head
+            bpy.data.materials.remove(m)
 
 # The hips' location channel that is (mostly) world up.
 hb = rig.data.bones[HIPS]
