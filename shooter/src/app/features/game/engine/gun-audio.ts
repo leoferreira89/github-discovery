@@ -6,6 +6,8 @@ export class GunAudio {
   private readonly ctx: AudioContext | null;
   private readonly out: GainNode | null;
   private readonly buffers = new Map<string, AudioBuffer>();
+  /** Every file has arrived or failed (the loading screen waits on it). */
+  readonly ready: Promise<void> = Promise.resolve();
 
   constructor(
     files: readonly string[],
@@ -15,7 +17,7 @@ export class GunAudio {
     this.out = this.ctx ? this.ctx.createGain() : null;
     if (!this.ctx || !this.out) return;
     this.out.connect(this.ctx.destination);
-    for (const f of new Set(files)) void this.load(f);
+    this.ready = Promise.all([...new Set(files)].map((f) => this.load(f))).then(() => undefined);
   }
 
   /** Browsers start audio suspended until the page is clicked: call on a user gesture (the pointer lock). */

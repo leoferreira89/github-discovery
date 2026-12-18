@@ -1,4 +1,5 @@
 import { afterNextRender, Component, DestroyRef, inject, output, signal } from '@angular/core';
+import { BeginPrompt } from './begin-prompt';
 
 interface Slide {
   image?: string;
@@ -27,6 +28,7 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
  */
 @Component({
   selector: 'app-cutscene',
+  imports: [BeginPrompt],
   host: { '(window:keydown)': 'onKey($event)', '(click)': 'next()' },
   template: `
     <div class="stage">
@@ -47,7 +49,7 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
       <p class="skip">Click · Enter &nbsp; next &nbsp;&nbsp;&nbsp; Esc &nbsp; skip</p>
     } @else {
       <div class="begin">
-        <button type="button" (click)="begin(); $event.stopPropagation()">CLICK TO BEGIN</button>
+        <app-begin-prompt (begin)="begin()" />
       </div>
     }
   `,
@@ -213,24 +215,6 @@ const fallbackSeconds = (text: string) => Math.max(3.2, text.split(/\s+/).length
       font-family: Georgia, 'Times New Roman', serif;
       animation: slide-in 1.2s ease both;
     }
-    .begin button {
-      font: inherit;
-      font-family: 'Courier New', Courier, monospace;
-      font-size: 0.85rem;
-      letter-spacing: 0.3em;
-      color: rgb(247 242 230);
-      background: transparent;
-      border: 0;
-      border-bottom: 2px solid rgb(184 20 20);
-      padding: 0.3rem 0.1rem;
-      cursor: pointer;
-      animation: blink 1.4s ease-in-out infinite alternate;
-    }
-    @keyframes blink {
-      to {
-        opacity: 0.5;
-      }
-    }
   `,
 })
 export class Cutscene {
@@ -265,14 +249,7 @@ export class Cutscene {
   }
 
   protected onKey(e: KeyboardEvent): void {
-    if (e.repeat) return;
-    if (this.ready()) {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        this.begin();
-      }
-      return;
-    }
+    if (e.repeat || this.ready()) return; // at the end the prompt hears Enter / Space itself
     if (e.code === 'Escape') {
       e.preventDefault();
       this.finish();

@@ -320,6 +320,11 @@ export class SoundBank {
     for (const u of urls) void this.get(u);
   }
 
+  /** Sounds asked for, and how many have arrived (or turned out missing): the loading screen waits on them. */
+  loadCounts(): { done: number; total: number } {
+    return { done: this.loaded.size, total: this.buffers.size };
+  }
+
   /** Has `url` loaded (true), turned out missing (false), or not yet (null)? Asking starts the fetch. */
   available(url: string): boolean | null {
     void this.get(url);

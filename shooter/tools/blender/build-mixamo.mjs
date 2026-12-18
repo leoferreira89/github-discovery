@@ -37,6 +37,17 @@ export const MODELS = [
   { name: 'cabbie', out: 'ped_cabbie_bar', height: 1.8, prop: 'cigarette', clips: 'smoke,idle', keyed: 'talk:idle:talk,nod:smoke:nod' },
   { name: 'singer', out: 'ped_singer_bar', height: 1.72, prop: 'cigarette', clips: 'sit_chair,idle', keyed: 'sit_look:sit_chair:look' },
   { name: 'vagrant', out: 'ped_vagrant_bar', height: 1.76, prop: 'tumbler', clips: 'idle', keyed: 'drunk_hold:idle:drunk_hold,hiccup:idle:hiccup_hold,stumble:idle:stumble_hold' },
+  // More of Delancey's people (spec 0039).
+  { name: 'newsboy', out: 'ped_newsboy_walker', height: 1.55, clips: 'idle,walk,run,cower' },
+  { name: 'nurse', out: 'ped_nurse_umbrella', height: 1.66, prop: 'umbrella', clips: 'idle,walk,run,cower' },
+  { name: 'sailor', out: 'ped_sailor_walker', height: 1.78, clips: 'idle,walk,run,cower' },
+  { name: 'matron', out: 'ped_matron_umbrella', height: 1.6, prop: 'umbrella', clips: 'idle,walk,run,cower' },
+  { name: 'welder', out: 'ped_welder_walker', height: 1.7, clips: 'idle,walk,run,cower' },
+  { name: 'courier', out: 'ped_courier_walker', height: 1.74, clips: 'idle,walk,run,cower' },
+  { name: 'waitress', out: 'ped_waitress_umbrella', height: 1.64, prop: 'umbrella', clips: 'idle,walk,run,cower' },
+  { name: 'pensioner', out: 'ped_pensioner_umbrella', height: 1.65, prop: 'umbrella', clips: 'idle,walk,run,cower' },
+  { name: 'dandy', out: 'ped_dandy_smoker', height: 1.86, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
+  { name: 'cook', out: 'ped_cook_smoker', height: 1.78, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
 ];
 
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));

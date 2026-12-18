@@ -4,7 +4,8 @@ import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
 import { Effects } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
-import { ChapterResults, ClueView, GameMode, GameSink, GameStatus, RoomView } from './game-events';
+import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, RoomView } from './game-events';
+import { LoadTracker, settle } from './loading';
 import { NoirPost } from './noir-post';
 import { InteractHighlight } from './interact-highlight';
 import { characterView } from './character-lod';
@@ -81,12 +82,25 @@ const tmpRight = new THREE.Vector3();
 const tmpUp = new THREE.Vector3();
 /** Played when switching guns. */
 const DRAW_SOUND = ['dry.ogg'];
+/** The loading screen gives up waiting after this (ms) and starts with whatever is in: better than hanging. */
+const LOAD_TIMEOUT = 25_000;
+/** At least this long on screen (ms), so a fast load reads as a beat rather than a flicker. */
+const LOAD_MIN = 900;
+/** The room cover's own limit (ms): it hides pop-in, it must not hold the player up. */
+const COVER_TIMEOUT = 6_000;
 
 /**
  * Owns the three.js renderer, scene and the game simulation.
  * Has no Angular dependency: communicates outward only through `GameSink`.
  */
 export class GameEngine {
+  /** First, so it hears every loader the scene below starts. */
+  private readonly loads = new LoadTracker();
+  /** The start the loading screen holds until its click (the arena, a dev map). */
+  private pendingStart: GameStart | null = null;
+  /** Bumped to drop a room cover still waiting (a new cover, a reset). */
+  private coverId = 0;
+  private covered = false;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(CONFIG.camera.hip.fov, 1, 0.05, 250);
@@ -237,9 +251,13 @@ export class GameEngine {
     this.post = new NoirPost(this.renderer, this.scene, this.camera);
     this.highlight = new InteractHighlight(this.scene);
     this.player = new Player(this.scene);
-    void loadThomasModel(this.player.model, this.renderer);
-    void this.thugs.load(this.renderer);
-    void this.pedestrians.load(this.renderer).then(() => {
+    const loads = this.loads;
+    loads.track(loadThomasModel(this.player.model, this.renderer));
+    loads.track(this.thugs.load(this.renderer));
+    loads.track(this.arena.carModels);
+    loads.track(this.gunAudio.ready);
+    // Up to the rooms' people, who are made from the street's figures once they are in.
+    const crowds = this.pedestrians.load(this.renderer).then(() => {
       if (this.disposed) return;
       const casts: [RoomId, readonly RoomPerson[]][] = [
         ['bar', BAR_PEOPLE],
@@ -254,10 +272,11 @@ export class GameEngine {
         this.roomPeople.set(id, people);
       }
     });
-    void this.gunModels.load();
+    loads.track(crowds);
+    loads.track(this.gunModels.load());
     for (const { root } of this.arena.looseProps) root.traverse((o) => o instanceof THREE.Mesh && this.looseMeshes.push(o));
     for (const { kind, root } of this.arena.looseProps) this.propKinds.set(root, kind);
-    void this.loadPhysics();
+    loads.track(this.loadPhysics());
     this.effects = new Effects(this.scene);
     this.scene.add(this.camera);
     this.input = new InputController(canvas, (locked) => this.onLockChange(locked));
@@ -288,20 +307,25 @@ export class GameEngine {
    * Compiles the shaders for the street and every room ahead (spec 0035 #7): each has its own lights, and three.js
    * builds a program per light setup, so the first door used to hitch. Each setup is put up in turn and what is drawn
    * there handed to the driver (compileAsync issues the work at once and only waits for it), then the real one is put
-   * back, all in this one call: no frame ever sees the wrong room.
+   * back, all in this one call: no frame ever sees the wrong room. Resolves when the driver has them all; `done` hears
+   * each one finish (the loading screen's last stretch).
    */
-  private warmUp(): void {
+  private warmUp(done?: (finished: number, total: number) => void): Promise<void> {
     const others = this.scene.children.filter((c) => c !== this.arena.group);
+    const jobs: Promise<unknown>[] = [];
+    let finished = 0;
     try {
       for (const room of [null, ...this.arena.roomIds]) {
         this.arena.setRoom(room);
         for (const root of [...this.arena.warmupRoots(room), ...others]) {
-          void this.renderer.compileAsync(root, this.camera, this.scene).catch(() => undefined);
+          const job = this.renderer.compileAsync(root, this.camera, this.scene).catch(() => undefined);
+          jobs.push(job.then(() => done?.(++finished, jobs.length)));
         }
       }
     } finally {
       this.arena.setRoom(this.room);
     }
+    return Promise.all(jobs).then(() => undefined);
   }
 
   /** Loads Rapier (its own chunk, WASM inlined), then hands it the scenery, the loose props and the characters. */
@@ -329,9 +353,10 @@ export class GameEngine {
    * the arena or the story; the story comes here after its prologue ('cutscene').
    */
   play(mode?: GameMode): void {
-    if (this.currentStatus === 'menu' || this.currentStatus === 'cutscene') {
+    const fresh = this.currentStatus === 'menu' || this.currentStatus === 'loading';
+    if (fresh || this.currentStatus === 'cutscene') {
       if (mode) this.mode = mode;
-      if (this.currentStatus === 'menu') this.player.progress.reset(); // a new game; after the prologue it is the same one
+      if (fresh) this.player.progress.reset(); // a new game; after the prologue it is the same one
       this.reset();
       this.introPending = true;
     } else if (this.currentStatus === 'gameover') {
@@ -346,7 +371,6 @@ export class GameEngine {
    * end, 'apartment' = the usual opening). Past the apartment he has its things: washed, coat on, the .38.
    */
   devStart(map: RoomId | 'street'): void {
-    this.warmUp();
     this.play('story');
     if (map === 'apartment' || !this.story) return;
     this.story.devSkipHome();
@@ -356,11 +380,57 @@ export class GameEngine {
 
   /** The story's prologue: painted panels and narration, shown by the UI before the street (spec 0011). */
   startStory(): void {
-    this.warmUp(); // what has loaded since (the buildings, the people) is compiled behind the prologue
     this.mode = 'story';
     this.player.progress.reset();
     this.reset();
     this.setStatus('cutscene');
+  }
+
+  /**
+   * From the title screen: the loading screen stays up until every model, texture and sound the start needs is in and
+   * its shaders are compiled (or LOAD_TIMEOUT runs out), so nothing pops in once the game is on. The story then goes
+   * on to its prologue, whose last click locks the pointer; the arena and the dev maps wait on the loading screen's
+   * own click to begin (begin()), since the pointer lock needs a click of its own.
+   */
+  async load(start: GameStart): Promise<void> {
+    if (this.currentStatus !== 'menu') return;
+    this.setStatus('loading');
+    const shown = performance.now();
+    let bar = 0;
+    // Monotonic: the total grows as models ask for their textures, which would make the bar slip back.
+    const report = (fraction: number, ready = false) => {
+      bar = Math.max(bar, fraction);
+      this.sink.event({ type: 'loading', progress: bar, ready });
+    };
+    report(0);
+    this.sounds.preload(Object.values(BEDS)); // the rain and the city under everything, from the first second
+    const counts = () => {
+      const files = this.loads.counts();
+      const sounds = this.sounds.loadCounts();
+      return { done: files.done + sounds.done, total: files.total + sounds.total };
+    };
+    // Files are the first nine tenths of the bar, the shaders the last.
+    await settle(counts, (f) => report(f * 0.9), LOAD_TIMEOUT);
+    const left = Math.max(2_000, LOAD_TIMEOUT - (performance.now() - shown));
+    await Promise.race([
+      this.warmUp((n, total) => report(0.9 + (0.1 * n) / total)),
+      new Promise((resolve) => setTimeout(resolve, left)),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, LOAD_MIN - (performance.now() - shown))));
+    // Back at the menu meanwhile (or gone): the start is off. (The cast: TS keeps the narrowing across the awaits.)
+    if (this.disposed || (this.currentStatus as GameStatus) !== 'loading') return;
+    if (start.mode === 'story' && !start.map) return this.startStory();
+    this.pendingStart = start;
+    report(1, true);
+  }
+
+  /** The loading screen's click to begin: inside it, so the pointer may lock. */
+  begin(): void {
+    const start = this.pendingStart;
+    if (!start || this.currentStatus !== 'loading') return;
+    this.pendingStart = null;
+    if (start.map) this.devStart(start.map);
+    else this.play(start.mode);
   }
 
   // ---------------------------------------------------------------- the open clue or room (spec 0011)
@@ -585,6 +655,31 @@ export class GameEngine {
     this.tps.setFraming(room === 'apartment' ? CONFIG.camera.tight : null);
     this.stepFrom.set(spot.x, spot.z); // not a footstep's worth of walking
     this.input.consumeInteract();
+    if (this.loads.pending) void this.coverRoom();
+  }
+
+  /**
+   * Through a door while models are still on their way (only when the loading screen gave up on them): a short cover
+   * and the street held still until they are in and compiled, so the room doesn't fill in around him. Sounds don't
+   * count here: a room's own sounds start loading at its door and would cover every first visit.
+   */
+  private async coverRoom(): Promise<void> {
+    const id = ++this.coverId;
+    this.covered = true;
+    this.sink.event({ type: 'loading-cover', on: true });
+    const shown = performance.now();
+    await settle(() => this.loads.counts(), () => undefined, COVER_TIMEOUT);
+    const left = Math.max(1_000, COVER_TIMEOUT - (performance.now() - shown));
+    await Promise.race([this.warmUp(), new Promise((resolve) => setTimeout(resolve, left))]);
+    if (id !== this.coverId || this.disposed) return;
+    this.uncover();
+  }
+
+  private uncover(): void {
+    this.coverId++;
+    if (!this.covered) return;
+    this.covered = false;
+    this.sink.event({ type: 'loading-cover', on: false });
   }
 
   /**
@@ -781,6 +876,7 @@ export class GameEngine {
   dispose(): void {
     for (const people of this.roomPeople.values()) people.dispose();
     this.disposed = true;
+    this.loads.dispose();
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.traffic.dispose();
@@ -854,6 +950,8 @@ export class GameEngine {
   }
 
   private reset(): void {
+    this.uncover();
+    this.pendingStart = null;
     this.clearEntities();
     this.arena.lights.reset();
     this.arena.backroom.cashPile.visible = true;
@@ -917,9 +1015,10 @@ export class GameEngine {
     const dt = THREE.MathUtils.clamp((time - this.lastTime) / 1000, 0, CONFIG.maxFrameDelta);
     this.lastTime = time;
 
-    // The title screen, the prologue and the results cover the view: skip the render.
-    if (this.currentStatus === 'menu' || this.currentStatus === 'cutscene' || this.currentStatus === 'chapter-end') return;
-    if (this.currentStatus === 'playing') {
+    // The title and loading screens, the prologue and the results cover the view: skip the render.
+    const s = this.currentStatus;
+    if (s === 'menu' || s === 'loading' || s === 'cutscene' || s === 'chapter-end') return;
+    if (s === 'playing' && !this.covered) { // under a room's loading cover the street holds still
       // Slow motion runs the whole street (Thomas too) at a fifth; the meter is measured in real time.
       this.updateSlowMotion(dt);
       this.simulate(dt * this.slowMo.timeScale);

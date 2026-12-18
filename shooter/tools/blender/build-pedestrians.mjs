@@ -25,6 +25,17 @@ export const PEDESTRIANS = [
   { name: 'operator', height: 1.66, roles: ['staff'] },
   { name: 'lady', height: 1.68, roles: ['smoker'], coat: true },
   { name: 'maid', height: 1.62, roles: ['walker'], coat: true },
+  // More of Delancey's people, so the walkers repeat less (spec 0039).
+  { name: 'newsboy', height: 1.55, roles: ['walker'] },
+  { name: 'nurse', height: 1.66, roles: ['umbrella'], coat: true },
+  { name: 'sailor', height: 1.78, roles: ['walker'] },
+  { name: 'matron', height: 1.6, roles: ['umbrella'], coat: true },
+  { name: 'welder', height: 1.7, roles: ['walker'] },
+  { name: 'courier', height: 1.74, roles: ['walker'], coat: true },
+  { name: 'waitress', height: 1.64, roles: ['umbrella'], coat: true },
+  { name: 'dandy', height: 1.86, roles: ['smoker'], coat: true },
+  { name: 'pensioner', height: 1.65, roles: ['umbrella'], coat: true },
+  { name: 'cook', height: 1.78, roles: ['smoker'] },
 ];
 
 const args = process.argv.slice(2);

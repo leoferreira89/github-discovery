@@ -88,6 +88,10 @@ export class GameStore implements GameSink {
   readonly comic = signal<string | null>(null);
   /** The game over is a capture (taken alive by the black car's men), not a death. */
   readonly captured = signal(false);
+  /** The loading screen: how far along (0 to 1), and whether it waits for the click that begins. */
+  readonly loading = signal({ progress: 0, ready: false }, { equal: (a, b) => a.progress === b.progress && a.ready === b.ready });
+  /** The short cover over a room whose models are still coming in. */
+  readonly loadingCover = signal(false);
 
   readonly bestScore = signal(0);
   readonly healthPercent = computed(() => (this.health() / this.maxHealth()) * 100);
@@ -201,6 +205,12 @@ export class GameStore implements GameSink {
         break;
       case 'captured':
         this.captured.set(true);
+        break;
+      case 'loading':
+        this.loading.set({ progress: e.progress, ready: e.ready });
+        break;
+      case 'loading-cover':
+        this.loadingCover.set(e.on);
         break;
     }
   }

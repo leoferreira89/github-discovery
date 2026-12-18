@@ -33,6 +33,17 @@ export const PEDESTRIANS: readonly PedSpec[] = [
   { name: 'cabbie', role: 'smoker', url: 'models/ped_cabbie_smoker.glb' },
   { name: 'singer', role: 'smoker', url: 'models/ped_singer_smoker.glb' },
   { name: 'vagrant', role: 'sitter', url: 'models/ped_vagrant_sitter.glb' },
+  // More of Delancey's people, so the walkers repeat less (spec 0039).
+  { name: 'newsboy', role: 'walker', url: 'models/ped_newsboy_walker.glb' },
+  { name: 'nurse', role: 'umbrella', url: 'models/ped_nurse_umbrella.glb' },
+  { name: 'sailor', role: 'walker', url: 'models/ped_sailor_walker.glb' },
+  { name: 'matron', role: 'umbrella', url: 'models/ped_matron_umbrella.glb' },
+  { name: 'welder', role: 'walker', url: 'models/ped_welder_walker.glb' },
+  { name: 'courier', role: 'walker', url: 'models/ped_courier_walker.glb' },
+  { name: 'waitress', role: 'umbrella', url: 'models/ped_waitress_umbrella.glb' },
+  { name: 'pensioner', role: 'umbrella', url: 'models/ped_pensioner_umbrella.glb' },
+  { name: 'dandy', role: 'smoker', url: 'models/ped_dandy_smoker.glb' },
+  { name: 'cook', role: 'smoker', url: 'models/ped_cook_smoker.glb' },
   // The Riverside Hotel's night (spec 0026).
   { name: 'clerk', role: 'staff', url: 'models/ped_clerk_staff.glb', indoor: true },
   { name: 'bellhop', role: 'staff', url: 'models/ped_bellhop_staff.glb', indoor: true },
@@ -61,6 +72,8 @@ export const PED_SPOTS: readonly PedSpot[] = [
   { x: 9.2, z: FRONT - 0.55, yaw: 0.35, name: 'cabbie', role: 'smoker' }, // by the Last Call
   { x: -9.5, z: FRONT - 0.5, yaw: -0.3, name: 'singer', role: 'smoker' }, // the jazz club's side door
   { x: -30.5, z: FRONT - 0.42, yaw: 0, name: 'vagrant', role: 'sitter' }, // the diner's doorway
+  { x: -24, z: FRONT - 0.5, yaw: -0.25, name: 'cook', role: 'smoker' }, // the diner's kitchen end, on his break
+  { x: -4.5, z: FRONT - 0.55, yaw: 0.2, name: 'dandy', role: 'smoker' }, // the jazz club's front
 ];
 
 /** How far a walker may stray either side of its route (m), per stretch. */

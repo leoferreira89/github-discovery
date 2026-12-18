@@ -4,17 +4,19 @@ import type { LootView } from './loot';
 import type { ShopView } from './shop';
 import type { ProgressView } from './progression';
 import type { WeaponId } from './weapon';
+import type { RoomId } from './map/rooms';
 
 /** 'story': Chapter 1 (spec 0011); 'arena': the endless waves of spec 0001. */
 export type GameMode = 'story' | 'arena';
 
 /**
+ * 'loading': the loading screen, between the menu and the start (the prologue, or a click to begin).
  * 'cutscene': the prologue's painted panels (spec 0011), before the pointer is locked.
  * 'intro': the opening camera flight (spec 0007), between the menu and play.
  * 'reading': a clue or a room is open over the paused street (spec 0011).
  * 'chapter-end': the chapter's results.
  */
-export type GameStatus = 'menu' | 'cutscene' | 'intro' | 'playing' | 'reading' | 'paused' | 'gameover' | 'chapter-end';
+export type GameStatus = 'menu' | 'loading' | 'cutscene' | 'intro' | 'playing' | 'reading' | 'paused' | 'gameover' | 'chapter-end';
 
 /** How much the guards know about Thomas right now (story mode HUD). */
 export type Awareness = 'hidden' | 'watched' | 'warned' | 'combat';
@@ -128,7 +130,17 @@ export type GameEvent =
   /** A comic-book cutscene (public/cutscenes/<id>/comic.json), or null when it's over. */
   | { type: 'comic'; comic: string | null }
   /** The black car's men brought Thomas down alive (spec 0031 #11): the game over that follows is a capture, not a death. */
-  | { type: 'captured' };
+  | { type: 'captured' }
+  /** The loading screen's bar (0 to 1); `ready`: all in, waiting for the click that begins (and locks the pointer). */
+  | { type: 'loading'; progress: number; ready: boolean }
+  /** A room was entered with models still on their way: a short cover until they are in (or it gives up). */
+  | { type: 'loading-cover'; on: boolean };
+
+/** Where a game from the title screen starts: the story (its prologue, or a dev map with none), or the arena. */
+export interface GameStart {
+  mode: GameMode;
+  map?: RoomId | 'street';
+}
 
 export interface GameSink {
   status(status: GameStatus): void;

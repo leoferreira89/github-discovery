@@ -174,7 +174,7 @@ export class TitleScreen {
   private newGame(mode: GameMode): void {
     this.leaving.set(true);
     this.audio.leaveMenu(LEAVE_SECONDS);
-    // Still inside the click's user activation, so the game may lock the pointer.
+    // The loading screen comes next: the pointer is locked from its click to begin (or the prologue's), not this one.
     setTimeout(() => this.start.emit(mode), LEAVE_SECONDS * 1000);
   }
 

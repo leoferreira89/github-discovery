@@ -16,16 +16,20 @@ import { IntroOverlay } from './ui/intro-overlay';
 import { FadeCard } from './ui/fade-card';
 import { MenuAudio } from './ui/menu-audio';
 import { TitleScreen } from './ui/title-screen';
+import { LoadingScreen } from './ui/loading-screen';
 
 /** Hosts the WebGL canvas and wires the engine to the signal store. */
 @Component({
   selector: 'app-game',
-  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, FadeCard, Cutscene, ComicCutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen],
+  imports: [Hud, GameOverlay, TitleScreen, IntroOverlay, FadeCard, Cutscene, ComicCutscene, StoryHud, ReadingOverlay, LootPanel, ShopPanel, TalkPanel, ChapterResultsScreen, LoadingScreen],
   template: `
     <canvas #canvas aria-label="Game view" role="img"></canvas>
     @switch (store.gameStatus()) {
       @case ('menu') {
-        <app-title-screen (start)="start($event)" (devStart)="engine?.devStart($event)" />
+        <app-title-screen (start)="start($event)" (devStart)="engine?.load({ mode: 'story', map: $event })" />
+      }
+      @case ('loading') {
+        <app-loading-screen (begin)="engine?.begin()" />
       }
       @case ('cutscene') {
         <app-cutscene (done)="play()" />
@@ -60,6 +64,9 @@ import { TitleScreen } from './ui/title-screen';
         <app-hud />
         @if (store.mode() === 'story') {
           <app-story-hud />
+        }
+        @if (store.loadingCover() && store.gameStatus() === 'playing') {
+          <app-loading-screen cover />
         }
       }
     }
@@ -123,10 +130,9 @@ export class Game {
     });
   }
 
-  /** From the title: the story starts with its prologue, the arena straight away. */
+  /** From the title, through the loading screen: the story then starts with its prologue, the arena on a click. */
   protected start(mode: GameMode): void {
-    if (mode === 'story') this.engine?.startStory();
-    else this.engine?.play('arena');
+    void this.engine?.load({ mode });
   }
 
   protected play(): void {
