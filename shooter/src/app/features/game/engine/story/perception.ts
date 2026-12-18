@@ -24,6 +24,25 @@ export const BODY_HEIGHT = 0.35;
 /** Seconds between a guard's looks around for bodies (line-of-sight checks are not free). */
 export const BODY_SCAN_INTERVAL = 0.25;
 
+/**
+ * In the dark (2026-12-18) a guard sees Thomas only this close, unless his flashlight is on him: then `full` m down
+ * the middle of the beam (`core`, half-angle), less toward its edge (`edge`, at `side` m), nothing outside it.
+ */
+export const DARK_SIGHT = 0.5;
+export const TORCH_SIGHT = { full: 6, side: 2.5, core: THREE.MathUtils.degToRad(16), edge: THREE.MathUtils.degToRad(38) } as const;
+
+/** How far a man with his torch on sees in the dark toward (dx, dz) (m), facing `facing`; 0 outside the beam. */
+export function torchReach(facing: number, dx: number, dz: number): number {
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return TORCH_SIGHT.full;
+  const f = forwardOf(facing);
+  const angle = Math.acos(THREE.MathUtils.clamp((f.x * dx + f.z * dz) / len, -1, 1));
+  if (angle <= TORCH_SIGHT.core) return TORCH_SIGHT.full;
+  if (angle >= TORCH_SIGHT.edge) return 0;
+  const t = (angle - TORCH_SIGHT.core) / (TORCH_SIGHT.edge - TORCH_SIGHT.core);
+  return THREE.MathUtils.lerp(TORCH_SIGHT.full, TORCH_SIGHT.side, t);
+}
+
 /** How far Thomas's shots carry: an open gun brings the block to look, the silenced .32 only a man right there. */
 export const SHOT_HEARD = { loud: 45, silenced: 5 } as const;
 /** An alerted guard's shout: men he can see this far, and anyone this close even through a wall. */

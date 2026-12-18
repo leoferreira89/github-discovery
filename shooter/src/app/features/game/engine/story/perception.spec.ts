@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Aabb } from '../collision';
 import {
+  torchReach,
+  TORCH_SIGHT,
   AMBUSH,
   ambushIntent,
   canSee,
@@ -102,5 +104,17 @@ describe('perception: the black car wants him alive', () => {
     expect(AMBUSH.legShot.damage).toBeLessThan(AMBUSH.sap.damage);
     expect(subdueOutcome(50, AMBUSH.sap.damage)).toBe('hurt');
     expect(subdueOutcome(5, AMBUSH.sap.damage)).toBe('downed');
+  });
+});
+
+describe('torchReach (2026-12-18)', () => {
+  // Facing 0 looks down -z.
+  it('sees the full distance down the beam, less at its edge, nothing beside it', () => {
+    expect(torchReach(0, 0, -5)).toBe(TORCH_SIGHT.full);
+    const edge = torchReach(0, Math.sin(0.5), -Math.cos(0.5));
+    expect(edge).toBeGreaterThan(TORCH_SIGHT.side);
+    expect(edge).toBeLessThan(TORCH_SIGHT.full);
+    expect(torchReach(0, 1, 0)).toBe(0);
+    expect(torchReach(0, 0, 5)).toBe(0);
   });
 });

@@ -38,7 +38,9 @@ const PUNCH = { reach: 1.7, toDown: 6, cooldown: 0.6, lands: 0.17, heard: 8 };
  * Dark adaptation (2026-12-18): a room lit `dark` or less at his chest gets the full lift, `bright` or more none; out of
  * the street's lamps, `street`. `adapt` and `recover`: how fast his eyes get used to it and come back (damp rates).
  */
-const DARK_EYES = { dark: 0.35, bright: 1.6, street: 0.35, adapt: 0.9, recover: 4 } as const;
+/** Indoors, light at a man's chest (arena.lightAt) from which guards see by it, without a torch (2026-12-18). */
+const ROOM_LIT = 0.8;
+const DARK_EYES = { dark: 0.35, bright: 1.6, street: 0.35, adapt: 0.9, recover: 4, fill: 0.45 } as const;
 /** How far a shot-out lamp's pop carries (m). */
 const LAMP_HEARD = 12;
 /** How far a guard hears Thomas run (m). */
@@ -288,7 +290,7 @@ export class GameEngine {
     loads.track(this.loadPhysics());
     this.effects = new Effects(this.scene);
     this.rockThrow = new RockThrow(this.scene);
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.darkFill);
     this.input = new InputController(canvas, (locked) => this.onLockChange(locked));
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -867,7 +869,8 @@ export class GameEngine {
         this.pushSnapshot();
       },
       openShop: () => this.openShop(),
-      litAt: (x, z) => this.arena.lights.litAt(x, z),
+      // A lamp's reach, or (indoors) enough of the room's own light there: the dark is where guards are near-blind.
+      litAt: (x, z) => this.arena.lights.litAt(x, z) || (this.arena.lightAt(x, 1.2, z) ?? 0) >= ROOM_LIT,
       enterRoom: (room, at) => this.setRoom(room, at),
       apartment: this.arena.apartment,
       fade: (card, seconds, then) => this.fade(card, seconds, then),
@@ -1489,7 +1492,12 @@ export class GameEngine {
     }
     const rate = this.darkTarget > this.post.adapt ? DARK_EYES.adapt : DARK_EYES.recover;
     this.post.adapt = THREE.MathUtils.damp(this.post.adapt, this.darkTarget, rate, dt);
+    // The exposure alone can't lift a black that is really black: a faint cold fill comes up with it.
+    this.darkFill.intensity = this.post.adapt * DARK_EYES.fill;
   }
+
+  /** The low light his eyes find in the dark (made with the scene and never hidden: a change in lights recompiles). */
+  private readonly darkFill = new THREE.HemisphereLight(0x9aa6c0, 0x5a6070, 0);
 
   private darkCheck = 0;
   private darkTarget = 0;

@@ -6,6 +6,7 @@ import { streetFloorY, YARD_X } from '../map/layout';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import type { ThugLibrary } from '../thug-model';
+import { GuardTorches } from './torches';
 import type { LootItem } from '../loot';
 import { EnemyKind } from '../waves';
 import {
@@ -14,6 +15,8 @@ import {
   BODY_HEIGHT,
   BODY_SCAN_INTERVAL,
   BODY_SIGHT,
+  DARK_SIGHT,
+  torchReach,
   canSee,
   EYE_HEIGHT,
   heardIndoors,
@@ -76,6 +79,9 @@ export class Guard {
   /** Seconds in the current state. */
   stateTime = 0;
   lineCooldown = 2 + Math.random() * 3;
+  /** His flashlight is on (he stands in the dark), and when he next checks. */
+  torch = false;
+  torchCheck = Math.random() * 0.3;
   fireCooldown = 0.8 + Math.random() * 0.8;
   burst = 0;
   patrolIndex = 0;
@@ -165,10 +171,11 @@ export interface GuardHost {
 }
 
 const SIGHT_RANGE = 24;
-const DARK_FACTOR = 0.42;
 const CROUCH_FACTOR = 0.6;
-/** How far a guard in a fight still sees Thomas once he's in the dark (spec 0025). */
-const DARK_ALERT_RANGE = 18;
+/** Crouched in a torch's beam he is a little harder to make out. */
+const TORCH_CROUCH = 0.85;
+/** Seconds between a guard's checks of whether he stands in the dark (his torch on or off). */
+const TORCH_CHECK = 0.3;
 const WARN_TIME = 5;
 const GIVE_UP = 7;
 const SEARCH_TIME = 4;
@@ -209,8 +216,10 @@ export class GuardSystem {
   /** Seconds since Thomas's muzzle last lit him up. */
   private sinceFlash = 99;
   private readonly markerMats: Record<'warn' | 'alert', THREE.SpriteMaterial>;
+  private readonly torches: GuardTorches;
 
   constructor(private readonly host: GuardHost) {
+    this.torches = new GuardTorches(host.scene);
     const mk = (ch: string, col: string) => new THREE.SpriteMaterial({ map: markerTexture(ch, col), depthTest: false, transparent: true });
     this.markerMats = { warn: mk('?', '#e8c070'), alert: mk('!', '#d83a2a') };
   }
@@ -248,12 +257,14 @@ export class GuardSystem {
   remove(g: Guard): void {
     const i = this.guards.indexOf(g);
     if (i >= 0) this.guards.splice(i, 1);
+    this.torches.forget(g.enemy);
     this.host.removeEnemy(g.enemy);
   }
 
   /** The engine disposes the enemies themselves. */
   dispose(): void {
     this.guards.length = 0;
+    this.torches.dispose();
     for (const m of Object.values(this.markerMats)) {
       m.map?.dispose();
       m.dispose();
@@ -417,6 +428,7 @@ export class GuardSystem {
     for (const g of [...this.guards]) {
       const e = g.enemy;
       if (!e.alive) {
+        g.torch = false;
         g.marker.visible = false;
         e.updateVisuals(dt, 0);
         continue;
@@ -432,7 +444,17 @@ export class GuardSystem {
       e.stride += moved * 1.8;
       e.updateVisuals(dt, dt > 0 ? moved / dt : 0);
       this.updateMarker(g);
+      // Standing in the dark, his flashlight is on (2026-12-18).
+      g.torchCheck -= dt;
+      if (g.torchCheck <= 0) {
+        g.torchCheck = TORCH_CHECK;
+        g.torch = !this.host.litAt(e.position.x, e.position.z);
+      }
     }
+    this.torches.update(
+      this.guards.filter((g) => g.alive && g.torch).map((g) => g.enemy),
+      this.host.player.position,
+    );
     // Ambush men who reached the car are gone.
     for (const g of [...this.guards]) if (g.alive && g.state === 'leave' && g.stateTime > 0 && !g.target) this.remove(g);
   }
@@ -644,9 +666,16 @@ export class GuardSystem {
   private sees(g: Guard, dist: number, dx: number, dz: number): boolean {
     const p = this.host.player;
     const e = g.enemy;
-    let range = SIGHT_RANGE * (this.lit() ? 1 : DARK_FACTOR) * (p.crouching ? CROUCH_FACTOR : 1);
-    // In a fight they look harder, but the dark still hides him (spec 0025).
-    if (g.state === 'alert' || g.state === 'search') range = this.lit() ? 45 : DARK_ALERT_RANGE * (p.crouching ? CROUCH_FACTOR : 1);
+    let range: number;
+    if (this.lit()) {
+      range = SIGHT_RANGE * (p.crouching ? CROUCH_FACTOR : 1);
+      // In a fight they look harder.
+      if (g.state === 'alert' || g.state === 'search') range = 45;
+    } else {
+      // The dark hides him (2026-12-18): a man right there, or what his flashlight falls on.
+      range = DARK_SIGHT;
+      if (g.torch) range = Math.max(range, torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1));
+    }
     if (dist > range) return false;
     // Right behind him he feels a man standing there, but not one creeping up crouched (spec 0027).
     if (g.state !== 'alert' && g.state !== 'warn' && !inViewCone(e.facing, dx, dz) && (dist > 2 || p.crouching)) return false;
