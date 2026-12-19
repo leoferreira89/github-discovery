@@ -441,6 +441,39 @@ export class SoundBank {
     });
   }
 
+  /**
+   * The city's dawn tone (spec 0043): one long low note from everywhere at once, a fifth laid over it, slow to come and
+   * slow to go. Made on the spot (no file), on the ambience bus.
+   */
+  dawnTone(volume = 0.22, seconds = 9): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.busses) return;
+    const t0 = ctx.currentTime + 0.05;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(volume, t0 + 1.8);
+    gain.gain.setValueAtTime(volume, t0 + seconds - 3);
+    gain.gain.linearRampToValueAtTime(0, t0 + seconds);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 900;
+    filter.connect(gain).connect(this.busses.amb);
+    for (const [freq, level, type] of [
+      [146.8, 1, 'sawtooth'],
+      [220.2, 0.55, 'triangle'],
+      [293.2, 0.25, 'sine'],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.value = level * 0.5;
+      osc.connect(g).connect(filter);
+      osc.start(t0);
+      osc.stop(t0 + seconds + 0.1);
+    }
+  }
+
   /** Thomas's whistle (spec 0023): two quick rising notes, made on the spot (no file). */
   whistle(volume = 0.32): void {
     const ctx = this.ctx;

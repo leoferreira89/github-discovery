@@ -103,6 +103,12 @@ export interface ChapterResults {
   bonuses: string[];
   /** How he left Delancey Street (spec 0042): 'THE RIVER ROAD', or 'THE TRUNK' if the car's men took him. */
   exit: string;
+  /** The line under the tally ("TO BE CONTINUED: ..."); the default is Delancey's. */
+  next?: string;
+  /** There is a chapter after this one to go on to (spec 0043): the results offer CONTINUE. */
+  canContinue?: boolean;
+  /** An extra row of the tally (Dock Seven: "CRATES LOADED", "9 / 12"). */
+  extra?: { label: string; value: string };
 }
 
 export type GameEvent =
@@ -117,6 +123,8 @@ export type GameEvent =
   /** A short notice: "NEW CLUE: THE MATCHBOOK". */
   | { type: 'note'; text: string }
   | { type: 'objective'; text: string }
+  /** A count kept on the HUD under the objective (spec 0043: "CRATES 4/12"), or null to take it away. */
+  | { type: 'tally'; text: string | null }
   /** The open clue and room (either may be null). */
   | { type: 'modal'; clue: ClueView | null; room: RoomView | null }
   | { type: 'case-notes'; notes: CaseNote[] }
@@ -145,7 +153,7 @@ export type GameEvent =
 /** Where a game from the title screen starts: the story (its prologue, or a dev map with none), or the arena. */
 export interface GameStart {
   mode: GameMode;
-  map?: RoomId | 'street';
+  map?: RoomId | 'street' | 'dock';
 }
 
 export interface GameSink {

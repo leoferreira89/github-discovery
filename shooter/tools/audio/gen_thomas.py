@@ -3,9 +3,10 @@ VESPER's own pipeline (Documents/game 2/tools/aiaudio): Chatterbox copying refs/
 settings ("fish_intense": exaggeration 0.5, cfg 0.5, temperature 0.7). Several takes per line; Whisper listens and the
 take whose words match best is kept, as public/audio/vo/thomas/<key>.ogg.
 
-    C:\\Users\\leo-msi-a16\\ai_audio\\venv_voice\\Scripts\\python.exe tools/audio/gen_thomas.py [--redo] [--only key,key]
+    C:\\Users\\leo-msi-a16\\ai_audio\\venv_voice\\Scripts\\python.exe tools/audio/gen_thomas.py [--redo] [--only key,key] [--salt N]
 
-Resumable: lines that already have a file are skipped (unless --redo).
+Resumable: lines that already have a file are skipped (unless --redo). --salt N draws a fresh set of takes for a redo
+(the seeds are otherwise the same every run, so a plain redo hears the same takes).
 """
 import os, re, sys, hashlib, argparse
 
@@ -72,6 +73,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--redo", action="store_true")
     ap.add_argument("--only", default="")
+    ap.add_argument("--salt", type=int, default=0)
     a = ap.parse_args()
     only = set(filter(None, a.only.split(",")))
     import warnings; warnings.filterwarnings("ignore")
@@ -90,7 +92,7 @@ def main():
             continue
         best = None
         for t in range(TAKES):
-            torch.manual_seed(int(hashlib.md5(f"thomas/{key}/{t}".encode()).hexdigest()[:8], 16))
+            torch.manual_seed(int(hashlib.md5((f"thomas/{key}/{t}" if not a.salt else f"thomas/{key}/{t}/s{a.salt}").encode()).hexdigest()[:8], 16))
             w = trim(m.generate(text, exaggeration=EXAGGERATION, cfg_weight=CFG, temperature=TEMPERATURE).squeeze(0).cpu().numpy(), sr)
             s = score(w, sr, text)[0]
             if best is None or s > best[0]:

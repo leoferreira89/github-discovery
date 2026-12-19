@@ -10,6 +10,8 @@ import { EnemyKind } from './waves';
 const DEATH_DURATION = 1.2;
 const SKELETAL_DEATH_DURATION = 3.2;
 const FADE_TIME = 0.6;
+/** The fastest his body turns, radians a second (half a turn in about 0.45 s): `facing` can jump, he never does. */
+const TURN_RATE = 7;
 
 /** A single enemy. Steering/AI is driven by `EnemyManager`; this holds state + visuals. */
 export class Enemy {
@@ -31,6 +33,8 @@ export class Enemy {
   /** Story mode (spec 0011): the body stays where he fell, to be found and searched. */
   keepBody = false;
   private flashTimer = 0;
+  /** The yaw his body shows, chasing `facing` at TURN_RATE; null until the first frame (so he spawns already facing). */
+  private shown: number | null = null;
   private deathTimer = 0;
 
   constructor(
@@ -114,7 +118,12 @@ export class Enemy {
     if (this.model.animate) this.model.animate(dt, { state: thugGait(speed), speed });
     else animateLegs(this.model, this.stride, speed > 0.15 ? 1 : 0);
     this.model.root.position.copy(this.position);
-    this.model.root.rotation.y = this.facing;
+    if (this.shown === null) this.shown = this.facing;
+    else {
+      const diff = Math.atan2(Math.sin(this.facing - this.shown), Math.cos(this.facing - this.shown));
+      this.shown += THREE.MathUtils.clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
+    }
+    this.model.root.rotation.y = this.shown;
   }
 
   /**
@@ -123,6 +132,7 @@ export class Enemy {
    */
   fallTo(clip: string, facing: number, wait: number, bodyX: number, bodyZ: number, rate = 1): void {
     this.facing = facing;
+    this.shown = facing;
     this.model.root.position.copy(this.position);
     this.model.root.rotation.y = facing;
     this.model.fall?.(clip, wait, rate);

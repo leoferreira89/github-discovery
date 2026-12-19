@@ -720,7 +720,7 @@ export class GuardSystem {
     if (e.kind === 'grunt') {
       // The knife man: straight at him, and slash up close.
       if (dist > 1.4 || !sees) this.move(g, nx, nz, 5.2, dt);
-      e.facing = yawTo(dx, dz);
+      this.turnToward(g, yawTo(dx, dz), dt, 7);
       g.fireCooldown -= dt;
       if (sees && dist < 1.6 && g.fireCooldown <= 0 && Math.abs(p.position.y - e.position.y) < 1.5) {
         g.fireCooldown = 1.2;
@@ -747,7 +747,7 @@ export class GuardSystem {
       mz = nx * e.strafeSign;
     }
     this.move(g, mx, mz, sees ? 2.4 : 3.4, dt);
-    e.facing = yawTo(sees ? dx : nx, sees ? dz : nz);
+    this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
 
     g.fireCooldown -= dt;
     if (!sees || g.fireCooldown > 0 || dist > 38) return;
@@ -784,7 +784,7 @@ export class GuardSystem {
     const p = this.host.player;
     const e = g.enemy;
     if (dist > AMBUSH.sap.reach - 0.3 || !sees) this.move(g, nx, nz, AMBUSH.closeSpeed, dt);
-    e.facing = yawTo(sees ? dx : nx, sees ? dz : nz);
+    this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
     g.fireCooldown -= dt;
     if (!sees || g.fireCooldown > 0 || !p.alive) return;
     if (dist <= AMBUSH.sap.reach && Math.abs(p.position.y - e.position.y) < 1.5) {

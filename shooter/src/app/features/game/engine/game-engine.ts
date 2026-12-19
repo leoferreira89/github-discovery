@@ -24,6 +24,7 @@ import { RoomPeople } from './map/rooms/room-people';
 import type { ShootableLight } from './map/lights';
 import { STORY_SPOTS } from './map/story-dressing';
 import { AVENUE, BOUNDARY_WALLS, streetFloorY, SUBWAY_BOX, YARD_X } from './map/layout';
+import { DOCK_GATES } from './map/dock/dock-layout';
 
 /** What Thomas says at the edge of where he can go (spec 0019). */
 const BOUNDARY_LINES = [
@@ -60,7 +61,9 @@ import { canBuy, KNUCKLES_MULT, MORELLI, SHOP_ITEMS, shopView, START_MONEY } fro
 import { Traffic } from './map/traffic';
 import { StreetSoundscape } from './street-sound';
 import type { PropKind } from './map/layout';
-import { Chapter1 } from './story/chapter1';
+import { Chapter1, type StoryHost } from './story/chapter1';
+import { Chapter2 } from './story/chapter2';
+import type { Carry, Chapter, DockStart } from './story/chapter';
 import { THOMAS, thomasSays } from './story/thomas-lines';
 import { InputController } from './input';
 import { IntroCamera, type IntroShot } from './intro-camera';
@@ -94,6 +97,8 @@ const tmpRight = new THREE.Vector3();
 const tmpUp = new THREE.Vector3();
 /** Played when switching guns. */
 const DRAW_SOUND = ['dry.ogg'];
+/** The HUD's gun list while his guns are taken (spec 0043). */
+const NO_GUNS: WeaponId[] = [];
 /** The loading screen gives up waiting after this (ms) and starts with whatever is in: better than hanging. */
 const LOAD_TIMEOUT = 25_000;
 /** At least this long on screen (ms), so a fast load reads as a beat rather than a flicker. */
@@ -184,7 +189,21 @@ export class GameEngine {
   private readonly sounds = new SoundBank();
   /** 'story': Chapter 1 (spec 0011); 'arena': the waves. */
   private mode: GameMode = 'story';
-  private story: Chapter1 | null = null;
+  private story: Chapter | null = null;
+  /** Which chapter is on (spec 0043): 1 Delancey Street, 2 Dock Seven. */
+  private chapter: 1 | 2 = 1;
+  /** Dock Seven: how it starts, and the checkpoint he goes back to if he dies. */
+  private dockStart: DockStart = { from: 'road', zone: 0, restart: false };
+  /** What he had on him at the chapter's start, or at its last checkpoint. */
+  private carry: Carry | null = null;
+  /** His guns were taken off him (Dock Seven, out of the car's boot): bare hands until he finds them. */
+  private disarmed = false;
+  /** How Delancey ended ('THE TRUNK' or 'THE RIVER ROAD'), for the results' CONTINUE. */
+  private lastExit = '';
+  /** At Dock Seven: none of Delancey's street life (its traffic, its people, its edges) is run. */
+  private get atDock(): boolean {
+    return this.mode === 'story' && this.chapter === 2;
+  }
   /** A clue or room was closed: the next lock goes back to the street, not to the pause menu. */
   private resuming = false;
   private pauseOnClose = false;
@@ -374,9 +393,13 @@ export class GameEngine {
     if (fresh || this.currentStatus === 'cutscene') {
       if (mode) this.mode = mode;
       if (fresh) this.player.progress.reset(); // a new game; after the prologue it is the same one
+      this.chapter = 1;
+      this.carry = null;
       this.reset();
       this.introPending = true;
     } else if (this.currentStatus === 'gameover') {
+      // Dock Seven (spec 0043): back at the zone he had reached, with what he had there.
+      if (this.atDock) this.dockStart = { ...this.dockStart, restart: true };
       this.reset();
     }
     this.sounds.resume();
@@ -387,17 +410,76 @@ export class GameEngine {
    * Dev map select (title screen): a new story game with no prologue, straight into `map` ('street' = Delancey's west
    * end, 'apartment' = the usual opening). Past the apartment he has its things: washed, coat on, the .38.
    */
-  devStart(map: RoomId | 'street'): void {
+  devStart(map: RoomId | 'street' | 'dock'): void {
     this.play('story');
-    if (map === 'apartment' || !this.story) return;
+    if (map === 'dock') return this.startDock('road', true);
+    if (map === 'apartment' || !(this.story instanceof Chapter1)) return;
     this.story.devSkipHome();
     if (map === 'street') this.setRoom(null, DELANCEY_WEST);
     else this.setRoom(map);
   }
 
+  /**
+   * On to Dock Seven (spec 0043), with what he has on him: by the river road (he followed the car) or in the car's boot
+   * (its men took him). `dev`: straight from the title screen, with what he would have by then.
+   */
+  private startDock(from: 'road' | 'trunk', dev = false): void {
+    if (dev) {
+      this.arsenal.reset(['pistol', 'silenced'], STORY_RESERVE);
+      this.inventory.rocks = ROCK.max;
+      this.unarmed = false;
+    }
+    this.carry = this.snapshotCarry();
+    this.chapter = 2;
+    this.dockStart = { from, zone: 0, restart: false };
+    this.introPending = false; // the chapter brings its own opening
+    this.setStatus('playing');
+    this.reset();
+  }
+
+  /** The results' CONTINUE (spec 0043): from Delancey on to Dock Seven, by the way the night went. */
+  nextChapter(): void {
+    if (this.currentStatus !== 'chapter-end' || this.chapter !== 1 || this.mode !== 'story') return;
+    this.sounds.stop('thomas'); // the outro, if it is still being read
+    this.startDock(this.lastExit === 'THE TRUNK' ? 'trunk' : 'road');
+    this.sounds.resume();
+    this.input.requestLock();
+  }
+
+  /** What he carries now: his guns and their rounds, and his pockets. */
+  private snapshotCarry(): Carry {
+    return {
+      guns: this.arsenal.ownedIds().map((id) => ({ id, ammo: this.arsenal.get(id).ammo, reserve: this.arsenal.get(id).reserve })),
+      current: this.arsenal.current.spec.id,
+      unarmed: this.unarmed,
+      money: this.inventory.money,
+      medkits: this.inventory.medkits,
+      rocks: this.inventory.rocks,
+      knuckles: this.inventory.knuckles,
+    };
+  }
+
+  private restoreCarry(c: Carry): void {
+    const ids = c.guns.map((g) => g.id as WeaponId);
+    this.arsenal.reset(ids, STORY_RESERVE);
+    for (const g of c.guns) {
+      const gun = this.arsenal.get(g.id as WeaponId);
+      gun.ammo = g.ammo;
+      gun.reserve = g.reserve;
+    }
+    if (ids.includes(c.current as WeaponId)) this.arsenal.select(c.current as WeaponId);
+    this.unarmed = c.unarmed || !ids.length;
+    this.inventory.money = c.money;
+    this.inventory.medkits = c.medkits;
+    this.inventory.rocks = c.rocks;
+    this.inventory.knuckles = c.knuckles;
+  }
+
   /** The story's prologue: painted panels and narration, shown by the UI before the street (spec 0011). */
   startStory(): void {
     this.mode = 'story';
+    this.chapter = 1;
+    this.carry = null;
     this.player.progress.reset();
     this.reset();
     this.setStatus('cutscene');
@@ -710,7 +792,7 @@ export class GameEngine {
    */
   private updateBoundary(dt: number): void {
     this.boundaryCooldown = Math.max(0, this.boundaryCooldown - dt);
-    if (this.boundaryCooldown > 0 || !this.story) return;
+    if (this.boundaryCooldown > 0 || !this.story || this.atDock) return;
     const p = this.player.position;
     const r = 0.5;
     const near = (b: Aabb) => p.x > b.minX - r && p.x < b.maxX + r && p.z > b.minZ - r && p.z < b.maxZ + r;
@@ -727,7 +809,7 @@ export class GameEngine {
 
   /** Thomas speaks to someone in the street: they say a line as they go (no conversation). */
   private talkToPassersby(): void {
-    if (this.indoors) return;
+    if (this.indoors || this.atDock) return;
     const said = this.pedestrians.talk(this.player.position);
     if (!said) return;
     const seconds = Math.max(2.4, said.text.split(/\s+/).length * 0.38 + 1);
@@ -748,7 +830,7 @@ export class GameEngine {
     this.arena.dogs.update(dt, this.dogPeople);
     this.arena.dogs.positions(this.pedObstacles);
     for (const people of this.roomPeople.values()) people.update(dt);
-    if (this.indoors) return this.pedestrians.hide();
+    if (this.indoors || this.atDock) return this.pedestrians.hide();
     this.pedestrians.armed = !this.unarmed;
     this.pedestrians.update(dt, this.player.position, this.camera, this.pedObstacles);
     // A gun pointed at someone frightens them (spec 0023).
@@ -757,6 +839,7 @@ export class GameEngine {
 
   /** The avenue's cars (spec 0018): they brake for anyone in the road, and shove Thomas aside if he walks into one. */
   private updateTraffic(dt: number): void {
+    if (this.atDock) return; // the avenue is across the river
     const p = this.player.position;
     this.trafficPeople.length = 0;
     this.trafficPeople.push(p);
@@ -826,13 +909,14 @@ export class GameEngine {
   }
 
   private finishChapter(results: ChapterResults): void {
+    this.lastExit = results.exit;
     this.sink.event({ type: 'chapter-end', results });
     this.setStatus('chapter-end');
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
-  private newStory(): Chapter1 {
-    return new Chapter1({
+  private newStory(): Chapter {
+    const host: StoryHost = {
       scene: this.scene,
       camera: this.camera,
       player: this.player,
@@ -889,13 +973,35 @@ export class GameEngine {
       leaveRoom: () => this.setRoom(null),
       takeBackroomCash: () => (this.arena.backroom.cashPile.visible = false),
       playSong: (song) => this.playSong(song),
-    });
+      dock: this.arena.dock,
+      setAtmosphere: (fog, dawn) => this.arena.setAtmosphere(fog, dawn),
+      disarm: (on) => {
+        this.disarmed = on;
+        if (on && !this.unarmed) this.holster();
+        else if (!on && this.unarmed && this.arsenal.ownedIds().length) {
+          // His gun back in his hand (spec 0043: the bench by the wall).
+          this.unarmed = false;
+          this.arsenal.current.draw(false);
+          this.gunAudio.play(DRAW_SOUND, 0.45, 0.1);
+        }
+        this.pushSnapshot();
+      },
+      tally: (text) => this.sink.event({ type: 'tally', text }),
+      checkpoint: (zone, saved) => {
+        this.dockStart = { ...this.dockStart, zone, saved };
+        this.carry = this.snapshotCarry();
+      },
+      placeAt: (at) => this.setRoom(null, at),
+    };
+    return this.chapter === 2 ? new Chapter2(host, this.dockStart) : new Chapter1(host);
   }
 
   /** Back to the title screen: the run is dropped and the pointer released. */
   toMenu(): void {
     this.intro.finish(this.camera);
     this.introPending = false;
+    this.chapter = 1;
+    this.carry = null;
     this.reset();
     this.setStatus('menu');
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -988,6 +1094,12 @@ export class GameEngine {
     this.fadeLeft = 0;
     this.fadeDone = null;
     this.sink.event({ type: 'fade', text: null });
+    // Dock Seven as it stands before anyone comes (spec 0043): the street's own air, the gates open, the boat moored.
+    this.sink.event({ type: 'tally', text: null });
+    this.disarmed = false;
+    this.arena.setAtmosphere(0.016, 0);
+    this.arena.dock.setBoat(0);
+    DOCK_GATES.forEach((_, i) => this.arena.dock.setGate(i, 0));
     const trenchGun = this.scene.getObjectByName('trenchGunProp'); // back on the rack (spec 0031)
     if (trenchGun) trenchGun.visible = true;
     if (this.songOn) this.endSong();
@@ -1010,6 +1122,7 @@ export class GameEngine {
     this.rockThrow?.reset();
     this.rockAiming = false;
     if (this.mode === 'story') this.inventory.money = START_MONEY;
+    if (this.atDock && this.carry) this.restoreCarry(this.carry);
     this.wasReloading = false;
     this.tps.reset();
     this.wave = 0;
@@ -1017,7 +1130,7 @@ export class GameEngine {
     this.waveTimer = 1;
     this.spawnQueue = [];
     this.pedestrians.clear();
-    this.pedestrians.enabled = this.mode === 'story';
+    this.pedestrians.enabled = this.mode === 'story' && this.chapter === 1;
     if (this.mode === 'story') this.story = this.newStory();
     this.pushProgress();
   }
@@ -1119,7 +1232,7 @@ export class GameEngine {
       else s.songLevel(0);
     }
     s.bed(BEDS.yard, 0.22 * on * out * ramp(p.x, YARD_X - 4, YARD_X + 6));
-    s.bed(BEDS.harbor, 0.3 * on * out * ramp(p.x, 74, 92));
+    s.bed(BEDS.harbor, (this.atDock ? 0.5 : 0.3) * on * out * ramp(p.x, 74, 92));
     if (!on) return;
     // The el: one pass, one rumble, heard as it comes near.
     const t = this.arena.trainCentre();
@@ -1130,6 +1243,7 @@ export class GameEngine {
       s.playAt(pick(SFX.train), t.x, t.z, 0.55 * on, 140, 0.02, 'amb');
     }
     this.thunderTimer -= dt;
+    if (this.thunderTimer <= 0 && this.rainLevel < 0.3) this.thunderTimer = 20; // no thunder out of a dry sky
     if (this.thunderTimer <= 0) {
       this.thunderTimer = 45 + Math.random() * 60;
       s.play(SFX.thunder[0], 0.3 * on, Math.random() - 0.5, 0.1, undefined, undefined, 'amb');
@@ -1312,7 +1426,7 @@ export class GameEngine {
     this.sink.snapshot({
       health: Math.ceil(this.player.health),
       weapon: this.unarmed ? 'fists' : this.arsenal.current.spec.id,
-      owned: this.owned(),
+      owned: this.disarmed ? NO_GUNS : this.owned(),
       magazineSize: this.arsenal.current.spec.magazineSize,
       ammo: this.arsenal.current.ammo,
       reloading: this.arsenal.current.reloading,
@@ -1323,7 +1437,7 @@ export class GameEngine {
       spread: Math.round(this.currentSpread() * 1000) / 1000,
       aiming: this.input.aiming,
       mode: this.mode,
-      prompt: this.story ? (this.story.prompt ?? (this.indoors ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
+      prompt: this.story ? (this.story.prompt ?? (this.indoors || this.atDock ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
       awareness: this.story?.guards.awareness() ?? 'hidden',
       shadow: !!this.story && !this.indoors && !this.arena.lights.litAt(this.player.position.x, this.player.position.z),
       maxHealth: this.player.maxHealth,
@@ -1349,7 +1463,7 @@ export class GameEngine {
     const slot = this.input.consumeWeaponSelect();
     const cycle = this.input.consumeWeaponCycle();
     // The slots in wheel order: the four guns, then bare hands. A gun he doesn't have yet (spec 0031) is skipped.
-    const has = (i: number) => i === WEAPON_ORDER.length || this.arsenal.owns(WEAPON_ORDER[i]);
+    const has = (i: number) => i === WEAPON_ORDER.length || (!this.disarmed && this.arsenal.owns(WEAPON_ORDER[i]));
     let want: number | null = slot !== null && has(slot) ? slot : null;
     if (want === null && cycle !== 0) {
       const n = WEAPON_ORDER.length + 1;

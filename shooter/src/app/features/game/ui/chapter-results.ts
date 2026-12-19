@@ -19,6 +19,9 @@ import { GameStore } from '../state/game-store';
           <div><dt>TAKEDOWNS</dt><dd>{{ r.takedowns }}</dd></div>
           <div><dt>SPOTTED</dt><dd>{{ r.spotted }}</dd></div>
           <div><dt>LEFT BY</dt><dd>{{ r.exit }}</dd></div>
+          @if (r.extra; as x) {
+            <div><dt>{{ x.label }}</dt><dd>{{ x.value }}</dd></div>
+          }
         </dl>
         @if (r.bonuses.length) {
           <ul class="bonuses">
@@ -27,8 +30,13 @@ import { GameStore } from '../state/game-store';
             }
           </ul>
         }
-        <p class="next">{{ r.exit === 'THE TRUNK' ? 'TO BE CONTINUED: DOCK SEVEN, FROM THE INSIDE' : 'TO BE CONTINUED: DOCK SEVEN' }}</p>
-        <button type="button" (click)="menu.emit()">MAIN MENU</button>
+        <p class="next">{{ r.next ?? (r.exit === 'THE TRUNK' ? 'NEXT: DOCK SEVEN, FROM THE INSIDE' : 'NEXT: DOCK SEVEN') }}</p>
+        <div class="actions">
+          @if (r.canContinue) {
+            <button type="button" class="go" (click)="next.emit()">CONTINUE</button>
+          }
+          <button type="button" (click)="menu.emit()">MAIN MENU</button>
+        </div>
       </section>
     }
   `,
@@ -123,6 +131,18 @@ import { GameStore } from '../state/game-store';
       padding: 0.3rem 0.1rem;
       cursor: pointer;
     }
+    .actions {
+      display: flex;
+      justify-content: center;
+      gap: 2.4rem;
+    }
+    button.go {
+      color: rgb(232 180 90);
+    }
+    button:focus-visible {
+      outline: 1px solid rgb(232 180 90);
+      outline-offset: 4px;
+    }
     @keyframes fade {
       from {
         opacity: 0;
@@ -133,6 +153,8 @@ import { GameStore } from '../state/game-store';
 export class ChapterResultsScreen {
   protected readonly store = inject(GameStore);
   readonly menu = output<void>();
+  /** On to the next chapter (spec 0043). */
+  readonly next = output<void>();
   protected readonly time = computed(() => {
     const t = Math.round(this.store.results()?.time ?? 0);
     return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;

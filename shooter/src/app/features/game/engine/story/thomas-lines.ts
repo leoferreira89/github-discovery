@@ -90,10 +90,36 @@ export const THOMAS = {
   envelope: "Thirty dollars in an envelope, in the coat. Mister Smith's wages. He can come and ask for them.",
   outroTrunk: "Dark, oil, and the road under me. Through the seat, a voice I know, asking a question I can't answer. The car turns along the water. I know where it's going. Dock Seven.",
   outro: "Delancey Street runs out at the river. The tyre tracks don't. They turn along the water, towards the docks. Dock Seven.",
+  // Chapter two, Dock Seven (spec 0043).
+  dockArrive: 'Dock Seven. The rain quit and left the fog to finish the job. Somewhere in there, a black car, and Jack Hart.',
+  dockTrunk: 'Dark. Rubber, oil, and my own knees. They wanted me breathing. That was their first mistake.',
+  dockTrunkOut: "My gun's gone. Men like that put a thing where they can look at it. It won't be far.",
+  dockGate: "One watchman, one lamp. Every few seconds he looks away. That's all the door I need.",
+  dockCar: "The black car. Empty. Cut rope on the back seat, and the leather's still warm. Jack was here.",
+  dockBench: 'The thirty-eight. Still loaded. Careless.',
+  dockShut: "No way back. Fine. I wasn't going back.",
+  dockLanes: 'Steel boxes, stacked like a city nobody lives in. Two men walk it. They pass each other in the middle.',
+  dockApron: "Open ground, and a light that never sleeps. But it moves like a tired man. There's a rhythm to it.",
+  dockBeam: "The light's on me. Move.",
+  dockWarehouse: "Warehouse Seven. Twelve crates, the manifest said. I count twelve. And one more, off by itself in the cold corner.",
+  dockCrateNoise: 'That lid sang. They heard it.',
+  dockPier: "The Marigold. Steam up, lines singled. She's leaving on the tide whether I'm ready or not.",
+  dockHatchBusy: 'Not with them looking for me.',
+  dockKnock: "Jack. Jack, it's me. It's Tom.",
+  dockTone: 'The dawn tone. And every man on the pier puts down what he is holding and walks home. Like nothing happened here.',
+  dockRain: "And there's the rain. Right on time.",
+  dockLast: 'The last crate is aboard. I am out of time, and I am still on the wrong side of the water.',
+  outroDock:
+    "Twelve crates on a boat called Marigold. A thirteenth, empty and cold. Jack's alive. And he doesn't know which one I am. Neither do I.",
 } as const;
 
 /** What Thomas says reading a clue or looking at a thing (the card shows VESPER's text; this is him saying it). */
 export const THOMAS_READS: Record<string, string> = {
+  // Dock Seven (spec 0043).
+  dockLog: "The gate log. Marigold, twelve crates, machine parts, aboard before the tone. No customs, by order. And under it, another hand. Plus one. Ask nobody.",
+  dockChalkboard: "The foreman's tally. Twelve strokes, and a thirteenth chalked on after. Where the ship is bound has been rubbed out. Where the name goes, somebody drew an eye.",
+  dockFrostCrate:
+    "Frost. Inside a crate. Rubber tubing, like a hospital, and a wristband. Four one seven. No body. Somebody was kept cold in here, and somebody took them out.",
   // The opening (spec 0037). `photo` before the TV bulletin, `photoAfterTv` after it (the user's decision of
   // 2026-12-17). The late edition is at the Delancey newsstand: the TV gave her name and face, so the paper gives the
   // hours (rule 9: Thomas doesn't see what they mean).

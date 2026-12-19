@@ -42,7 +42,7 @@ import { LoadingScreen } from './ui/loading-screen';
         }
       }
       @case ('chapter-end') {
-        <app-chapter-results (menu)="toMenu()" />
+        <app-chapter-results (menu)="toMenu()" (next)="engine?.nextChapter()" />
       }
       @case ('reading') {
         <app-story-hud />

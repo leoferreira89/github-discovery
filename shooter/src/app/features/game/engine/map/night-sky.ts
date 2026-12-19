@@ -14,6 +14,8 @@ export interface NightSky {
   readonly mesh: THREE.Mesh;
   update(dt: number): void;
   setDetail(drift: boolean): void;
+  /** 0 night .. 1 the first grey of morning (spec 0043): the overcast pales, the city's glow goes cold. */
+  setDawn(k: number): void;
 }
 
 /** The sky's colours (linear), for the fog to match: what the street's far end melts into. */
@@ -21,6 +23,10 @@ export const SKY_HORIZON = new THREE.Color(0x2e2722);
 const SKY_GLOW = new THREE.Color(0x553c22);
 const SKY_ZENITH = new THREE.Color(0x181c25);
 const SKY_GAP = new THREE.Color(0x07090d);
+/** The same sky an hour before the sun (spec 0043): a flat pale grey, nothing warm left in it. */
+const DAWN_ZENITH = new THREE.Color(0x3a4250);
+const DAWN_GLOW = new THREE.Color(0x5a5c60);
+const DAWN_GAP = new THREE.Color(0x232a36);
 /** Cloud speed (noise units per second) along the wind. */
 const DRIFT = new THREE.Vector2(0.02, 0.008);
 
@@ -119,6 +125,11 @@ export function createNightSky(bag: ResourceBag, moonDir: THREE.Vector3, horizon
       if (moving) uniforms.drift.value.addScaledVector(DRIFT, dt);
       // Keep the offset small: the noise hash loses precision far out.
       if (uniforms.drift.value.x > 500) uniforms.drift.value.set(0, 0);
+    },
+    setDawn: (k) => {
+      uniforms.zenith.value.copy(SKY_ZENITH).lerp(DAWN_ZENITH, k);
+      uniforms.glow.value.copy(SKY_GLOW).lerp(DAWN_GLOW, k);
+      uniforms.gap.value.copy(SKY_GAP).lerp(DAWN_GAP, k);
     },
     setDetail: (drift) => {
       moving = drift;

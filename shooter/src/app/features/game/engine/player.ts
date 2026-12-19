@@ -261,6 +261,14 @@ export class Player {
     this.syncModel();
   }
 
+  /** Holds him east of `minX` (a gate shut behind him, spec 0043). */
+  holdEast(minX: number): void {
+    if (this.position.x >= minX) return;
+    this.position.x = minX;
+    this.character?.teleport(this.position.x, this.position.y, this.position.z);
+    this.syncModel();
+  }
+
   /** Pushed aside, by a car he walked into (spec 0018). */
   shove(dx: number, dz: number): void {
     this.position.x += dx;

@@ -18,6 +18,9 @@ import { GameStore } from '../state/game-store';
         </section>
       }
     }
+    @if (store.tally(); as t) {
+      <p class="tally" role="status">{{ t }}</p>
+    }
 
     @if (store.awareness() !== 'hidden') {
       <div class="eye" [class]="'eye ' + store.awareness()" role="status" [attr.aria-label]="awarenessLabel()">
@@ -86,6 +89,18 @@ import { GameStore } from '../state/game-store';
       margin: 0;
       font-size: 0.9rem;
       line-height: 1.3;
+    }
+    .tally {
+      position: absolute;
+      top: 6.4rem;
+      left: 1.9rem;
+      margin: 0;
+      padding: 0.18rem 0.55rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.26em;
+      color: rgb(236 228 210);
+      background: rgb(0 0 0 / 55%);
+      border-left: 2px solid rgb(184 20 20);
     }
     @keyframes card-in {
       from {

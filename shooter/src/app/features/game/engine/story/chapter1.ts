@@ -35,6 +35,8 @@ import { pick, SFX } from '../sfx';
 import { ROCK } from '../rock-throw';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
 import { subdueOutcome } from './perception';
+import type { Chapter, DockSaved } from './chapter';
+import type { Dock } from '../map/dock/dock';
 import { choreographClear, TAKEDOWNS } from './takedowns';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
 
@@ -115,6 +117,18 @@ export interface StoryHost {
   setRain(level: number): void;
   /** A rigged model from public/models (Draco, KTX2), or null if it would not load. */
   loadModel(url: string): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null>;
+  /** Dock Seven's own things (spec 0043): its gates, its boat, where its searchlight falls. */
+  readonly dock: Dock;
+  /** The air outdoors: the fog's density (the street's is 0.016) and how much of the dawn is in the sky, 0..1. */
+  setAtmosphere(fog: number, dawn: number): void;
+  /** His guns are taken off him (bare hands only), or he has them back. */
+  disarm(on: boolean): void;
+  /** A count kept on the HUD under the objective ("CRATES 4/12"), or null to take it away. */
+  tally(text: string | null): void;
+  /** He has reached zone `zone` of the dock: dying sends him back here, with what he has now. */
+  checkpoint(zone: number, saved: DockSaved): void;
+  /** Stands him at `at` out of doors, looking that way (no fade, no card). */
+  placeAt(at: Spot): void;
 }
 
 /** The jukebox's five songs (STORYLINE's, all the city's own; made with ACE-Step by tools/audio/gen_jukebox.py). */
@@ -751,7 +765,7 @@ const HART_VO = { car: 'audio/vo/hart/which_one_are_you.ogg', trunk: 'audio/vo/h
 const RAIN_STOPS = { from: QUAY_X - 50, to: QUAY_X - 10 };
 const QUAY_LOOK = { x: QUAY_X - 1.6, z: 0 };
 
-export class Chapter1 {
+export class Chapter1 implements Chapter {
   readonly guards: GuardSystem;
   private readonly found = new Set<string>();
   private readonly seen = new Set<string>();
@@ -2826,6 +2840,7 @@ export class Chapter1 {
       spotted: this.spotted,
       bonuses,
       exit,
+      canContinue: true,
     });
   }
 }

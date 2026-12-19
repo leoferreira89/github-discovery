@@ -154,6 +154,15 @@ export class LightPool {
     });
   }
 
+  /** A source that moves (the dock's searchlight, spec 0043): where it is now, in world coordinates. */
+  move(light: THREE.PointLight, x: number, y: number, z: number): void {
+    for (const s of this.sources) {
+      if (s.light !== light) continue;
+      s.pos.set(x, y, z);
+      return;
+    }
+  }
+
   /** Indoors the pool is off (the street can't be seen from a room). */
   set enabled(on: boolean) {
     this.group.visible = on;

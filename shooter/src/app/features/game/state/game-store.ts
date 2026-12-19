@@ -57,6 +57,8 @@ export class GameStore implements GameSink {
   readonly subtitle = signal<{ id: number; speaker: string; text: string; seconds: number } | null>(null);
   readonly notice = signal({ id: 0, text: '' });
   readonly objective = signal({ id: 0, text: '' });
+  /** A count under the objective (spec 0043: "CRATES 4/12"), or null. */
+  readonly tally = signal<string | null>(null);
   readonly clue = signal<ClueView | null>(null);
   readonly room = signal<RoomView | null>(null);
   readonly caseNotes = signal<CaseNote[]>([]);
@@ -174,6 +176,9 @@ export class GameStore implements GameSink {
         break;
       case 'objective':
         this.objective.update((o) => ({ id: o.id + 1, text: e.text }));
+        break;
+      case 'tally':
+        this.tally.set(e.text);
         break;
       case 'modal':
         this.clue.set(e.clue);
