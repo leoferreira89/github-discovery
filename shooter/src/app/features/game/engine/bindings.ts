@@ -21,6 +21,7 @@ export type Action =
   | 'throw'
   | 'medkit'
   | 'syringe'
+  | 'detective'
   | 'caseFile';
 
 export type Bindings = Record<Action, string>;
@@ -43,6 +44,7 @@ export const ACTIONS: readonly { id: Action; label: string }[] = [
   { id: 'throw', label: 'Throw a rock (hold to aim)' },
   { id: 'syringe', label: 'Syringe (quick, heals a little)' },
   { id: 'medkit', label: 'Medkit (slow, heals a lot)' },
+  { id: 'detective', label: 'Detective mode (hold to look)' },
   { id: 'caseFile', label: 'Case file · close' },
 ];
 
@@ -64,6 +66,7 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   throw: 'KeyG',
   medkit: 'KeyH',
   syringe: 'KeyX',
+  detective: 'KeyC',
   caseFile: 'Tab',
 };
 

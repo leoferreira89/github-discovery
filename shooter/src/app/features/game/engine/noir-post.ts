@@ -20,6 +20,8 @@ const NoirShader = {
     strength: { value: 1 },
     /** Slow motion (spec 0013): VESPER's cold, dark-edged look, 0..1. */
     slowmo: { value: 0 },
+    /** Detective mode (spec 0052), 0..1: the print goes to ink and paper, and only strong colour (the marks) stays. */
+    detective: { value: 0 },
     /** Dark adaptation (2026-12-18), 0..1: his eyes get used to the dark, the shadows open up (no green, no glow). */
     adapt: { value: 0 },
     resolution: { value: new THREE.Vector2(1, 1) },
@@ -34,6 +36,7 @@ const NoirShader = {
     uniform float flicker;
     uniform float strength;
     uniform float slowmo;
+    uniform float detective;
     uniform float adapt;
     uniform vec2 resolution;
     varying vec2 vUv;
@@ -72,6 +75,8 @@ const NoirShader = {
       float red = smoothstep(0.08, 0.0, min(hsv.x, 1.0 - hsv.x)) * smoothstep(0.25, 0.55, hsv.y);
       float warm = smoothstep(0.03, 0.12, hsv.x) * smoothstep(0.17, 0.1, hsv.x) * smoothstep(0.25, 0.85, luma);
       float keep = clamp(0.2 + red * 0.75 + warm * 0.55, 0.0, 1.0);
+      // Looking (detective mode): everything drains but what is strongly coloured, which is the marks.
+      keep = mix(keep, smoothstep(0.5, 0.75, hsv.y) * smoothstep(0.25, 0.5, hsv.z), detective);
       col = mix(vec3(luma), col, keep);
 
       // Split tone: cool shadows, sepia highlights.
@@ -95,6 +100,9 @@ const NoirShader = {
       float gs = dot(col, vec3(0.3, 0.59, 0.11));
       col = mix(col, vec3(gs * 0.85, gs * 0.95, gs * 1.15), 0.8 * slowmo);
       col *= 1.0 - (1.0 - vig) * 0.6 * slowmo;
+      // Detective mode: the shadows open a little so the room can be read, and the edges close in.
+      col = mix(col, pow(col, vec3(0.82)) * 1.05, detective);
+      col *= 1.0 - (1.0 - vig) * 0.45 * detective;
 
       // Grain: finer and stronger in the shadows.
       vec2 px = floor(vUv * resolution / 1.5);
@@ -123,6 +131,8 @@ export class NoirPost {
   private flicker = 0;
   /** Eased toward 1 while slow motion is on. */
   slowmo = 0;
+  /** Eased by the engine while he looks (detective mode). */
+  detective = 0;
   /** Dark adaptation, 0..1: set by the engine, eased like an eye. */
   adapt = 0;
 
@@ -157,6 +167,7 @@ export class NoirPost {
     this.grade.uniforms['time'].value = this.time;
     this.grade.uniforms['flicker'].value = this.flicker;
     this.grade.uniforms['slowmo'].value = this.slowmo;
+    this.grade.uniforms['detective'].value = this.detective;
     this.grade.uniforms['adapt'].value = this.adapt;
     this.composer.render(dt);
   }

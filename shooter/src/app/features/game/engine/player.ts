@@ -26,6 +26,8 @@ export class Player {
   private headBone: THREE.Object3D | null | undefined;
   /** Seconds since the dive started, or null when not diving. */
   diving: number | null = null;
+  /** Detective mode is on (the engine sets it): he walks slowly. */
+  looking = false;
   /**
    * The dive (remade 2026-12-19): in the air, then flat on the ground for as long as he aims or shoots, then up. His body
    * goes where he jumped; his chest, arms and gun follow the crosshair all the way (thomas-model.ts).
@@ -251,6 +253,8 @@ export class Player {
               : this.sprinting
                 ? P.walkSpeed * P.sprintMultiplier
                 : this.model.grip === 'long' ? P.longGunWalkSpeed : P.walkSpeed);
+        // Looking (detective mode, spec 0052): no faster than a careful walk.
+        if (this.looking) speed = Math.min(speed, P.aimWalkSpeed * this.progress.moveMult);
         // Rotate local input (x right, z back) by yaw.
         this.position.x += (ix * cos + iz * sin) * speed * dt;
         this.position.z += (-ix * sin + iz * cos) * speed * dt;

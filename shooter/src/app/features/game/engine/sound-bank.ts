@@ -32,6 +32,8 @@ export const COMBAT = { amb: 0.5, music: 0.6, recover: 4 } as const;
 /** The amb bus's low-pass: through the walls, and in slow motion (Hz). */
 export const INDOOR_CUTOFF = 700;
 export const SLOW_CUTOFF = 1500;
+/** Detective mode: lower still. */
+export const HUSH_CUTOFF = 700;
 const OPEN = 20000;
 /** Beds at 0 this long have their source stopped (s). */
 const BED_STOP_AFTER = 2;
@@ -294,6 +296,7 @@ export class SoundBank {
   private readonly mix = new Mix();
   private indoor = false;
   private slow = false;
+  private hush = false;
   /** The jukebox's song (spec 0025): one at a time, its level and muffling set every frame by where Thomas is. */
   private songNodes: { src: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
   private listener: Listener = { x: 0, z: 0, rightX: 1, rightZ: 0 };
@@ -364,6 +367,13 @@ export class SoundBank {
   setIndoor(on: boolean): void {
     if (on === this.indoor) return;
     this.indoor = on;
+    this.setAmbCutoff();
+  }
+
+  /** Detective mode (spec 0052): he is listening to his own head; the street drops away. */
+  setHush(on: boolean): void {
+    if (on === this.hush) return;
+    this.hush = on;
     this.setAmbCutoff();
   }
 
@@ -835,7 +845,7 @@ export class SoundBank {
 
   private setAmbCutoff(): void {
     if (!this.ctx || !this.ambFilter) return;
-    const f = Math.min(this.indoor ? INDOOR_CUTOFF : OPEN, this.slow ? SLOW_CUTOFF : OPEN);
+    const f = Math.min(this.indoor ? INDOOR_CUTOFF : OPEN, this.slow ? SLOW_CUTOFF : OPEN, this.hush ? HUSH_CUTOFF : OPEN);
     this.ambFilter.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.2);
   }
 

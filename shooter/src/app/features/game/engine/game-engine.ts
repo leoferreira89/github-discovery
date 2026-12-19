@@ -51,6 +51,18 @@ const LAMP_HEARD = 12;
 /** Spec 0044: what a bullet in the head is worth (a single round, one pellet of a load). */
 /** What throws a man the shot kills (N·s, on a 75 kg body): a bullet folds him, buckshot carries him off his feet. */
 /** How hard a hit that does not kill throws the part of him it lands on (hit-react.ts; 1: a pistol round). */
+/** What the detective view is given while it only fades out. */
+const EMPTY_LOOK = {
+  head: new THREE.Vector3(),
+  camera: new THREE.PerspectiveCamera(),
+  enemies: [],
+  boxes: [],
+  uses: [],
+  clues: [],
+  traces: [],
+  level: 0,
+  rich: () => false,
+};
 const HIT_FORCE = { bullet: 1, shotgun: 1.6, punch: 1.1, disarm: 1.5 };
 /** A gun shot out of a hand lies there this long (s). */
 const DROPPED_GUN_SECONDS = 40;
@@ -79,6 +91,7 @@ import { Chapter1, type StoryHost } from './story/chapter1';
 import { Chapter2 } from './story/chapter2';
 import type { Carry, Chapter, DockStart } from './story/chapter';
 import { THOMAS, thomasSays } from './story/thomas-lines';
+import { DetectiveView, detectiveLevel, type Trace } from './detective';
 import { InputController } from './input';
 import { IntroCamera, type IntroShot } from './intro-camera';
 import { INTRO_SHOT } from './map/layout';
@@ -197,6 +210,12 @@ export class GameEngine {
   private readonly post: NoirPost;
   /** What can be used reads at a glance: a sodium rim, a glint and a little fill (spec 0034). */
   private readonly highlight: InteractHighlight;
+  /** Detective mode (spec 0052): the marks; is he looking; and was he knocked out of it with the key still down. */
+  private readonly detective: DetectiveView;
+  private looking = false;
+  private lookBroken = false;
+  /** Rock piles and lamps, found when he first looks in a place (and again when the place changes). */
+  private lookUses: { x: number; y: number; z: number; light?: ShootableLight }[] | null = null;
   private readonly offGraphics: () => void;
   /** The HUD's list of guns, the same array while it doesn't change (no change detection for it, spec 0035 #7). */
   private ownedIds: WeaponId[] = [];
@@ -315,6 +334,7 @@ export class GameEngine {
     };
     this.post = new NoirPost(this.renderer, this.scene, this.camera);
     this.highlight = new InteractHighlight(this.scene);
+    this.detective = new DetectiveView(this.scene);
     this.player = new Player(this.scene);
     const loads = this.loads;
     loads.track(loadThomasModel(this.player.model, this.renderer));
@@ -1225,6 +1245,9 @@ export class GameEngine {
     }
     this.player.reset();
     this.slowMo.reset();
+    this.detective.reset();
+    this.looking = false;
+    this.lookUses = null;
     if (this.mode === 'story') this.arsenal.reset(STORY_GUNS, STORY_RESERVE);
     else this.arsenal.reset();
     this.unarmed = this.mode === 'story';
@@ -1293,6 +1316,7 @@ export class GameEngine {
     this.arena.update(dt, this.player.position, this.camera, characterView.viewFrustum);
     this.effects.update(dt);
     this.updateAmbience(dt);
+    this.updateDetective(dt);
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
     this.post.slowmo = THREE.MathUtils.damp(this.post.slowmo, slowLook, 8, dt);
     this.updateDarkEyes(dt);
@@ -1331,6 +1355,7 @@ export class GameEngine {
     s.setIndoor(this.indoors);
     s.setCombat(combat);
     s.setSlow(this.slowMo.active);
+    s.setHush(this.looking && status === 'playing');
     this.street.update(dt, { listener: cam, thomas: this.player.position, indoors: this.indoors, combat, on, barSong: this.songUrl });
     // Louder towards the avenue, where the cars are (spec 0018).
     const avenue = 1 + 2.2 * (1 - ramp(p.x, AVENUE.x + 6, AVENUE.x + 45));
@@ -1482,6 +1507,7 @@ export class GameEngine {
     // Bare-handed, he doesn't aim (spec 0023).
     const aiming = this.input.aiming && !this.unarmed && !this.player.climbing && !this.player.rising;
 
+    this.updateLooking();
     this.tps.yaw = this.player.clampAim(this.tps.yaw);
     this.player.armed = !this.unarmed;
     this.tps.getForward(this.player.aimDir);
@@ -1660,6 +1686,76 @@ export class GameEngine {
     this.unarmed = true;
     this.arsenal.current.holster();
     this.gunAudio.play(DRAW_SOUND, 0.35, 0.1);
+  }
+
+  /**
+   * Detective mode (spec 0052): held, he looks. Not in a fight, not in the air, not with his hands full; and running,
+   * shooting, diving or being shot at puts him out of it until he lets the key go and holds it again.
+   */
+  private updateLooking(): void {
+    const held = this.input.has('detective');
+    if (!held) this.lookBroken = false;
+    const p = this.player;
+    const can = p.alive && p.diving === null && !p.climbing && !p.rising && !this.tending && this.threatAge > 1.5 && this.sinceShot > 1.2
+      && this.story?.guards.awareness() !== 'combat';
+    if (held && (this.input.firing || this.input.has('sprint') || this.input.has('dive') || this.input.has('jump') || !can)) this.lookBroken = true;
+    const on = held && !this.lookBroken;
+    if (on && !this.looking) {
+      this.lookUses = null; // look again: a pile may be new, a lamp may be out
+      this.sounds.play(pick(SFX.whoosh), 0.12);
+    }
+    this.looking = on;
+    p.looking = on;
+  }
+
+  /** The marks, the grade and what he has just read. Nothing is looked for while the mode is off and faded out. */
+  private updateDetective(dt: number): void {
+    const on = this.looking && this.currentStatus === 'playing';
+    if (!on && this.detective.strength < 0.02) {
+      this.detective.update(dt, false, EMPTY_LOOK);
+      this.post.detective = 0;
+      return;
+    }
+    const prog = this.player.progress;
+    const uses = (this.lookUses ??= this.findUses()).filter((u) => !u.light?.broken);
+    const things = this.story?.interactables ?? [];
+    const read = this.detective.update(dt, on, {
+      head: this.player.head(tmpB),
+      camera: this.camera,
+      enemies: this.enemies,
+      boxes: this.arena.boxes,
+      uses,
+      // What he can examine, but not the rock piles (they are marked as things to use).
+      clues: things.filter((t) => !uses.some((u) => Math.hypot(u.x - t.x, u.z - t.z) < 0.4)),
+      traces: this.story?.traces ?? [],
+      level: detectiveLevel(prog.has('read_room'), prog.rank('read_room')),
+      rich: (e) => this.lootTable(e) === 'tommy',
+    });
+    this.post.detective = this.detective.strength;
+    for (const t of read) this.traceRead(t);
+  }
+
+  private traceRead(t: Trace): void {
+    this.sink.event({ type: 'note', text: t.label.toUpperCase() });
+    this.addXp(XP.trace);
+    this.story?.onTraceRead?.(t);
+  }
+
+  /** What he could use from here: the rock piles standing in the scene, and the lamps a bullet can put out. */
+  private findUses(): { x: number; y: number; z: number; light?: ShootableLight }[] {
+    const out: { x: number; y: number; z: number; light?: ShootableLight }[] = [];
+    const at = new THREE.Vector3();
+    this.scene.traverseVisible((o) => {
+      if (!/rockpile/i.test(o.name)) return;
+      o.getWorldPosition(at);
+      out.push({ x: at.x, y: at.y, z: at.z });
+    });
+    for (const l of this.arena.lights.list) {
+      if (l.broken) continue;
+      l.light.getWorldPosition(at);
+      out.push({ x: at.x, y: at.y, z: at.z, light: l });
+    }
+    return out;
   }
 
   /** The armed man whose gun a round along (from, dir) passes within `radius` of, no further than `reach`; the nearest. */

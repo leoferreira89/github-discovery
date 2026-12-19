@@ -18,13 +18,14 @@ export const ATTRIBUTE_INFO: Record<Attribute, string> = {
   charisma: 'More ways through a talk',
 };
 
-export const SKILLS = ['slow_motion', 'double_jump', 'dive', 'disarm'] as const;
+export const SKILLS = ['slow_motion', 'double_jump', 'dive', 'disarm', 'read_room'] as const;
 export type Skill = (typeof SKILLS)[number];
 
 export const SKILL_INFO: Record<Skill, { name: string; desc: string; perRank: string }> = {
   slow_motion: { name: 'Slow motion', desc: 'Right click slows the world down', perRank: '+10% longer' },
   double_jump: { name: 'Double jump', desc: '[Space] again in mid-air', perRank: '+2% both jumps' },
   dive: { name: 'Dive', desc: '[Q] a shootdodge the way he moves', perRank: '+10% long, +20% high' },
+  read_room: { name: 'Read the room', desc: 'Detective mode sees further, and hears', perRank: 'heard men, then paths, then guns' },
   disarm: { name: 'Disarm shot', desc: 'A round on the gun hand knocks the gun away', perRank: '+1 cm to aim at' },
 };
 
@@ -42,6 +43,8 @@ export const XP = {
   award: 50,
   /** Something learned or done by talking (VESPER: 15). */
   talk: 15,
+  /** A trace read in detective mode (spec 0052). */
+  trace: 10,
   /** A gun shot out of a man's hand (spec 0051). */
   disarm: 20,
 } as const;
@@ -187,6 +190,14 @@ export class Progression {
         return r === 0 ? 'A small jump' : `Jumps +${r * 2}% higher`;
       case 'dive':
         return r === 0 ? 'A small dive' : `+${r * 10}% long, +${r * 20}% high`;
+      case 'read_room':
+        return !this.has(s)
+          ? 'Men in sight, traces within 12 m'
+          : r === 0
+            ? '20 m, and men he hears'
+            : r === 1
+              ? 'And the path a man walked'
+              : `And guns, and full pockets${r > 2 ? `, +${r - 2} m` : ''}`;
       case 'disarm':
         return `Within ${Math.round(this.disarmRadius * 100)} cm of the gun`;
     }

@@ -1,4 +1,5 @@
 import type { Enemy } from '../enemy';
+import type { Trace } from '../detective';
 import type { CaseNote } from '../game-events';
 import type { Highlightable } from '../interact-highlight';
 import type { GuardSystem } from './guards';
@@ -12,6 +13,9 @@ export interface Chapter {
   readonly guards: GuardSystem;
   /** What [E] can be used on, for the highlight. */
   readonly interactables: readonly Highlightable[];
+  /** What someone left, seen only in detective mode (spec 0052); and what the mission does when he reads one. */
+  readonly traces?: readonly Trace[];
+  onTraceRead?(trace: Trace): void;
   /** "[E] READ THE LOG", "[F] TAKE HIM DOWN", or null. */
   readonly prompt: string | null;
   update(dt: number): void;
