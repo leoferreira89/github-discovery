@@ -69,8 +69,34 @@ export interface GuardSpec {
   glance?: { facing: number; every: number; hold: number };
 }
 
+/** A man whose gun was shot away: how fast he runs (m/s), and when he is gone (m from Thomas, or s: cornered men too). */
+const DISARMED = {
+  /** How many of them go back for the gun (the rest run). */
+  fetchChance: 0.5,
+  run: 5.6,
+  /** Going for the gun: how near he must get (m), how long he takes to pick it up (s), and how near it Thomas must
+   * stand (m), nearer than he is, for him to give it up and run. */
+  reach: 0.9,
+  pickUp: 0.7,
+  guarded: 2.2,
+  /** Running: he stops once this far from Thomas (m) and runs again when Thomas is nearer than that. Cornered (no
+   * ground gained in `stuck` s) he stops and faces him, until Thomas comes within `flinch` m or `wait` s pass. */
+  safe: 26,
+  stuck: 1.2,
+  flinch: 3.5,
+  wait: 4,
+};
+
 export class Guard {
   readonly enemy: Enemy;
+  /** Disarmed (spec 0051): going back for his gun, or running from Thomas. */
+  disarmPlan: 'fetch' | 'flee' = 'flee';
+  /** Seconds stooped over the gun; running: the furthest he has got from Thomas, seconds since he last gained ground,
+   * and seconds he has stood cornered. */
+  pickingUp = 0;
+  fleeBest = 0;
+  fleeStuck = 0;
+  cornered = 0;
   state: GuardState;
   role: GuardRole;
   post: { x: number; z: number; facing: number };
@@ -85,6 +111,12 @@ export class Guard {
   torch = false;
   torchCheck = Math.random() * 0.3;
   fireCooldown = 0.8 + Math.random() * 0.8;
+  /** He heard a shot he couldn't place (spec 0045): he stands and looks that way rather than walking over. */
+  listening = false;
+  /** Seconds since he last heard one of Thomas's shots. */
+  sinceHeard = 99;
+  /** All he can see of Thomas is his head over cover. */
+  headOnly = false;
   burst = 0;
   patrolIndex = 0;
   pause = 0;
@@ -132,6 +164,7 @@ export class Guard {
   }
 
   setState(s: GuardState): void {
+    if (s !== 'search') this.listening = false;
     if (this.state === s) return;
     this.state = s;
     this.stateTime = 0;
@@ -170,12 +203,24 @@ export interface GuardHost {
   peaceBroken(): void;
   /** Is (x, z) in a working lamp's light (spec 0025)? */
   litAt(x: number, z: number): boolean;
+  /** Inside a building (spec 0045)? Only there do the men need flashlights; the street at night they see by. */
+  indoors?(): boolean;
 }
 
 const SIGHT_RANGE = 24;
 const CROUCH_FACTOR = 0.6;
 /** Crouched in a torch's beam he is a little harder to make out. */
 const TORCH_CROUCH = 0.85;
+/** Spec 0045: on the street away from a lamp they see this much as far (no flashlights out of doors). */
+const STREET_DARK = 0.6;
+/** With only his head showing over cover, a gunman's shot is this much less likely to land. */
+const HEAD_ONLY_AIM = 0.45;
+/**
+ * A shot heard but not seen (spec 0045) tells a man only roughly where it was: he is out by up to `base` metres plus
+ * `perMetre` for each metre away, never more than `max`. One shot turns his head for `look` seconds; another within
+ * `again` seconds brings him over.
+ */
+const HEARD = { base: 2.5, perMetre: 0.22, max: 10, look: 4.5, again: 9 } as const;
 /** Seconds between a guard's checks of whether he stands in the dark (his torch on or off). */
 const TORCH_CHECK = 0.3;
 const WARN_TIME = 5;
@@ -219,6 +264,8 @@ export class GuardSystem {
   private sinceFlash = 99;
   private readonly markerMats: Record<'warn' | 'alert', THREE.SpriteMaterial>;
   private readonly torches: GuardTorches;
+  /** Thomas's head this frame (Player.head), for what shows over cover. */
+  private readonly headAt = new THREE.Vector3();
 
   constructor(private readonly host: GuardHost) {
     this.torches = new GuardTorches(host.scene);
@@ -308,12 +355,24 @@ export class GuardSystem {
       if (g.role === 'yard' && inPublic && d >= STREET_TO_YARD) continue;
       if (g.state === 'warn') {
         this.alert(g, true);
+        continue;
+      }
+      // He heard it; where from, he knows only as well as his ears and eyes tell him (spec 0045).
+      const again = g.sinceHeard < HEARD.again;
+      g.sinceHeard = 0;
+      const where = this.placeOf(g, tmpC);
+      if (g.state === 'alert') {
+        // Hunting him and not seeing him: the shot gives him somewhere new to look.
+        if (g.unseen > 0) g.lastSeen.set(where.at.x, 0, where.at.z);
       } else if (g.state === 'search') {
-        g.lastSeen.set(p.x, 0, p.z);
+        g.lastSeen.set(where.at.x, 0, where.at.z);
+        if (again || where.clear) g.listening = false;
       } else if (g.unaware) {
         g.investigating = null;
-        g.lastSeen.set(p.x, 0, p.z);
+        g.lastSeen.set(where.at.x, 0, where.at.z);
         g.setState('search');
+        // One shot from somewhere he can't see: he turns that way and looks. More, or a clear line: he goes.
+        g.listening = !where.clear && !again;
         this.host.bark(g, 'What was that?');
       }
     }
@@ -334,6 +393,7 @@ export class GuardSystem {
       if (g.role === 'lookout' && !this.peace) continue;
       g.lastSeen.set(x, 0, z);
       g.setState('search');
+      g.listening = false;
       heard.push(g);
       if (g.lineCooldown <= 0 || kind !== 'steps') {
         const words = kind === 'whistle' ? (Math.random() < 0.5 ? "Who's there?" : 'Hello?') : Math.random() < 0.5 ? 'Huh?' : 'What was that?';
@@ -357,7 +417,11 @@ export class GuardSystem {
     // Hurt, he knows; dead, only those who saw it happen do (and the body may be found later).
     if (!killed) {
       if (g.role === 'lookout' && this.peace) this.breakPeace();
-      if (g.state !== 'alert') this.alert(g, true);
+      // A bullet from a man he can see: he fights. From nowhere he can see: he hunts, toward about where it came from.
+      if (g.state !== 'alert') {
+        const where = this.placeOf(g, tmpC);
+        this.alert(g, true, where.clear ? undefined : where.at.clone());
+      }
     } else {
       this.witnesses(g);
     }
@@ -427,8 +491,11 @@ export class GuardSystem {
 
   update(dt: number): void {
     this.sinceFlash += dt;
+    this.host.player.head(this.headAt);
+    const indoors = this.host.indoors?.() === true;
     for (const g of [...this.guards]) {
       const e = g.enemy;
+      g.sinceHeard += dt;
       if (!e.alive) {
         g.torch = false;
         g.marker.visible = false;
@@ -439,9 +506,12 @@ export class GuardSystem {
       g.lineCooldown -= dt;
       const before = { x: e.position.x, z: e.position.z };
       this.scanForBodies(g, dt);
-      this.think(g, dt);
+      if (e.stagger > 0) this.reel(g, dt);
+      else this.think(g, dt);
       // The gun comes out only when he's threatened, or hunting (spec 0024).
-      e.model.setArmed?.(g.role === 'ambush' || g.state === 'alert' || g.state === 'search' || g.state === 'warn' || g.state === 'leave');
+      e.model.setArmed?.(!e.disarmed && (g.role === 'ambush' || g.state === 'alert' || g.state === 'search' || g.state === 'warn' || g.state === 'leave'));
+      // Gun up and on him while he has him in sight (or had, a moment ago): he keeps the aim as he moves.
+      e.model.setAiming?.(!e.disarmed && g.state === 'alert' && g.unseen < 1.2);
       const moved = Math.hypot(e.position.x - before.x, e.position.z - before.z);
       e.stride += moved * 1.8;
       e.updateVisuals(dt, dt > 0 ? moved / dt : 0);
@@ -450,7 +520,7 @@ export class GuardSystem {
       g.torchCheck -= dt;
       if (g.torchCheck <= 0) {
         g.torchCheck = TORCH_CHECK;
-        g.torch = !this.host.litAt(e.position.x, e.position.z);
+        g.torch = indoors && !this.host.litAt(e.position.x, e.position.z);
       }
     }
     this.torches.update(
@@ -469,6 +539,9 @@ export class GuardSystem {
     const dist = Math.hypot(dx, dz);
     const sees = p.alive && this.sees(g, dist, dx, dz);
     const inYard = p.position.x > YARD_X + 0.5;
+
+    // His gun shot out of his hand (spec 0051): he goes back for it, or he runs.
+    if (e.disarmed) return this.disarmed(g, dt, dist, dx, dz);
 
     switch (g.state) {
       case 'post':
@@ -569,6 +642,15 @@ export class GuardSystem {
           this.alert(g, true, body.enemy.position);
           return;
         }
+        if (g.listening) {
+          // A shot he couldn't place: he stands where he is and looks toward it a while.
+          this.turnToward(g, yawTo(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z), dt, 3);
+          if (g.stateTime > HEARD.look) {
+            g.target = { x: g.post.x, z: g.post.z };
+            g.setState('walk');
+          }
+          return;
+        }
         if (this.walkTo(g, g.lastSeen.x, g.lastSeen.z, 2.4, dt)) {
           // Look both ways, then give up.
           this.turnToward(g, g.enemy.facing + dt * 1.4 * (Math.floor(g.stateTime) % 2 ? 1 : -1), dt, 8);
@@ -584,6 +666,77 @@ export class GuardSystem {
         if (g.target && this.walkTo(g, g.target.x, g.target.z, 3.2, dt)) g.target = null;
         return;
       }
+    }
+  }
+
+  /** The engine tells us a man's gun was shot away: some go back for it, some run (the user's call, 2026-12-19). */
+  onDisarmed(enemy: Enemy): void {
+    const g = this.find(enemy);
+    if (!g) return;
+    g.disarmPlan = Math.random() < DISARMED.fetchChance ? 'fetch' : 'flee';
+    g.pickingUp = 0;
+    g.fleeBest = 0;
+    g.fleeStuck = 0;
+    g.cornered = 0;
+  }
+
+  private disarmed(g: Guard, dt: number, dist: number, dx: number, dz: number): void {
+    const e = g.enemy;
+    const p = this.host.player;
+    e.disarmedFor += dt;
+    const gun = e.droppedGun;
+    if (g.disarmPlan === 'fetch') {
+      if (!gun || gun.taken) g.disarmPlan = 'flee';
+      else {
+        const gx = gun.object.position.x - e.position.x;
+        const gz = gun.object.position.z - e.position.z;
+        const far = Math.hypot(gx, gz);
+        // Thomas standing over it, nearer than he is: he thinks better of it.
+        const thomas = Math.hypot(gun.object.position.x - p.position.x, gun.object.position.z - p.position.z);
+        if (thomas < DISARMED.guarded && thomas < far) g.disarmPlan = 'flee';
+        else if (far > DISARMED.reach || !gun.resting) {
+          g.pickingUp = 0;
+          if (far > DISARMED.reach) this.move(g, gx / far, gz / far, DISARMED.run, dt);
+          this.turnToward(g, yawTo(gx, gz), dt, 7);
+          return;
+        } else {
+          // Over it: a moment to stoop, and it is in his hand again.
+          g.pickingUp += dt;
+          if (g.pickingUp >= DISARMED.pickUp) {
+            e.rearm();
+            this.alert(g, false);
+          }
+          return;
+        }
+      }
+    }
+    // Running. He is never taken off the map: he goes as far as the place lets him, and no further.
+    if (g.cornered > 0) {
+      // His back to the wall: he watches Thomas, and bolts again if he comes close (or after a while).
+      g.cornered += dt;
+      this.turnToward(g, yawTo(dx, dz), dt, 5);
+      if (dist < DISARMED.flinch || g.cornered > DISARMED.wait) {
+        g.cornered = 0;
+        g.fleeStuck = 0;
+        g.fleeBest = 0;
+        e.detourSign = e.detourSign === 1 ? -1 : 1;
+      }
+      return;
+    }
+    if (dist > DISARMED.safe) {
+      this.turnToward(g, yawTo(dx, dz), dt, 3); // far enough: he stops and looks back
+      g.fleeBest = dist;
+      return;
+    }
+    const away = dist > 0.01 ? 1 / dist : 0;
+    this.move(g, -dx * away, -dz * away, DISARMED.run, dt);
+    this.turnToward(g, yawTo(-dx, -dz), dt, 7);
+    if (dist > g.fleeBest + 0.25) {
+      g.fleeBest = dist;
+      g.fleeStuck = 0;
+    } else {
+      g.fleeStuck += dt;
+      if (g.fleeStuck > DISARMED.stuck) g.cornered = 0.001;
     }
   }
 
@@ -638,7 +791,8 @@ export class GuardSystem {
       o.noticed.add(victim);
       if (o.role === 'lookout') this.breakPeace();
       this.host.bark(o, 'Man down!');
-      this.alert(o, true, this.host.player.position);
+      // He saw the man drop; who did it, only if he can see him too (spec 0045).
+      this.alert(o, true, this.placeOf(o, new THREE.Vector3()).at);
     }
   }
 
@@ -674,15 +828,47 @@ export class GuardSystem {
       range = SIGHT_RANGE * (p.crouching ? CROUCH_FACTOR : 1);
       // In a fight they look harder.
       if (g.state === 'alert' || g.state === 'search') range = 45;
+    } else if (this.host.indoors?.() !== true) {
+      // The street at night (spec 0045): no flashlights, they see by what light there is, only not as far.
+      range = (g.state === 'alert' || g.state === 'search' ? 45 : SIGHT_RANGE * (p.crouching ? CROUCH_FACTOR : 1)) * STREET_DARK;
     } else {
-      // The dark hides him (2026-12-18): a man right there, or what his flashlight falls on.
+      // A dark room hides him (2026-12-18): a man right there, or what his flashlight falls on.
       range = DARK_SIGHT;
       if (g.torch) range = Math.max(range, torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1));
     }
     if (dist > range) return false;
     // Right behind him he feels a man standing there, but not one creeping up crouched (spec 0027).
     if (g.state !== 'alert' && g.state !== 'warn' && !inViewCone(e.facing, dx, dz) && (dist > 2 || p.crouching)) return false;
-    return hasLineOfSight(tmpA.set(e.position.x, e.position.y + EYE_HEIGHT, e.position.z), p.chest(tmpB), this.host.boxes);
+    return this.lineTo(g);
+  }
+
+  /**
+   * A clear line from his eyes to Thomas's body, or failing that to his head (spec 0045): crouched behind a crate with
+   * his hat showing over it, he is seen. Notes which on the guard (`headOnly`).
+   */
+  private lineTo(g: Guard): boolean {
+    const e = g.enemy;
+    const eye = tmpA.set(e.position.x, e.position.y + EYE_HEIGHT, e.position.z);
+    g.headOnly = false;
+    if (hasLineOfSight(eye, this.host.player.chest(tmpB), this.host.boxes)) return true;
+    g.headOnly = hasLineOfSight(eye, this.headAt, this.host.boxes);
+    return g.headOnly;
+  }
+
+  /**
+   * Where he takes Thomas to be when something tells him Thomas is about (a shot, a bullet in him, a man dropping):
+   * where Thomas stands if he has a clear line to him, else a guess that is worse the further off he is (HEARD).
+   */
+  private placeOf(g: Guard, out: THREE.Vector3): { at: THREE.Vector3; clear: boolean } {
+    const p = this.host.player.position;
+    out.copy(p);
+    if (this.lineTo(g)) return { at: out, clear: true };
+    const d = Math.hypot(p.x - g.enemy.position.x, p.z - g.enemy.position.z);
+    const r = Math.min(HEARD.max, HEARD.base + d * HEARD.perMetre) * Math.sqrt(Math.random());
+    const a = Math.random() * Math.PI * 2;
+    out.x += Math.cos(a) * r;
+    out.z += Math.sin(a) * r;
+    return { at: out, clear: false };
   }
 
   /** Near a lamp that still works, or his own muzzle flash just lit him up. */
@@ -746,7 +932,7 @@ export class GuardSystem {
       mx = -nz * e.strafeSign;
       mz = nx * e.strafeSign;
     }
-    this.move(g, mx, mz, sees ? 2.4 : 3.4, dt);
+    this.move(g, mx, mz, sees ? 2 : 3.4, dt); // in sight he steps (gun up); out of it he runs to where he saw him
     this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
 
     g.fireCooldown -= dt;
@@ -767,10 +953,11 @@ export class GuardSystem {
     if (!this.lit()) chance *= 0.55; // shooting at a shape in the dark
     if (g.stateTime < 1.5) chance *= 0.5;
     if (tommy) chance *= 0.7;
+    if (g.headOnly) chance *= HEAD_ONLY_AIM; // a hat over a crate is not much to shoot at
     const hit = Math.random() < THREE.MathUtils.clamp(chance, 0.06, 0.7);
     const eye = tmpA.set(e.position.x, e.position.y + 1.45, e.position.z);
     const from = e.model.muzzle ? e.model.muzzle.getWorldPosition(tmpC) : eye;
-    const to = p.chest(tmpB);
+    const to = g.headOnly ? tmpB.copy(this.headAt) : p.chest(tmpB);
     if (!hit) to.add(new THREE.Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.3) * 1.4, (Math.random() - 0.5) * 2.2));
     this.host.shoot(g, from, to, hit);
     if (hit) this.host.damagePlayer(tommy ? 6 : 9);
@@ -841,6 +1028,14 @@ export class GuardSystem {
     this.move(g, dx / d, dz / d, speed, dt);
     this.turnToward(g, yawTo(dx, dz), dt, 6);
     return false;
+  }
+
+  /** Knocked off his aim by a bullet: he gives ground the way it shoved him, and his next shot waits. */
+  private reel(g: Guard, dt: number): void {
+    const e = g.enemy;
+    const speed = Math.hypot(e.push.x, e.push.z);
+    if (speed > 0.05) this.move(g, e.push.x / speed, e.push.z / speed, speed, dt);
+    g.fireCooldown = Math.max(g.fireCooldown, 0.3);
   }
 
   private turnToward(g: Guard, yaw: number, dt: number, rate: number): void {

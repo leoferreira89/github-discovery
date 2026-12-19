@@ -49,6 +49,10 @@ export interface HudSnapshot {
   /** Cash and medkits from the dead (spec 0016). */
   money: number;
   medkits: number;
+  /** Syringes (spec 0046; optional: 0 when absent). */
+  syringes?: number;
+  /** A syringe or a medkit in his hands: which, and how long it takes (for the crosshair's ring). */
+  tending?: { name: string; seconds: number } | null;
   /** A reload's length (s), for the crosshair's ring (optional). */
   reloadSeconds?: number;
   /** Rocks in his pockets (optional: 0 when absent). */
@@ -83,6 +87,16 @@ export interface RoomView {
   hotspots: Hotspot[];
 }
 
+/** His guns and what else he carries (the case file's POCKETS page). */
+export interface Pockets {
+  guns: { name: string; loaded: number; spare: number | null; inHand: boolean }[];
+  money: number;
+  syringes: number;
+  medkits: number;
+  rocks: number;
+  knuckles: boolean;
+}
+
 export interface CaseNote {
   id: string;
   title: string;
@@ -113,7 +127,7 @@ export interface ChapterResults {
 
 export type GameEvent =
   | { type: 'hit'; kill: boolean; crit?: boolean }
-  | { type: 'damaged'; amount: number }
+  | { type: 'damaged'; amount: number; bearing?: number }
   | { type: 'wave-start'; wave: number }
   | { type: 'intro'; title: string; subtitle: string }
   /** A fade to black with a card over it (spec 0037: "GARNET STREET → DELANCEY"; '' for black alone), or null when it lifts. */
@@ -122,12 +136,16 @@ export type GameEvent =
   | { type: 'say'; speaker: string; text: string; seconds: number }
   /** A short notice: "NEW CLUE: THE MATCHBOOK". */
   | { type: 'note'; text: string }
+  /** Something into his pockets (2026-12-19): a slip on the HUD with its picture, and a sound. */
+  | { type: 'gain'; text: string; icon: string }
   | { type: 'objective'; text: string }
   /** A count kept on the HUD under the objective (spec 0043: "CRATES 4/12"), or null to take it away. */
   | { type: 'tally'; text: string | null }
   /** The open clue and room (either may be null). */
   | { type: 'modal'; clue: ClueView | null; room: RoomView | null }
   | { type: 'case-notes'; notes: CaseNote[] }
+  /** What is in his pockets, for the case file's second spread (spec 0046): sent as it opens. */
+  | { type: 'pockets'; pockets: Pockets }
   | { type: 'chapter-end'; results: ChapterResults }
   /** Level, XP, points, attributes and skills changed (spec 0013). */
   | { type: 'progress'; progress: ProgressView }

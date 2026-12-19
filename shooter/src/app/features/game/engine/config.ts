@@ -36,10 +36,28 @@ export const CONFIG = {
     /** Up and down a ladder, m/s (the climb clip covers 0.58 m a cycle at about this pace). */
     climbSpeed: 0.9,
     /** Q: forward shootdodge in the direction of travel. Length matches the dive clip (launch, fly, land, get up). */
-    dive: { speed: 4.8, jumpSpeed: 3.9, gravityScale: 0.45, duration: 2.0, slideDamp: 5 },
+    dive: {
+      speed: 4.8,
+      jumpSpeed: 3.9,
+      gravityScale: 0.45,
+      slideDamp: 5,
+      /** Where the dive clips' parts are (s into the clip): off his feet, down, flat on the ground, getting up, done. */
+      clip: { launch: 0.15, land: 0.82, prone: 1.12, up: 1.2, end: 2.0 },
+      /** On the ground at least this long (s); he gets up at this many times the clip's pace. */
+      proneMin: 0.3,
+      /** Before he leaves the ground he drops into a crouch to spring from (s), still moving at this share of the dive's speed. */
+      windUp: 0.2,
+      windUpSpeed: 0.3,
+      upRate: 1.35,
+      /** The get-up clips (getup*, one per dive) play at this many times their pace. */
+      getUpRate: 1.15,
+      /** Lying there, his body comes round when the aim is further off than this (rad), at this rate (rad/s). */
+      proneTwist: 1.0,
+      /** In the air, diving forwards or sideways, he can aim this far round from the way his body faces (rad). */
+      airReach: 1.75,
+      proneTurn: 3.5,
+    },
     maxHealth: 100,
-    regenDelay: 4,
-    regenPerSecond: 5,
   },
   camera: {
     /** Height of the middle of Thomas's head. */

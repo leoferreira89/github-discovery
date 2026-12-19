@@ -7,7 +7,7 @@ import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
 import { Effects } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
-import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, RoomView } from './game-events';
+import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, Pockets, RoomView } from './game-events';
 import { LoadTracker, settle } from './loading';
 import { NoirPost } from './noir-post';
 import { InteractHighlight } from './interact-highlight';
@@ -18,6 +18,7 @@ import { SoundBank } from './sound-bank';
 import { DELANCEY_WEST, RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
 import { LADDER_CLIMB } from './map/fire-ladder';
 import { BAR_PEOPLE, BAR_SPOTS, RoomPerson } from './map/rooms/bar';
+import { GUNSMITH_PEOPLE } from './map/rooms/gunsmith';
 import { HOTEL_PEOPLE } from './map/rooms/hotel';
 import { HOTEL_FLOOR_PEOPLE } from './map/rooms/hotel-floor';
 import { RoomPeople } from './map/rooms/room-people';
@@ -47,6 +48,19 @@ const ROOM_LIT = 0.8;
 const DARK_EYES = { dark: 0.35, bright: 1.6, street: 0.35, adapt: 0.9, recover: 4, fill: 0.45 } as const;
 /** How far a shot-out lamp's pop carries (m). */
 const LAMP_HEARD = 12;
+/** Spec 0044: what a bullet in the head is worth (a single round, one pellet of a load). */
+/** What throws a man the shot kills (N·s, on a 75 kg body): a bullet folds him, buckshot carries him off his feet. */
+/** How hard a hit that does not kill throws the part of him it lands on (hit-react.ts; 1: a pistol round). */
+const HIT_FORCE = { bullet: 1, shotgun: 1.6, punch: 1.1, disarm: 1.5 };
+/** A gun shot out of a hand lies there this long (s). */
+const DROPPED_GUN_SECONDS = 40;
+const KILL_IMPULSE = { bullet: 110, head: 90, shotgun: 330, punch: 150 };
+const HEADSHOT = { bullet: 2.5, pellet: 1.4 } as const;
+/** How long a man reels from a hit he lives through, and how fast it shoves him back (m/s, dying away). */
+const REEL = { bullet: { seconds: 0.38, speed: 2 }, head: { seconds: 0.6, speed: 2.2 }, shotgun: { seconds: 0.7, speed: 4 }, disarm: { seconds: 0.8, speed: 1.2 } } as const;
+/** A guard's miss flies this far looking for something to hit; within WHIZZ_WITHIN metres of his ear it is heard. */
+const MISS_RANGE = 60;
+const WHIZZ_WITHIN = 2.6;
 /** How far a guard hears Thomas run (m). */
 const STEPS_HEARD = 4.5;
 /** At the top of the subway stairs (spec 0021). */
@@ -80,7 +94,7 @@ import { GunModels } from './gun-models';
 import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponId, WeaponSpec } from './weapon';
 import { ROCK, RockThrow } from './rock-throw';
 import { bindings, codeLabel } from './bindings';
-import { Inventory, LootItem, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
+import { HealKind, HEALS, Inventory, lootIcon, LootItem, lootLabel, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
 import type { TalkView } from './dialogue';
 
 interface Projectile {
@@ -230,6 +244,17 @@ export class GameEngine {
   /** Bare hands (slot 5, spec 0023): the gun's put away and the trigger throws a punch. On the street he starts so. */
   private unarmed = false;
   private punchCooldown = 0;
+  private punchQueued = false;
+  /** Guns shot out of men's hands (spec 0051), in the air or lying where they fell. */
+  private readonly dropped: {
+    object: THREE.Object3D;
+    /** Shared with the man it was shot from (Enemy.droppedGun): he may come back for it. */
+    lying: { object: THREE.Object3D; resting: boolean; taken: boolean };
+    velocity: THREE.Vector3;
+    spin: THREE.Vector3;
+    floor: number;
+    life: number;
+  }[] = [];
   /** Seconds until a thrown punch lands (-1: none on the way). */
   private punchLands = -1;
   private fistHeld = false;
@@ -242,6 +267,11 @@ export class GameEngine {
   private songUrl: string | null = null;
   /** Seconds since Thomas last fired: the street stays down for a while after (spec 0033). */
   private sinceShot = 99;
+  /** The syringe or medkit he is using, and the seconds left (spec 0046). */
+  private tending: { kind: HealKind; left: number } | null = null;
+  /** Where the last shot at him was fired from, and how long ago (for the HUD's hit direction). */
+  private readonly threat = new THREE.Vector3();
+  private threatAge = 99;
   /** Seconds before he'd say again that he won't draw in the bar. */
   private peaceSaid = 0;
   private stepNoise = 0;
@@ -296,6 +326,7 @@ export class GameEngine {
       if (this.disposed) return;
       const casts: [RoomId, readonly RoomPerson[]][] = [
         ['bar', BAR_PEOPLE],
+        ['gunsmith', GUNSMITH_PEOPLE],
         ['hotel', HOTEL_PEOPLE],
         ['hotel3', HOTEL_FLOOR_PEOPLE],
       ];
@@ -427,6 +458,8 @@ export class GameEngine {
     if (dev) {
       this.arsenal.reset(['pistol', 'silenced'], STORY_RESERVE);
       this.inventory.rocks = ROCK.max;
+      this.inventory.syringes = 2;
+      this.inventory.medkits = 1;
       this.unarmed = false;
     }
     this.carry = this.snapshotCarry();
@@ -454,6 +487,7 @@ export class GameEngine {
       unarmed: this.unarmed,
       money: this.inventory.money,
       medkits: this.inventory.medkits,
+      syringes: this.inventory.syringes,
       rocks: this.inventory.rocks,
       knuckles: this.inventory.knuckles,
     };
@@ -471,6 +505,7 @@ export class GameEngine {
     this.unarmed = c.unarmed || !ids.length;
     this.inventory.money = c.money;
     this.inventory.medkits = c.medkits;
+    this.inventory.syringes = c.syringes ?? 0;
     this.inventory.rocks = c.rocks;
     this.inventory.knuckles = c.knuckles;
   }
@@ -593,14 +628,18 @@ export class GameEngine {
   // ---------------------------------------------------------------- Morelli & Sons (spec 0023)
 
   private shopOpen = false;
+  private shopOpenedAt = 0;
+  /** On Morelli's range: each gun's rounds as he came down, to give back as he leaves. */
+  private rangeKit: { id: WeaponId; ammo: number; reserve: number | null }[] | null = null;
 
   /** Across Morelli's counter, over the paused street. */
   private openShop(): void {
     this.shopOpen = true;
-    this.sounds.play(pick(SFX.door), 0.4);
+    this.shopOpenedAt = performance.now();
     // The story's first visit (spec 0031): Hart's order, paid for, waiting for Thomas.
     if (this.mode === 'story' && !this.arsenal.owns('silenced')) {
       this.pocket({ kind: 'gun', amount: 1, weapon: 'silenced' });
+      this.arena.gunsmith.setParcel(false);
       this.morelliSays(MORELLI.hartsOrder);
     } else {
       this.morelliSays(MORELLI.hello);
@@ -613,7 +652,8 @@ export class GameEngine {
 
   /** Buys item `i`, if he has the money. */
   buy(i: number): void {
-    if (!this.shopOpen) return;
+    // The key that asked Morelli for the list (1) is not an order for the first thing on it.
+    if (!this.shopOpen || performance.now() - this.shopOpenedAt < 400) return;
     if (!canBuy(i, this.inventory.money, this.inventory.knuckles)) {
       this.morelliSays(MORELLI.short);
       return;
@@ -623,8 +663,10 @@ export class GameEngine {
     const g = it.goods;
     if (g.kind === 'ammo') this.arsenal.addRounds(g.weapon, g.amount);
     else if (g.kind === 'medkit') this.inventory.medkits++;
+    else if (g.kind === 'syringe') this.inventory.syringes++;
     else this.inventory.knuckles = true;
     this.sounds.play(pick(SFX.coins), 0.5);
+    this.sink.event({ type: 'gain', text: it.label.toUpperCase(), icon: lootIcon(g.kind === 'knuckles' ? { kind: 'ammo', amount: 1 } : { kind: g.kind, amount: 1 }) });
     this.morelliSays(MORELLI.bought);
     this.pushSnapshot();
   }
@@ -677,8 +719,10 @@ export class GameEngine {
   }
 
   private pocket(it: LootItem): void {
+    this.gained(it);
     if (it.kind === 'money') this.inventory.money += it.amount;
     else if (it.kind === 'medkit') this.inventory.medkits += it.amount;
+    else if (it.kind === 'syringe') this.inventory.syringes += it.amount;
     else if (it.kind === 'rock') {
       const had = this.inventory.rocks;
       this.inventory.rocks = Math.min(ROCK.max, had + it.amount);
@@ -692,16 +736,61 @@ export class GameEngine {
     this.pushSnapshot();
   }
 
-  /** H: a medkit, if he has one and is hurt. */
-  private useMedkit(): void {
-    const heal = this.inventory.useMedkit(this.player.health, this.player.maxHealth);
-    if (heal > 0) {
-      this.player.heal(heal);
-      this.sounds.play(pick(SFX.pickup), 0.6);
-      this.sink.event({ type: 'note', text: `+${heal} HEALTH` });
-    } else {
-      this.sink.event({ type: 'note', text: this.inventory.medkits ? 'NOT HURT' : 'NO MEDKITS' });
+  /** The slip on the HUD and the sound for something pocketed (not a clue: that has its own card). */
+  private gained(it: LootItem): void {
+    if (it.kind === 'clue' || (it.kind === 'rock' && this.inventory.rocks >= ROCK.max)) return;
+    const text = it.kind === 'gun' && it.weapon ? WEAPONS[it.weapon].name.toUpperCase() : it.kind === 'money' ? `$${it.amount}` : lootLabel(it);
+    this.sink.event({ type: 'gain', text, icon: lootIcon(it) });
+    if (it.kind !== 'rock') this.sounds.play(pick(it.kind === 'money' ? SFX.coins : SFX.pickup), 0.55);
+  }
+
+  /**
+   * X: a syringe; H: a medkit (spec 0046). It takes time (HEALS), with his hands full: no shooting, running or diving
+   * until it's done, and the health comes at the end. Being hit doesn't stop him; dying does.
+   */
+  private startHeal(kind: HealKind): void {
+    if (this.tending || !this.player.alive || this.player.climbing || this.player.rising) return;
+    const h = HEALS[kind];
+    if (!this.inventory.take(kind, this.player.health, this.player.maxHealth)) {
+      this.sink.event({ type: 'note', text: this.inventory.count(kind) ? 'NOT HURT' : `NO ${h.name}S` });
+      return;
     }
+    this.tending = { kind, left: h.seconds };
+    this.player.tending = true;
+    this.sounds.play(pick(kind === 'syringe' ? SFX.pickup : SFX.paper), 0.6);
+    this.pushSnapshot();
+  }
+
+  private updateHeal(dt: number): void {
+    const t = this.tending;
+    if (!t) return;
+    t.left -= dt;
+    if (this.player.alive && t.left > 0) return;
+    this.tending = null;
+    this.player.tending = false;
+    if (!this.player.alive) return;
+    const before = this.player.health;
+    this.player.heal(Math.round(this.player.maxHealth * HEALS[t.kind].share));
+    this.sounds.play(pick(SFX.pickup), 0.6);
+    this.sink.event({ type: 'note', text: `+${Math.round(this.player.health - before)} HEALTH` });
+    this.pushSnapshot();
+  }
+
+  /** What he has on him, for the case file's POCKETS page. */
+  private pockets(): Pockets {
+    const inHand = this.unarmed ? null : this.arsenal.current.spec.id;
+    const inv = this.inventory;
+    return {
+      guns: (this.disarmed ? [] : this.arsenal.ownedIds()).map((id) => {
+        const g = this.arsenal.get(id);
+        return { name: WEAPONS[id].name, loaded: g.ammo, spare: g.reserve, inHand: id === inHand };
+      }),
+      money: inv.money,
+      syringes: inv.syringes,
+      medkits: inv.medkits,
+      rocks: inv.rocks,
+      knuckles: inv.knuckles,
+    };
   }
 
   // ---------------------------------------------------------------- attributes and skills (spec 0013)
@@ -745,7 +834,27 @@ export class GameEngine {
     this.arena.setRoom(room);
     for (const [id, people] of this.roomPeople) people.show(room === id);
     const spot = at ?? (room ? ROOM_DOORS[room].arrive : was ? ROOM_DOORS[was].out : ROOM_DOORS.office.out);
-    if ((room === 'bar' || room === 'hotel' || room === 'apartment') && !this.unarmed) this.holster();
+    if ((room === 'bar' || room === 'hotel' || room === 'apartment' || room === 'gunsmith') && !this.unarmed) this.holster();
+    // Hart's order waits on Morelli's counter until it's handed over (spec 0047).
+    if (room === 'gunsmith') this.arena.gunsmith.setParcel(this.mode === 'story' && !this.arsenal.owns('silenced'));
+    // Morelli's range (2026-12-19): the rounds are on the house. What he came down with, he goes back up with.
+    if (room === 'range' && !this.rangeKit) {
+      this.arena.range.reset();
+      this.rangeKit = this.arsenal.ownedIds().map((id) => {
+        const g = this.arsenal.get(id);
+        const kept = { id, ammo: g.ammo, reserve: g.reserve };
+        g.reserve = null;
+        return kept;
+      });
+      this.sink.event({ type: 'note', text: 'THE RANGE · ROUNDS ON THE HOUSE' });
+    } else if (room !== 'range' && this.rangeKit) {
+      for (const k of this.rangeKit) {
+        const g = this.arsenal.get(k.id);
+        g.ammo = k.ammo;
+        g.reserve = k.reserve;
+      }
+      this.rangeKit = null;
+    }
     this.player.teleport(spot.x, spot.z);
     this.tps.yaw = spot.yaw;
     if (was === 'flat' && room === null && !at) {
@@ -938,6 +1047,7 @@ export class GameEngine {
       },
       show: (clue, room) => this.showModal(clue, room),
       damagePlayer: (n) => this.damagePlayer(n),
+      incoming: (from, to, hit) => this.incoming(from, to, hit),
       heal: (n) => this.player.heal(n),
       addEnemy: (e) => this.enemies.push(e),
       addXp: (n) => this.addXp(n),
@@ -966,6 +1076,7 @@ export class GameEngine {
       // A lamp's reach, or (indoors) enough of the room's own light there: the dark is where guards are near-blind.
       litAt: (x, z) => this.arena.lights.litAt(x, z) || (this.arena.lightAt(x, 1.2, z) ?? 0) >= ROOM_LIT,
       enterRoom: (room, at) => this.setRoom(room, at),
+      indoors: () => this.indoors,
       apartment: this.arena.apartment,
       fade: (card, seconds, then) => this.fade(card, seconds, then),
       arriveOnStreet: (at, shot, title, subtitle) => this.arriveOnStreet(at, shot, title, subtitle),
@@ -1043,6 +1154,8 @@ export class GameEngine {
 
   private setStatus(status: GameStatus): void {
     this.currentStatus = status;
+    // The case file can be opened from the pause screen: his pockets as they are now (spec 0046).
+    if (status === 'paused') this.sink.event({ type: 'pockets', pockets: this.pockets() });
     this.sink.status(status);
   }
 
@@ -1116,9 +1229,15 @@ export class GameEngine {
     else this.arsenal.reset();
     this.unarmed = this.mode === 'story';
     this.shopOpen = false;
+    this.rangeKit = null;
     this.punchCooldown = 0;
     this.punchLands = -1;
+    this.punchQueued = false;
+    for (const d of this.dropped) this.scene.remove(d.object);
+    this.dropped.length = 0;
     this.inventory.reset();
+    this.tending = null;
+    this.player.tending = false;
     this.rockThrow?.reset();
     this.rockAiming = false;
     if (this.mode === 'story') this.inventory.money = START_MONEY;
@@ -1207,6 +1326,7 @@ export class GameEngine {
     s.bed(BEDS.cityHum, hum ? L.cityHum * on : 0);
     // The mix (spec 0033 §3): through the walls indoors; down in a fight, or for a while after a shot.
     this.sinceShot += dt;
+    this.threatAge += dt;
     const combat = this.story?.guards.awareness() === 'combat' || this.sinceShot < 6;
     s.setIndoor(this.indoors);
     s.setCombat(combat);
@@ -1362,6 +1482,9 @@ export class GameEngine {
     // Bare-handed, he doesn't aim (spec 0023).
     const aiming = this.input.aiming && !this.unarmed && !this.player.climbing && !this.player.rising;
 
+    this.tps.yaw = this.player.clampAim(this.tps.yaw);
+    this.player.armed = !this.unarmed;
+    this.tps.getForward(this.player.aimDir);
     this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
     this.tps.update(dt, this.player.position, aiming, this.arena.activeColliders);
     this.updateTraffic(dt);
@@ -1374,17 +1497,20 @@ export class GameEngine {
 
     const interact = this.input.consumeInteract();
     const takedown = this.input.consumeTakedown();
-    if (this.input.consumeMedkit()) this.useMedkit();
+    if (this.input.consumeSyringe()) this.startHeal('syringe');
+    if (this.input.consumeMedkit()) this.startHeal('medkit');
+    this.updateHeal(dt);
     if (this.input.consumeCaseFile()) {
       // Tab: the case file, over the paused street.
       this.pushSnapshot();
+      this.sink.event({ type: 'pockets', pockets: this.pockets() });
       this.sink.event({ type: 'case-file' });
       this.setStatus('paused');
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
       return;
     }
     if (this.story) {
-      if (takedown) this.story.takedown();
+      if (takedown && !this.tending) this.story.takedown();
       this.story.update(dt);
       this.highlight.update(dt, this.story.interactables, this.player.position);
       this.separateEnemies();
@@ -1400,6 +1526,8 @@ export class GameEngine {
     }
     this.updateProjectiles(dt);
     this.physics?.step(dt);
+    if (this.room === 'range') this.arena.range.update(dt);
+    this.updateDropped(dt);
     this.pushSnapshot();
 
     if (!this.player.alive) {
@@ -1444,6 +1572,8 @@ export class GameEngine {
       reserve: this.arsenal.current.reserve,
       money: this.inventory.money,
       medkits: this.inventory.medkits,
+      syringes: this.inventory.syringes,
+      tending: this.tending ? { name: HEALS[this.tending.kind].name, seconds: HEALS[this.tending.kind].seconds } : null,
       rocks: this.inventory.rocks,
       slowMotion: {
         available: this.player.progress.has('slow_motion'),
@@ -1459,6 +1589,14 @@ export class GameEngine {
   private updateGun(dt: number): void {
     this.peaceSaid = Math.max(0, this.peaceSaid - dt);
     if (this.player.climbing || this.player.rising) return; // both hands on the ladder, or in a takedown
+    if (this.tending) {
+      // A needle or a dressing in his hands (spec 0046): the gun waits.
+      this.input.consumeWeaponSelect();
+      this.input.consumeWeaponCycle();
+      this.input.consumeReload();
+      this.fistHeld = this.input.firing;
+      return;
+    }
     const firing = this.input.firing;
     const slot = this.input.consumeWeaponSelect();
     const cycle = this.input.consumeWeaponCycle();
@@ -1474,7 +1612,7 @@ export class GameEngine {
     }
     // The Last Call is a peaceful place (spec 0025): no gun, no fists. So is the Riverside's lobby (spec 0026), and his
     // own apartment (spec 0037: nothing to fight there, and its two lamps stay lit), where he says nothing about it.
-    if (this.room === 'bar' || this.room === 'hotel' || this.room === 'apartment') {
+    if (this.room === 'bar' || this.room === 'hotel' || this.room === 'apartment' || this.room === 'gunsmith') {
       const tried = (want !== null && want !== WEAPON_ORDER.length) || (firing && !this.fistHeld);
       if (tried && this.room !== 'apartment') this.keepThePeace();
       this.fistHeld = firing;
@@ -1524,11 +1662,91 @@ export class GameEngine {
     this.gunAudio.play(DRAW_SOUND, 0.35, 0.1);
   }
 
+  /** The armed man whose gun a round along (from, dir) passes within `radius` of, no further than `reach`; the nearest. */
+  private gunInTheWay(from: THREE.Vector3, dir: THREE.Vector3, reach: number, radius: number): { enemy: Enemy; gun: THREE.Object3D; point: THREE.Vector3 } | null {
+    let best: { enemy: Enemy; gun: THREE.Object3D; point: THREE.Vector3 } | null = null;
+    let bestT = reach + 0.35; // his hand is out in front of him: a little past what the round would have hit
+    const at = new THREE.Vector3();
+    for (const e of this.enemies) {
+      const gun = e.model.gun;
+      if (!e.alive || e.disarmed || e.kind !== 'gunner' || !gun?.visible) continue;
+      gun.getWorldPosition(at);
+      const t = at.sub(from).dot(dir);
+      if (t < 0.5 || t > bestT) continue;
+      // `at` is now from the muzzle to the gun: how far the gun is off the round's line.
+      if (at.addScaledVector(dir, -t).lengthSq() > radius * radius) continue;
+      bestT = t;
+      best = { enemy: e, gun, point: gun.getWorldPosition(new THREE.Vector3()) };
+    }
+    return best;
+  }
+
+  /** The gun goes spinning out of his hand; he reels, his arm thrown back, and has nothing left to fight with. */
+  private disarm(enemy: Enemy, gun: THREE.Object3D, at: THREE.Vector3, dir: THREE.Vector3): void {
+    const flying = gun.clone();
+    gun.updateWorldMatrix(true, false);
+    gun.matrixWorld.decompose(flying.position, flying.quaternion, flying.scale);
+    flying.visible = true;
+    this.scene.add(flying);
+    const side = (Math.random() - 0.5) * 2.4;
+    const lying = { object: flying as THREE.Object3D, resting: false, taken: false };
+    this.dropped.push({
+      object: flying,
+      lying,
+      velocity: new THREE.Vector3(dir.x * 2.6 - dir.z * side, 3.4, dir.z * 2.6 + dir.x * side),
+      spin: new THREE.Vector3(9 + Math.random() * 6, 5 * (Math.random() - 0.5), 7 * (Math.random() - 0.5)),
+      floor: enemy.position.y + 0.04,
+      life: DROPPED_GUN_SECONDS,
+    });
+    enemy.disarm();
+    enemy.droppedGun = lying;
+    this.story?.guards.onDisarmed(enemy);
+    enemy.model.flinch?.();
+    enemy.model.struck?.(at, dir, HIT_FORCE.disarm);
+    enemy.reel(REEL.disarm.seconds, dir.x, dir.z, REEL.disarm.speed);
+    this.effects.spark(at);
+    this.sounds.playAt(pick(SFX.hitMetal), at.x, at.z, 0.7, 40);
+    this.sink.event({ type: 'note', text: 'DISARMED' });
+    this.addXp(XP.disarm);
+  }
+
+  /** Guns shot out of hands: they fall, bounce once or twice, lie there a while. */
+  private updateDropped(dt: number): void {
+    for (let i = this.dropped.length - 1; i >= 0; i--) {
+      const d = this.dropped[i];
+      d.life -= dt;
+      if (d.life <= 0 || d.lying.taken) {
+        d.lying.taken = true; // gone, for whoever was coming back for it
+        this.scene.remove(d.object);
+        this.dropped.splice(i, 1);
+        continue;
+      }
+      if (d.velocity.lengthSq() === 0) continue;
+      d.velocity.y -= CONFIG.gravity * dt;
+      d.object.position.addScaledVector(d.velocity, dt);
+      d.object.rotation.x += d.spin.x * dt;
+      d.object.rotation.y += d.spin.y * dt;
+      d.object.rotation.z += d.spin.z * dt;
+      if (d.object.position.y <= d.floor && d.velocity.y < 0) {
+        d.object.position.y = d.floor;
+        if (d.velocity.y > -1.6) {
+          d.velocity.set(0, 0, 0); // at rest, flat on its side
+          d.lying.resting = true;
+          d.object.rotation.set(0, d.object.rotation.y, Math.PI / 2);
+        } else {
+          d.velocity.set(d.velocity.x * 0.45, -d.velocity.y * 0.32, d.velocity.z * 0.45);
+          d.spin.multiplyScalar(0.5);
+          this.sounds.playAt(pick(SFX.hitMetal), d.object.position.x, d.object.position.z, 0.25, 25);
+        }
+      }
+    }
+  }
+
   /** In the Last Call he won't draw or swing (spec 0025); he says so, now and then. */
   private keepThePeace(): void {
     if (this.peaceSaid > 0) return;
     this.peaceSaid = 8;
-    const line = this.room === 'hotel' ? 'lobbyNoGun' : 'barNoGun';
+    const line = this.room === 'hotel' ? 'lobbyNoGun' : this.room === 'gunsmith' ? 'shopNoGun' : 'barNoGun';
     this.sink.event({ type: 'say', speaker: 'THOMAS', text: THOMAS[line], seconds: 3 });
     this.sounds.play(`audio/vo/thomas/${line}.ogg`, 1, 0, 0, 'thomas');
   }
@@ -1536,7 +1754,14 @@ export class GameEngine {
   /** Bare hands (spec 0023): a pull of the trigger throws a right cross; it lands a moment later, on whoever's there. */
   private updateFists(dt: number, firing: boolean): void {
     this.punchCooldown = Math.max(0, this.punchCooldown - dt);
-    if (firing && !this.fistHeld && this.punchCooldown <= 0) {
+    // No swinging in a dive or off the floor: a click then is thrown as soon as he is on his feet.
+    if (this.player.diving !== null) {
+      if (firing && !this.fistHeld) this.punchQueued = true;
+      this.fistHeld = firing;
+      return;
+    }
+    if (((firing && !this.fistHeld) || this.punchQueued) && this.punchCooldown <= 0) {
+      this.punchQueued = false;
       this.punchCooldown = PUNCH.cooldown;
       this.punchLands = PUNCH.lands;
       this.player.model.attack?.();
@@ -1585,9 +1810,10 @@ export class GameEngine {
     // Knocked back a step.
     at.x += fx * 0.35;
     at.z += fz * 0.35;
-    const killed = target.hit(dmg);
+    // A right cross to the jaw: his head goes with it.
+    const killed = target.hit(dmg, { point: new THREE.Vector3(at.x - fx * 0.2, target.position.y + 1.6, at.z - fz * 0.2), dir: new THREE.Vector3(fx, 0, fz), force: HIT_FORCE.punch });
     if (killed) {
-      target.releaseCharacter();
+      target.drop(this.physics, { point: new THREE.Vector3(at.x, 1.5, at.z), dir: new THREE.Vector3(fx, 0, fz), impulse: KILL_IMPULSE.punch });
       this.score += target.stats.score;
       this.addXp(this.killXp(target, false));
     }
@@ -1644,7 +1870,7 @@ export class GameEngine {
   private updateRock(dt: number): void {
     const landed = this.rockThrow.update(dt);
     if (landed) this.rockLands(landed.x, landed.y, landed.z, landed.wall);
-    const can = !!this.story && this.inventory.rocks > 0 && !this.player.rising && !this.player.climbing && this.player.health > 0 && !this.rockThrow.flying;
+    const can = !!this.story && !this.tending && this.inventory.rocks > 0 && !this.player.rising && !this.player.climbing && this.player.health > 0 && !this.rockThrow.flying;
     const held = can && this.input.has('throw');
     if (held) {
       const p = this.player.position;
@@ -1707,6 +1933,9 @@ export class GameEngine {
     const prog = this.player.progress;
     let crits = 0;
     const damage = new Map<Enemy, number>();
+    /** Who took one in the head, and the way the shot was going when it hit each man. */
+    const heads = new Set<Enemy>();
+    const shoved = new Map<Enemy, { x: number; z: number; dir: THREE.Vector3; point: THREE.Vector3 }>();
     const silenced = spec.id === 'silenced';
     this.story?.onShot(silenced);
     if (!silenced) this.pedestrians.witness(this.player.position);
@@ -1738,20 +1967,38 @@ export class GameEngine {
       this.raycaster.near = 0;
       this.raycaster.far = shotLen + 0.05;
       const hit = this.raycaster.intersectObjects(targets, false)[0];
-      const end = hit ? hit.point : aimPoint;
+      // The disarm shot (spec 0051): a single round passing by the gun in a man's hand, before anything else, takes it.
+      const taken = spec.pellets === 1 && prog.has('disarm') ? this.gunInTheWay(muzzle, shotDir, hit ? hit.distance : shotLen, prog.disarmRadius) : null;
+      const end = taken ? taken.point : hit ? hit.point : aimPoint;
       this.effects.tracer(muzzle, end);
+      if (taken) {
+        this.disarm(taken.enemy, taken.gun, end, shotDir);
+        continue;
+      }
 
       const enemy = hit?.object.userData['enemy'] as Enemy | undefined;
       if (enemy) {
         // Marksmanship adds damage; Luck the odds of a critical (x1.5, as VESPER's).
         const crit = Math.random() < prog.critChance;
-        if (crit) crits++;
-        const dmg = spec.damage * prog.damageMult * (crit ? 1.5 : 1) * (this.story?.damageScale(enemy, silenced) ?? 1);
+        // In the head: the shot that ends it (a pellet counts for less: nine of them would be absurd).
+        const head = hit?.object.userData['head'] === true;
+        if (head) heads.add(enemy);
+        if (crit || head) crits++;
+        const headMult = head ? (spec.pellets > 1 ? HEADSHOT.pellet : HEADSHOT.bullet) : 1;
+        const dmg = spec.damage * prog.damageMult * (crit ? 1.5 : 1) * headMult * (this.story?.damageScale(enemy, silenced) ?? 1);
         damage.set(enemy, (damage.get(enemy) ?? 0) + dmg);
-        this.bleed(end, shotDir, spec.pellets > 1 ? 0.35 : crit ? 1 : 0.75);
+        shoved.set(enemy, { x: shotDir.x, z: shotDir.z, dir: shotDir.clone(), point: end.clone() });
+        this.bleed(end, shotDir, head ? 1.25 : spec.pellets > 1 ? 0.35 : crit ? 1 : 0.75);
         if (i === 0) this.sounds.playAt(pick(SFX.flesh), end.x, end.z, 0.55, 40);
       } else if (hit?.object.userData['light']) {
         this.shootLight(hit.object.userData['light'] as ShootableLight, end);
+      } else if (hit?.object.userData['rangeTarget']) {
+        const scored = this.arena.range.mark(hit.object, end);
+        if (scored && i === 0) {
+          this.sounds.playAt(pick(scored.kind === 'paper' ? SFX.hitWood : SFX.hitMetal), end.x, end.z, 0.5, 40);
+          const what = scored.kind === 'paper' ? (scored.ring ? `RING ${scored.ring}` : 'ON THE PAPER') : scored.kind === 'can' ? 'CAN DOWN' : 'THE GONG';
+          this.sink.event({ type: 'note', text: `${what} · ${Math.round(scored.metres)} M` });
+        }
       } else if (hit) {
         const prop = hit.object.userData['prop'] as THREE.Object3D | undefined;
         if (prop) this.physics?.shove(prop, end, shotDir, impulse);
@@ -1775,14 +2022,23 @@ export class GameEngine {
     // Pellets add up: one hit marker per shot.
     let kill = false;
     for (const [enemy, dmg] of damage) {
-      const killed = enemy.hit(dmg);
+      const struck = shoved.get(enemy);
+      const force = spec.pellets > 1 ? HIT_FORCE.shotgun : HIT_FORCE.bullet;
+      const killed = enemy.hit(dmg, struck && { point: struck.point, dir: struck.dir, force });
+      if (!killed) {
+        // He's knocked off his aim and gives ground: longer for a load of buckshot or one in the head.
+        const way = shoved.get(enemy);
+        const r = spec.pellets > 1 ? REEL.shotgun : heads.has(enemy) ? REEL.head : REEL.bullet;
+        if (way) enemy.reel(r.seconds, way.x, way.z, r.speed);
+      }
       if (killed) {
         kill = true;
-        enemy.releaseCharacter();
+        const by = shoved.get(enemy);
+        enemy.drop(this.physics, by && { point: by.point, dir: by.dir, impulse: spec.pellets > 1 ? KILL_IMPULSE.shotgun : heads.has(enemy) ? KILL_IMPULSE.head : KILL_IMPULSE.bullet });
         this.score += enemy.stats.score;
         this.addXp(this.killXp(enemy, false));
         const at = enemy.position.clone();
-        setTimeout(() => this.effects.bloodPool(at), 700); // he's on the street by then
+        setTimeout(() => this.effects.bloodPool(enemy.ragdoll ? enemy.position.clone() : at), enemy.ragdoll ? 1500 : 700); // he's on the street by then
         if (this.story) this.pedestrians.witness(at); // a man shot dead, in front of people
       }
       if (this.story) {
@@ -1841,7 +2097,7 @@ export class GameEngine {
 
       let mx = nx;
       let mz = nz;
-      if (e.kind === 'gunner') {
+      if (e.kind === 'gunner' && !e.disarmed) {
         const pref = CONFIG.enemies.gunner.preferredRange;
         e.strafeTimer -= dt;
         if (e.strafeTimer <= 0) {
@@ -1868,9 +2124,15 @@ export class GameEngine {
         mz /= l;
       }
 
-      const reach = e.kind === 'grunt' ? CONFIG.enemies.grunt.meleeRange + pr - 0.2 : 0;
+      const reach = e.kind === 'grunt' || e.disarmed ? CONFIG.enemies.grunt.meleeRange + pr - 0.2 : 0;
       const wantsMove = CONFIG.enemies.movementEnabled && dist > reach;
-      const step = wantsMove ? e.stats.speed * dt : 0;
+      // Reeling from a bullet (Enemy.reel): he goes where it shoved him instead.
+      const shove = e.stagger > 0 ? Math.hypot(e.push.x, e.push.z) : 0;
+      if (e.stagger > 0) {
+        mx = shove > 0.05 ? e.push.x / shove : 0;
+        mz = shove > 0.05 ? e.push.z / shove : 0;
+      }
+      const step = e.stagger > 0 ? shove * dt : wantsMove ? e.stats.speed * dt : 0;
       const before = { x: e.position.x, z: e.position.z };
       const pos = { x: e.position.x + mx * step, z: e.position.z + mz * step };
       if (e.character) {
@@ -1898,10 +2160,11 @@ export class GameEngine {
       }
       e.stride += moved * 1.8;
       e.facing = Math.atan2(-nx, -nz);
+      e.model.setAiming?.(e.kind === 'gunner' && !e.disarmed);
 
       e.attackCooldown -= dt;
       const canAttack = CONFIG.enemies.attacksEnabled;
-      if (canAttack && e.kind === 'grunt') {
+      if (canAttack && (e.kind === 'grunt' || e.disarmed)) {
         const g = CONFIG.enemies.grunt;
         if (dist < g.meleeRange + pr && Math.abs(player.position.y - e.position.y) < 1.5 && e.attackCooldown <= 0) {
           e.attackCooldown = g.meleeCooldown;
@@ -2025,10 +2288,68 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Where a guard's shot went (spec 0044): into Thomas, or past him into the first thing behind. The street answers a
+   * miss (a spark, the bullet's sound on what it hit), and one that passes close by his head is heard going by.
+   */
+  private incoming(from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void {
+    this.threat.copy(from);
+    this.threatAge = 0;
+    if (hit) {
+      this.effects.tracer(from, to, 0xffe2a0);
+      return;
+    }
+    const dir = tmpC.subVectors(to, from).normalize();
+    this.raycaster.set(from, dir);
+    this.raycaster.near = 0;
+    this.raycaster.far = MISS_RANGE;
+    const wall = this.raycaster.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
+    const end = wall ? wall.point : tmpA.copy(from).addScaledVector(dir, MISS_RANGE);
+    this.effects.tracer(from, end, 0xffe2a0);
+    if (wall) {
+      this.effects.spark(end);
+      this.sounds.playAt(pick(Math.random() < 0.3 ? SFX.hitMetal : SFX.impact), end.x, end.z, 0.35, 30);
+    }
+    // How close it came to his ear (the camera's, near enough), if it got that far.
+    const cam = this.camera.position;
+    const along = tmpD.subVectors(cam, from).dot(dir);
+    if (along < 0 || along > from.distanceTo(end)) return;
+    const off = tmpD.copy(from).addScaledVector(dir, along).sub(cam);
+    const near = off.length();
+    if (near > WHIZZ_WITHIN) return;
+    tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    this.sounds.whizz(THREE.MathUtils.clamp(off.dot(tmpRight) / WHIZZ_WITHIN, -1, 1), 0.5 * (1 - near / (WHIZZ_WITHIN * 1.6)));
+  }
+
+  /**
+   * Which way the hurt came from, for the HUD: radians clockwise from straight ahead of the camera. The last shot fired
+   * at him if that was a moment ago, else the nearest man standing (a knife, a sap).
+   */
+  private threatBearing(): number | undefined {
+    let src: THREE.Vector3 | null = this.threatAge < 0.25 ? this.threat : null;
+    if (!src) {
+      let best = 36;
+      for (const e of this.enemies) {
+        const d = e.alive ? e.position.distanceToSquared(this.player.position) : best;
+        if (d < best) {
+          best = d;
+          src = e.position;
+        }
+      }
+    }
+    if (!src) return undefined;
+    const f = this.tps.getForward(tmpD);
+    const dx = src.x - this.player.position.x;
+    const dz = src.z - this.player.position.z;
+    // The camera's right on the ground is (-f.z, f.x).
+    return Math.atan2(dx * -f.z + dz * f.x, dx * f.x + dz * f.z);
+  }
+
   private damagePlayer(amount: number): void {
     if (!this.player.alive) return;
     this.player.damage(amount);
-    this.sink.event({ type: 'damaged', amount });
+    this.tps.kick(0.6); // the hit jolts his aim
+    this.sink.event({ type: 'damaged', amount, bearing: this.threatBearing() });
     // Thomas's own voice: a grunt when hit (not on every pellet), and his last breath.
     if (!this.player.alive) {
       this.sounds.play(SFX.thomasDeath[0], EFFORT_LEVEL.death, 0, 0, 'thomas-body', undefined, 'sfx');

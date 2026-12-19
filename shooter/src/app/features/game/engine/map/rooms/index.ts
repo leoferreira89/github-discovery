@@ -7,6 +7,8 @@ import { BAR_SPOTS } from './bar';
 import { FLAT_SPOTS } from './flat';
 import { APARTMENT_SPOTS } from './apartment';
 import { FLAT2_SPOTS } from './flat2';
+import { GUNSMITH_SPOTS } from './gunsmith';
+import { RANGE_SPOTS } from './range';
 import { HALL_SPOTS } from './hall';
 import { HARTS_ROOM_SPOTS } from './harts-room';
 import { SHAFT_SPOTS } from './shaft';
@@ -16,7 +18,7 @@ import { HOTEL_FLOOR_SPOTS } from './hotel-floor';
 import { TUNNEL_SPOTS, YARD_HATCH } from './tunnel';
 
 /** The rooms off Delancey Street Thomas can go into (spec 0015, spec 0025), and his own apartment (spec 0037). */
-export type RoomId = 'office' | 'bar' | 'backroom' | 'flat' | 'tunnel' | 'hotel' | 'hotel3' | 'shaft' | 'flat2' | 'hall' | 'hartsRoom' | 'apartment';
+export type RoomId = 'office' | 'bar' | 'backroom' | 'flat' | 'tunnel' | 'hotel' | 'hotel3' | 'shaft' | 'flat2' | 'hall' | 'hartsRoom' | 'apartment' | 'gunsmith' | 'range';
 
 /**
  * The Riverside's own fire escape, where 305's window comes down to the street (spec 0026): on the hotel's front, now
@@ -67,6 +69,9 @@ export interface Spot {
   yaw: number;
 }
 
+/** Out of Morelli & Sons onto Delancey: a step south of its door, looking at the street (the north row, like the agency). */
+const GUNSMITH_OUT: Spot = { x: STORY_SPOTS.gunsmithDoor.x, z: STORY_SPOTS.gunsmithDoor.z + 1.3, yaw: Math.PI };
+
 /** Going in: where he stands inside. Coming out: where he stands on the street, looking at it. */
 export const ROOM_DOORS: Record<RoomId, { arrive: Spot; out: Spot }> = {
   office: { arrive: OFFICE_SPOTS.arrive, out: { x: STORY_SPOTS.agencyDoor.x, z: STORY_SPOTS.agencyDoor.z + 1.3, yaw: Math.PI } },
@@ -88,6 +93,10 @@ export const ROOM_DOORS: Record<RoomId, { arrive: Spot; out: Spot }> = {
   // His apartment on Garnet Street (spec 0037), off the map: the game opens in it, and its front door fades out to
   // Delancey's west end (out). Coming home again would use APARTMENT_SPOTS.fromDoor.
   apartment: { arrive: APARTMENT_SPOTS.arrive, out: DELANCEY_WEST },
+  // Morelli & Sons (2026-12-19), on the north row like the agency: out, a step south, looking at the street.
+  gunsmith: { arrive: GUNSMITH_SPOTS.arrive, out: GUNSMITH_OUT },
+  // Morelli's range, down the back of the shop: the chapter takes him back up into the shop; `out` is a fallback.
+  range: { arrive: RANGE_SPOTS.arrive, out: GUNSMITH_OUT },
 };
 
 /** How each room sounds from inside: the rain, the city, the bar's music and talk (the sound beds' levels). */
@@ -104,4 +113,6 @@ export const ROOM_SOUND: Record<RoomId, { rain: number; city: number; bar: numbe
   hall: { rain: 0.05, city: 0.03, bar: 0 },
   hartsRoom: { rain: 0.06, city: 0.02, bar: 0 },
   apartment: { rain: 0.16, city: 0.05, bar: 0 },
+  gunsmith: { rain: 0.08, city: 0.03, bar: 0 },
+  range: { rain: 0.03, city: 0, bar: 0 },
 };

@@ -44,6 +44,7 @@ export interface Carry {
   unarmed: boolean;
   money: number;
   medkits: number;
+  syringes?: number;
   rocks: number;
   knuckles: boolean;
 }

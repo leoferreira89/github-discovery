@@ -20,6 +20,9 @@ import { SHAFT_SPOTS } from '../map/rooms/shaft';
 import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH } from '../map/rooms/tunnel';
 import { BACKROOM_GUARDS, BACKROOM_SPOTS } from '../map/rooms/backroom';
 import { BAR_SPOTS, BEHIND_BAR } from '../map/rooms/bar';
+import { GUNSMITH_SPOTS } from '../map/rooms/gunsmith';
+import { RANGE_SPOTS } from '../map/rooms/range';
+import { MORELLI } from '../shop';
 import { FLAT_SPOTS } from '../map/rooms/flat';
 import { HOTEL_SPOTS } from '../map/rooms/hotel';
 import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
@@ -65,6 +68,8 @@ export interface StoryHost {
   /** Shows a clue and/or a painted room over the street (status 'reading'); both null to go back to the street. */
   show(clue: ClueView | null, room: RoomView | null): void;
   damagePlayer(amount: number): void;
+  /** A guard's shot in the air (spec 0044): its tracer, and where a miss lands and how near it passed. */
+  incoming(from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void;
   heal(amount: number): void;
   addEnemy(e: Enemy): void;
   removeEnemy(e: Enemy): void;
@@ -77,6 +82,8 @@ export interface StoryHost {
   finish(results: ChapterResults): void;
   /** Through a door: into one of the rooms (spec 0015, spec 0025), or back out to the street by the way he came. */
   enterRoom(room: RoomId, at?: Spot): void;
+  /** Inside one of the rooms, not on the street (spec 0045: only there do guards carry flashlights). */
+  indoors(): boolean;
   /** His apartment (spec 0037): the drawer, the keys on the table, the machine's light. */
   readonly apartment: Apartment;
   /** Black, `card` over it ('' for none), for `seconds` of game time; then `then` (spec 0037). */
@@ -294,6 +301,12 @@ const CLUES: Record<string, ClueView> = {
 
 /** Things looked at that are not clues. */
 const SIGHTS: Record<string, ClueView> = {
+  gunsmithLedger: {
+    title: "MORELLI'S ORDER BOOK",
+    picture: null,
+    text: 'OPEN BY THE REGISTER, IN A CAREFUL HAND: "J. HART · ONE .32 AUTOMATIC, WITH SILENCER · PAID IN FULL." DATED A WEEK AGO. UNDER IT, PENCILLED: "T. PIERCE WILL COLLECT."',
+    isClue: false,
+  },
   hartsLock: {
     title: "HART'S ROOM",
     picture: 'clues/hart_keyhole.webp',
@@ -843,6 +856,7 @@ export class Chapter1 implements Chapter {
   constructor(private readonly host: StoryHost) {
     const guardHost: GuardHost = {
       scene: host.scene,
+      indoors: () => host.indoors(),
       player: host.player,
       boxes: host.boxes,
       thugs: host.thugs,
@@ -958,6 +972,7 @@ export class Chapter1 implements Chapter {
     }
 
     this.updateBehindBar(dt, p.x, p.z);
+    this.updateGunsmith(dt, p.x, p.z);
     this.updateAmbush(dt);
   }
 
@@ -1187,7 +1202,16 @@ export class Chapter1 implements Chapter {
     this.hartsRoomInteractables(add);
     this.homeInteractables(add);
     add('poster', S.poster, 2, () => 'READ THE POSTER', () => this.look('poster', CLUES['poster']));
-    add('gunsmith', S.gunsmithDoor, 1.9, () => 'MORELLI & SONS · GUNSMITH', () => this.host.openShop());
+    add('gunsmith', S.gunsmithDoor, 1.9, () => 'MORELLI & SONS · GUNSMITH', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('gunsmith');
+      this.shopLinger = 45;
+      if (!this.seen.has('inGunsmith')) {
+        this.seen.add('inGunsmith');
+        this.morelli(MORELLI.walkIn);
+      }
+    });
+    this.gunsmithInteractables(add, sight);
     add('alleyDoor', S.alleyDoor, 1.8, () => (alleyGuard() ? null : this.found.has('alley') ? 'TRY THE DOOR' : 'LISTEN AT THE DOOR'), () => {
       if (!this.found.has('alley')) return this.look('alley', CLUES['alley']);
       // Listened once: the bolt's off now, the men inside think the street is theirs.
@@ -1360,7 +1384,7 @@ export class Chapter1 implements Chapter {
       this.host.pocket({ kind: 'money', amount: 40 });
       this.host.takeBackroomCash();
       this.host.sounds.play(pick(SFX.coins), 0.5);
-      this.host.emit({ type: 'note', text: '+$40' });
+      this.host.emit({ type: 'gain', text: '$40', icon: '/ui/loot/loot_money.png' });
       this.thought('cash');
     });
     // The counting room and the tin shop (spec 0041).
@@ -1373,7 +1397,7 @@ export class Chapter1 implements Chapter {
       this.seen.add('cashBoxTaken');
       this.host.pocket({ kind: 'money', amount: 25 });
       this.host.sounds.play(pick(SFX.coins), 0.5);
-      this.host.emit({ type: 'note', text: '+$25' });
+      this.host.emit({ type: 'gain', text: '$25', icon: '/ui/loot/loot_money.png' });
       this.thought('cashBox');
     });
   }
@@ -1432,7 +1456,7 @@ export class Chapter1 implements Chapter {
     add('dresser', F.dresser, 1.0, () => (this.seen.has('dresserSearched') ? null : 'SEARCH THE DRESSER'), () => {
       this.seen.add('dresserSearched');
       this.host.pocket({ kind: 'money', amount: 12 });
-      this.host.emit({ type: 'note', text: '+$12' });
+      this.host.emit({ type: 'gain', text: '$12', icon: '/ui/loot/loot_money.png' });
       // Under the socks with the money, where he went (spec 0031): the card first, then the rent money.
       this.afterClue = () => this.thought('dresser');
       this.look('unionCard', SIGHTS['unionCard']);
@@ -1574,7 +1598,7 @@ export class Chapter1 implements Chapter {
       this.seen.add('envelope');
       this.host.pocket({ kind: 'money', amount: 30 });
       this.host.sounds.play(pick(SFX.coins), 0.5);
-      this.host.emit({ type: 'note', text: '+$30' });
+      this.host.emit({ type: 'gain', text: '$30', icon: '/ui/loot/loot_money.png' });
       this.thought('envelope');
     });
     add('maid', F.maidCart, 1.5, () => 'TALK TO THE MAID', () => this.startTalk(this.maidTalk()));
@@ -1884,6 +1908,83 @@ export class Chapter1 implements Chapter {
   /** Clues found; with the log burnt, its ashes count for it (spec 0031). */
   private get cluesFound(): number {
     return this.found.size + (!this.found.has('watchLog') && this.seen.has('ashes') ? 1 : 0);
+  }
+
+  /** Morelli & Sons (spec 0047): the counter is the price list; the rest is to look at. */
+  private gunsmithInteractables(add: AddInteractable, sight: AddSight): void {
+    const G = GUNSMITH_SPOTS;
+    add('gunsmithExit', G.streetDoor, 1.2, () => 'BACK TO THE STREET', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      if (!this.seen.has('morelliGoHome')) {
+        this.seen.add('morelliGoHome');
+        this.morelli(MORELLI.goHome);
+      }
+      this.host.leaveRoom();
+    });
+    add('gunsmithCounter', G.counter, 1.3, () => 'TALK TO MORELLI', () => {
+      this.shopLinger = Infinity;
+      this.startTalk(this.morelliTalk());
+    });
+    // The range out the back (2026-12-19): the door there brings him up into the shop again, at the counter.
+    add('rangeExit', RANGE_SPOTS.door, 1.3, () => 'BACK UP TO THE SHOP', () => {
+      this.host.sounds.play(pick(DOORS), 0.5);
+      this.host.enterRoom('gunsmith', { x: G.counter.x, z: G.counter.z, yaw: Math.PI });
+    });
+    sight('gunsmithLedger', G.ledger, 1.1, 'THE ORDER BOOK');
+    const see = (id: 'gunsmithRifles' | 'gunsmithTarget' | 'gunsmithBench' | 'gunsmithCabinet', spot: { x: number; z: number }, label: string) =>
+      add(id, spot, 1.2, () => label, () => this.thought(id));
+    see('gunsmithRifles', G.rifles, 'THE RIFLE WALL');
+    see('gunsmithTarget', G.target, 'THE TARGET');
+    see('gunsmithBench', G.bench, 'THE WORKBENCH');
+    see('gunsmithCabinet', G.cabinet, 'THE LOCKED CABINET');
+    // The photograph: Thomas first; ask again and the old man answers.
+    add('gunsmithPhoto', G.photo, 1.2, () => 'THE PHOTOGRAPH', () => {
+      if (this.seen.has('gunsmithPhoto')) return this.morelli(MORELLI.sons);
+      this.seen.add('gunsmithPhoto');
+      this.thought('gunsmithPhoto');
+    });
+  }
+
+  /** Across the counter: what he has in, or a turn on the range out the back. */
+  private morelliTalk(): Conversation {
+    return {
+      id: 'morelli',
+      title: 'MORELLI',
+      sub: 'White moustache, a jeweller\'s loupe pushed up on his forehead, both hands flat on the glass.',
+      choices: [
+        { id: 'stock', label: '"Show me what you have in."', repeat: true, ends: true, reply: [], then: () => void (this.afterTalk = () => this.host.openShop()) },
+        {
+          id: 'range',
+          label: '"I want to try my guns on your range."',
+          repeat: true,
+          ends: true,
+          reply: [],
+          then: () => {
+            this.say('MORELLI', MORELLI.range, streetVoice('morelli', MORELLI.range), 1.1, 0, 'morelli');
+            this.host.sounds.play(pick(DOORS), 0.5);
+            this.host.enterRoom('range');
+          },
+        },
+      ],
+    };
+  }
+
+  /** Old Morelli, from behind his counter. */
+  private morelli(text: string): void {
+    this.say('MORELLI', text, streetVoice('morelli', text), 1.2, 0, 'morelli', GUNSMITH_SPOTS.morelli, 16);
+  }
+
+  /** Seconds he may still stand about in the shop before Morelli remarks on it (once a visit; never after the price list). */
+  private shopLinger = Infinity;
+
+  private updateGunsmith(dt: number, x: number, z: number): void {
+    if (this.shopLinger === Infinity) return;
+    const G = GUNSMITH_SPOTS.counter;
+    if (Math.hypot(x - G.x, z - G.z) > 9) return;
+    this.shopLinger -= dt;
+    if (this.shopLinger > 0 || this.open.clue) return;
+    this.shopLinger = Infinity;
+    this.morelli(MORELLI.linger);
   }
 
   /** The Last Call: a peaceful place. The barman, the jukebox, Hart's stool, the phone, the cards. */
@@ -2515,8 +2616,17 @@ export class Chapter1 implements Chapter {
     this.talk = null;
     this.host.sounds.stop('talk');
     this.host.showTalk(null);
-    this.show(null, null);
+    // Straight on to another panel (the price list): the screen stays his to read, and the game stays stopped.
+    const next = this.afterTalk;
+    this.afterTalk = null;
+    if (next) {
+      this.open = { clue: null, room: null };
+      next();
+    } else this.show(null, null);
   }
+
+  /** What a talk leads straight into when it closes, instead of back to the game. */
+  private afterTalk: (() => void) | null = null;
 
   private refreshTalk(): void {
     if (this.talk?.open) this.host.showTalk(this.talk.view());
@@ -2643,18 +2753,16 @@ export class Chapter1 implements Chapter {
 
   private guardShoots(g: Guard, from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void {
     const fx = this.host.effects;
-    fx.tracer(from, to, 0xffe2a0);
+    this.host.incoming(from, to, hit); // the tracer, and where a miss lands (spec 0044)
     fx.muzzleFlash(from, 0.8);
-    if (!hit) fx.spark(to);
     // Into Thomas: his blood, out along the shot (spec 0014).
-    else fx.blood(to, this.tmp.subVectors(to, from).normalize(), null, 0.6);
+    if (hit) fx.blood(to, this.tmp.subVectors(to, from).normalize(), null, 0.6);
     const cam = this.host.camera.position;
     const d = from.distanceTo(cam);
     // The shot from where he stands; then where it went: into Thomas, or past him into the street.
     const s = this.host.sounds;
     s.playAt(pick(g.spec.gun === 'tommy' ? TOMMY : GUNSHOTS), from.x, from.z, Math.min(0.85, 0.5 + 12 / (d + 12)), 110, 0.06);
     if (hit) s.play(pick(SFX.flesh), 0.45, 0, 0.08);
-    else s.playAt(pick(Math.random() < 0.3 ? SFX.hitMetal : SFX.impact), to.x, to.z, 0.35, 30);
   }
 
   // ---------------------------------------------------------------- the black car

@@ -34,6 +34,8 @@ import { buildOffice } from './map/office';
 import { LightSet, lightHitbox, ShootableLight } from './map/lights';
 import { Backroom, buildBackroom } from './map/rooms/backroom';
 import { Bar, buildBar } from './map/rooms/bar';
+import { buildGunsmith, Gunsmith } from './map/rooms/gunsmith';
+import { buildRange, Range } from './map/rooms/range';
 import { buildFlat } from './map/rooms/flat';
 import { buildFlat2 } from './map/rooms/flat2';
 import { Apartment, buildApartment } from './map/rooms/apartment';
@@ -85,6 +87,10 @@ export interface Arena {
   backroom: Backroom;
   /** The Last Call (for its jukebox). */
   bar: Bar;
+  /** Morelli & Sons, gunsmith (for Hart's parcel on the counter). */
+  gunsmith: Gunsmith;
+  /** Morelli's range under the shop (its targets: holes, cans, the gong; the engine drives its update). */
+  range: Range;
   hotel: Hotel;
   /** Thomas's apartment (spec 0037: the drawer, the keys, the machine's light). */
   apartment: Apartment;
@@ -328,6 +334,8 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // The rooms off the street (spec 0025), each far off on its own, shown only while he's in it.
   const backroom = buildBackroom(bag);
   const bar = buildBar(bag);
+  const gunsmith = buildGunsmith(bag);
+  const range = buildRange(bag);
   const hotel = buildHotel(bag);
   const apartment = buildApartment(bag);
   const rooms: Record<Exclude<RoomId, 'office'>, Room> = {
@@ -342,6 +350,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     hall: buildHall(bag),
     hartsRoom: buildHartsRoom(bag),
     apartment,
+    gunsmith,
+    // The engine calls range.update itself while he is down there: here it would run twice a frame.
+    range: { ...range, update: () => undefined },
   };
   // Where the tunnel comes up: the hatch in the Eye's yard (spec 0025).
   const hatch = buildYardHatch(bag);
@@ -525,12 +536,14 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     fireLadder,
     backroom,
     bar,
+    gunsmith,
+    range,
     hotel,
     apartment,
     setRoom: (room) => {
       const on = room !== null;
       // The street's sky light, dimmer inside; the back room is darker still (its bulbs are what light it).
-      hemi.intensity = !on ? 1.25 + 0.5 * dawn : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : room === 'apartment' ? 0.15 : 0.35;
+      hemi.intensity = !on ? 1.25 + 0.5 * dawn : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : room === 'apartment' ? 0.15 : room === 'gunsmith' ? 0.14 : room === 'range' ? 0.08 : 0.35;
       moonLight.intensity = on ? 0 : 1.25;
       rain.mesh.visible = !on;
       (scene.fog as THREE.FogExp2).density = on ? 0.03 : outdoorFog;

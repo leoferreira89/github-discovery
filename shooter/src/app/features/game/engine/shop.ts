@@ -7,6 +7,7 @@ import type { WeaponId } from './weapon';
 export type ShopGoods =
   | { kind: 'ammo'; weapon: WeaponId; amount: number }
   | { kind: 'medkit' }
+  | { kind: 'syringe' }
   /** Bare hands hit harder (once bought, for good). */
   | { kind: 'knuckles' };
 
@@ -23,7 +24,8 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
   { id: 'silenced', label: '.32 ROUNDS × 8', note: 'For the quiet pistol.', price: 6, goods: { kind: 'ammo', weapon: 'silenced', amount: 8 } },
   { id: 'shotgun', label: 'BUCKSHOT × 5', note: 'Twelve gauge.', price: 8, goods: { kind: 'ammo', weapon: 'shotgun', amount: 5 } },
   { id: 'thompson', label: 'DRUM, .45 × 30', note: 'For the Thompson.', price: 15, goods: { kind: 'ammo', weapon: 'thompson', amount: 30 } },
-  { id: 'medkit', label: 'FIELD DRESSING', note: 'Gauze, iodine, a shot of rye.', price: 10, goods: { kind: 'medkit' } },
+  { id: 'syringe', label: 'SYRINGE', note: 'Army surplus. Two seconds, and it takes the edge off.', price: 6, goods: { kind: 'syringe' } },
+  { id: 'medkit', label: 'MEDKIT', note: 'Gauze, iodine, a shot of rye. Find a quiet corner.', price: 14, goods: { kind: 'medkit' } },
   { id: 'knuckles', label: 'BRASS KNUCKLES', note: 'Your fists hit half again as hard.', price: 20, goods: { kind: 'knuckles' } },
 ];
 
@@ -45,6 +47,12 @@ export const MORELLI_LINES = {
       "That's not enough, Thomas. I don't run a charity.",
       'Be careful out there. Those men are not from the neighborhood.',
       "Hart ordered this last week. Paid for. Said you'd be by.",
+      // In the shop itself (spec 0047).
+      'Shut the door, Thomas. Rain is bad for the stock.',
+      'Looking is free. Looking all night, I start charging.',
+      "Two boys, one sign. I don't paint over the sign.",
+      'Go home after, Thomas. Whatever this is, go home after.',
+      'Out back, down the steps. The rounds are on the house. The cans are not.',
     ],
   },
 } as const;
@@ -55,6 +63,13 @@ export const MORELLI = {
   bye: MORELLI_LINES.morelli.lines[3],
   /** The story's first visit (spec 0031): Hart's silenced .32 across the counter, free. */
   hartsOrder: MORELLI_LINES.morelli.lines[4],
+  /** Walking in; standing about without buying; the photograph of his boys; going out (spec 0047). */
+  walkIn: MORELLI_LINES.morelli.lines[5],
+  linger: MORELLI_LINES.morelli.lines[6],
+  sons: MORELLI_LINES.morelli.lines[7],
+  goHome: MORELLI_LINES.morelli.lines[8],
+  /** Sending him down to the range to try his guns. */
+  range: MORELLI_LINES.morelli.lines[9],
 } as const;
 
 export interface ShopView {

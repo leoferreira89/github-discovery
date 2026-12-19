@@ -21,8 +21,29 @@ export class Player {
   progress = new Progression();
   moving = false;
   crouching = false;
+  /** A needle or a dressing in his hands (spec 0046): he can walk, not run or dive. */
+  tending = false;
+  private headBone: THREE.Object3D | null | undefined;
   /** Seconds since the dive started, or null when not diving. */
   diving: number | null = null;
+  /**
+   * The dive (remade 2026-12-19): in the air, then flat on the ground for as long as he aims or shoots, then up. His body
+   * goes where he jumped; his chest, arms and gun follow the crosshair all the way (thomas-model.ts).
+   */
+  divePhase: 'wind' | 'air' | 'prone' | 'up' = 'air';
+  private windFor = 0;
+  /** Where he aims (the camera's forward), set by the game before update. */
+  readonly aimDir = new THREE.Vector3(0, 0, -1);
+  private diveClip = 0;
+  private diveFlight = 0.7;
+  private proneFor = 0;
+  /** Getting up: the clip (getup*, one per dive; none on a model without them), how far into it, how far it has carried him. */
+  private upClip: string | null = null;
+  /** A gun in his hands (set by the game): only then does he stay down after a dive to aim and shoot. */
+  armed = true;
+  private upFor = 0;
+  private readonly upAt = new THREE.Vector2();
+  private readonly upNow = new THREE.Vector2();
   private readonly motion: Motion = { state: 'idle', speed: 0 };
   private readonly diveVel = new THREE.Vector2();
   /** Which shootdodge is playing (spec 0031). */
@@ -122,7 +143,7 @@ export class Player {
     const len = Math.hypot(ix, iz);
     const sin = Math.sin(yaw);
     const cos = Math.cos(yaw);
-    const wantDive = input.consumeDive();
+    const wantDive = input.consumeDive() && !this.tending;
     const wantCrouch = input.consumeCrouch();
     const wantJump = input.consumeJump();
     let speed = 0;
@@ -133,10 +154,64 @@ export class Player {
     if (this.diving !== null) {
       this.diving += dt;
       this.moving = false;
-      if (this.grounded && this.velocityY <= 0) this.diveVel.multiplyScalar(Math.exp(-P.dive.slideDamp * dt)); // slide
-      this.position.x += this.diveVel.x * dt;
-      this.position.z += this.diveVel.y * dt;
-      if (this.diving >= P.dive.duration) this.diving = null;
+      const D = P.dive;
+      const C = D.clip;
+      if (this.divePhase === 'wind') {
+        // Down first, to spring from (the user's call, 2026-12-19): a quick crouch, then off the ground.
+        this.windFor += dt;
+        this.diving = 0;
+        this.diveClip = 0;
+        if (this.windFor >= D.windUp) {
+          this.velocityY = D.jumpSpeed * this.progress.diveLiftMult;
+          this.diveFlight = (2 * this.velocityY) / (CONFIG.gravity * D.gravityScale) - C.launch;
+          this.divePhase = 'air';
+          this.grounded = false;
+        }
+      } else if (this.divePhase === 'air') {
+        // The clip's flight is stretched over the real one, and held at its end if the fall goes on (off a ledge).
+        const t = this.diving;
+        this.diveClip = t < C.launch ? t : C.launch + (C.land - C.launch) * Math.min(1, (t - C.launch) / this.diveFlight);
+        if (this.grounded && this.velocityY <= 0 && t > 0.2) {
+          this.divePhase = 'prone';
+          this.proneFor = 0;
+        }
+      } else if (this.divePhase === 'prone') {
+        this.proneFor += dt;
+        this.diveVel.multiplyScalar(Math.exp(-D.slideDamp * dt)); // slide
+        this.diveClip = Math.min(C.prone, Math.max(this.diveClip, C.land) + dt);
+        // Lying there he keeps his aim: his body comes round only when it is too far behind him.
+        const off = Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing));
+        if (Math.abs(off) > D.proneTwist) this.facing += Math.sign(off) * Math.min(Math.abs(off) - D.proneTwist, D.proneTurn * dt);
+        // Up when he stops aiming and shooting (or jumps); never before he has hit the ground properly.
+        if (this.proneFor >= D.proneMin && (!faceCamera || !this.armed || wantJump)) {
+          this.divePhase = 'up';
+          const clip = 'getup' + this.diveDir.slice(4);
+          this.upClip = this.model.clipSeconds?.(clip) ? clip : null;
+          this.upFor = 0;
+          this.upAt.set(0, 0);
+        }
+      } else if (this.upClip) {
+        // His own get-up for this dive. The clip stays over the root: he is moved as it travels, so his feet stay put.
+        this.diveVel.set(0, 0);
+        const length = this.model.clipSeconds?.(this.upClip) ?? 0;
+        this.upFor = Math.min(length, this.upFor + dt * D.getUpRate);
+        if (this.model.rootMotion?.(this.upClip, this.upFor, this.upNow)) {
+          const dr = this.upNow.x - this.upAt.x;
+          const da = this.upNow.y - this.upAt.y;
+          this.position.x += dr * Math.cos(this.facing) - da * Math.sin(this.facing);
+          this.position.z += -dr * Math.sin(this.facing) - da * Math.cos(this.facing);
+          this.upAt.copy(this.upNow);
+        }
+        this.diveClip = this.upFor;
+        if (this.upFor >= length - 0.12) this.diving = null; // the last of it blends into standing
+      } else {
+        this.diveVel.set(0, 0);
+        this.diveClip = Math.max(this.diveClip, C.up) + dt * D.upRate;
+        if (this.diveClip >= C.end) this.diving = null;
+      }
+      const pace = this.divePhase === 'wind' ? D.windUpSpeed : 1;
+      this.position.x += this.diveVel.x * dt * pace;
+      this.position.z += this.diveVel.y * dt * pace;
     } else if (wantDive && this.grounded && this.progress.has('dive')) {
       // Dive the way he is moving (straight ahead when standing still), still facing where he aims (spec 0031):
       // forward, back or sideways by the main direction, with its own clip.
@@ -148,8 +223,9 @@ export class Player {
       this.diveVel.set(dx * speed, dz * speed);
       this.facing = yaw;
       this.diveDir = Math.abs(lx) > Math.abs(lz) ? (lx > 0 ? 'dive_right' : 'dive_left') : lz > 0 ? 'dive_back' : 'dive';
-      this.velocityY = P.dive.jumpSpeed * this.progress.diveLiftMult;
-      this.grounded = false;
+      this.divePhase = 'wind';
+      this.windFor = 0;
+      this.diveClip = 0;
       this.diving = 0;
       this.crouching = false;
       this.moving = false;
@@ -165,7 +241,7 @@ export class Player {
         // Sprint from a crouch, going forward: he stands up and runs (2026-12-18).
         if (sprint && this.crouching && iz < 0 && !aiming && !this.sidestep) this.crouching = false;
         // Sprinting forward is the only run: the run clip plays then and only then.
-        this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep;
+        this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep && !this.tending;
         speed = this.progress.moveMult * (this.crouching
           ? P.crouchSpeed
           : aiming && !sprint
@@ -233,19 +309,30 @@ export class Player {
 
     this.airTime = this.grounded ? 0 : this.airTime + dt;
     if (this.grounded) this.airJumps = 1; // one in the air, after a jump or off a ledge
-    this.sinceDamage += dt;
-    if (this.alive && this.sinceDamage > P.regenDelay && this.health < this.maxHealth) {
-      this.health = Math.min(this.maxHealth, this.health + P.regenPerSecond * dt);
-    }
+    this.sinceDamage += dt; // no healing by itself (spec 0046): a syringe or a medkit, or nothing
 
     if (this.model.animate) {
       this.motion.state = this.motionState();
       this.motion.speed = speed;
+      const winding = this.diving !== null && this.divePhase === 'wind';
+      this.motion.fade = winding ? 0.32 : undefined; // slower than the wind-up lasts: a half squat, not down on his heels
+      this.motion.clipTime = this.diving !== null && !winding ? this.diveClip : undefined;
+      this.motion.aim = this.diving !== null && !winding && this.divePhase !== 'up' ? this.aimDir : undefined;
       this.model.animate(dt, this.motion);
     } else {
       animateLegs(this.model, this.stride, this.moving && this.grounded ? 1 : 0);
     }
     this.syncModel();
+  }
+
+  /**
+   * The camera's yaw, held to as far round from his body's facing as he can aim right now. In a forward or sideways dive
+   * he can't shoot behind himself (his chest would have to turn right round); diving backwards he can, over his head.
+   */
+  clampAim(yaw: number): number {
+    if (this.diving === null || this.divePhase !== 'air' || this.diveDir === 'dive_back') return yaw;
+    const off = Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing));
+    return Math.abs(off) > P.dive.airReach ? this.facing + Math.sign(off) * P.dive.airReach : yaw;
   }
 
   /** On the ground (not jumping or falling): footsteps and landings (spec 0012). */
@@ -425,13 +512,35 @@ export class Player {
     return target.set(this.position.x, this.position.y + h, this.position.z);
   }
 
+  /**
+   * Where his head is (spec 0045): the skeleton's head bone when the model has one (so a crouch, a dive or a lean is
+   * whatever the animation makes it), else a height for his stance. What sticks out over a crate.
+   */
+  head(target = new THREE.Vector3()): THREE.Vector3 {
+    if (this.headBone === undefined) {
+      this.headBone = null;
+      this.model.root.traverse((o) => {
+        if (!this.headBone && (o as THREE.Bone).isBone && /head$/i.test(o.name)) this.headBone = o;
+      });
+    }
+    if (this.headBone) {
+      this.headBone.getWorldPosition(target);
+      target.y += 0.12; // the bone sits at the base of the skull
+      // A pose not yet drawn (the first frame) can leave the bone at the origin: fall back to the stance.
+      if (Math.abs(target.x - this.position.x) < 1.5 && Math.abs(target.z - this.position.z) < 1.5) return target;
+    }
+    const h = this.diving !== null ? 0.55 : this.crouching ? 1.1 : 1.65;
+    return target.set(this.position.x, this.position.y + h, this.position.z);
+  }
+
   dispose(scene: THREE.Scene): void {
     scene.remove(this.model.root);
     this.model.dispose();
   }
 
   private motionState(): Motion['state'] {
-    if (this.diving !== null) return this.diveDir;
+    if (this.diving !== null && this.divePhase === 'wind') return 'crouch';
+    if (this.diving !== null) return this.divePhase === 'up' && this.upClip ? (this.upClip as Motion['state']) : this.diveDir;
     // A real jump, or a fall that lasts (not every kerb step).
     if (!this.grounded && (this.velocityY > 0 || this.airTime > 0.15)) return 'jump';
     if (this.crouching) {

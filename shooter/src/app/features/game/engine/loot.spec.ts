@@ -1,4 +1,4 @@
-import { Inventory, lootLabel, rollLoot } from './loot';
+import { HEALS, Inventory, lootLabel, rollLoot } from './loot';
 import { Arsenal, Weapon, WEAPONS } from './weapon';
 
 /** A fixed sequence of "random" numbers, then 0.5 forever. */
@@ -8,9 +8,9 @@ const seq =
     v.length ? (v.shift() as number) : 0.5;
 
 describe('loot (spec 0016)', () => {
-  it('always has cash; rounds and a medkit when the dice say so', () => {
-    const items = rollLoot('tommy', { rand: seq(0, 0, 0, 0) });
-    expect(items.map((i) => i.kind)).toEqual(['money', 'ammo', 'medkit']);
+  it('always has cash; rounds, a syringe and a medkit when the dice say so', () => {
+    const items = rollLoot('tommy', { rand: seq(0, 0, 0, 0, 0) });
+    expect(items.map((i) => i.kind)).toEqual(['money', 'ammo', 'syringe', 'medkit']);
     expect(items[0].amount).toBe(12);
     expect(items[1]).toEqual({ kind: 'ammo', amount: 20, weapon: 'thompson' });
   });
@@ -36,13 +36,18 @@ describe('loot (spec 0016)', () => {
     expect(lootLabel(items[0])).toBe('HIS GUN  ·  THOMPSON');
   });
 
-  it('a medkit heals 40, only when he is hurt', () => {
+  it('a syringe or a medkit comes out only when he has one and is hurt (spec 0046)', () => {
     const inv = new Inventory();
-    expect(inv.useMedkit(50, 100)).toBe(0);
+    expect(inv.take('medkit', 50, 100)).toBe(false);
     inv.medkits = 1;
-    expect(inv.useMedkit(100, 100)).toBe(0);
-    expect(inv.useMedkit(80, 100)).toBe(20);
+    inv.syringes = 2;
+    expect(inv.take('medkit', 100, 100)).toBe(false);
+    expect(inv.take('medkit', 80, 100)).toBe(true);
     expect(inv.medkits).toBe(0);
+    expect(inv.take('syringe', 80, 100)).toBe(true);
+    expect(inv.syringes).toBe(1);
+    expect(HEALS.syringe).toMatchObject({ seconds: 2, share: 0.2 });
+    expect(HEALS.medkit.share).toBe(0.45);
   });
 
   it('a gun with spare rounds reloads from them and runs dry', () => {

@@ -276,6 +276,8 @@ export class SoundBank {
   private readonly ctx: AudioContext | null;
   private readonly out: GainNode | null;
   private readonly busses: Record<Bus, GainNode> | null = null;
+  /** A quarter second of white noise, made the first time a bullet goes by (whizz). */
+  private noise: AudioBuffer | null = null;
   /** The amb bus's one low-pass (indoors, slow motion), and the shared far low-pass into amb. */
   private readonly ambFilter: BiquadFilterNode | null = null;
   private readonly far: BiquadFilterNode | null = null;
@@ -472,6 +474,39 @@ export class SoundBank {
       osc.start(t0);
       osc.stop(t0 + seconds + 0.1);
     }
+  }
+
+  /**
+   * A bullet going past his ear (spec 0044): a short band of noise falling in pitch, made on the spot. `pan` is which
+   * side it passed (-1 left .. 1 right).
+   */
+  whizz(pan = 0, volume = 0.4): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.busses || volume <= 0) return;
+    const seconds = 0.16;
+    if (!this.noise) {
+      this.noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.25), ctx.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const t0 = ctx.currentTime + 0.01;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = 5;
+    const top = 3600 + Math.random() * 1400;
+    band.frequency.setValueAtTime(top, t0);
+    band.frequency.exponentialRampToValueAtTime(top * 0.28, t0 + seconds);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(volume, t0 + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + seconds);
+    const side = ctx.createStereoPanner();
+    side.pan.value = pan;
+    src.connect(band).connect(gain).connect(side).connect(this.busses.sfx);
+    src.start(t0);
+    src.stop(t0 + seconds + 0.02);
   }
 
   /** Thomas's whistle (spec 0023): two quick rising notes, made on the spot (no file). */

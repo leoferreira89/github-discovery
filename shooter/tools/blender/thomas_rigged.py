@@ -65,6 +65,9 @@ CLIPS = [
     ("shoot_shotgun", "thomas/shooting shotgun", "once"),
     ("climb", "thomas/Climbing Ladder", "climb"),
     ("stand_up", "thomas/Stand Up", "once"),  # the opening (spec 0037): up off the bed's edge; another upload: retargeted  # in place: the rise per cycle goes into strides (the game lifts him)
+    # Getting up after a dive (2026-12-19): the raw clips, made into getup* below (frames kept, speed).
+    ("_getup_front", "thomas/Getting Up Front", "once:44-182:2.5"),
+    ("_getup_back", "thomas/Getting Up Knocked", "once:0-58:1.3"),
     # The takedowns (spec 0040): each plays with its own clip on the thug (td_unconscious, knocked_*, dl_victim_ground).
     ("takedown_1", "thomas/Takedown Drop Kick", "once"),
     ("takedown_2", "thomas/Takedown Martelo 3", "once"),
@@ -963,6 +966,9 @@ if os.path.exists(LEGACY):
 # Made from the forward dive: where it pitches him forward by an angle, these tip him back (or sideways) by the same
 # angle instead (turning the whole body about the hips), and the arms are bent by IK to reach straight ahead (+Y) while
 # he is tipped over.
+FLAT_FROM = 45  # the forward dive's pitch (deg) at which the others are already level
+
+
 def directional_dive(name, base, axis, sign):
     act = base.copy()
     act.name = name
@@ -976,7 +982,11 @@ def directional_dive(name, base, axis, sign):
         th = math.atan2(d.y, d.z)  # how far the forward dive has pitched him (0 upright, ~90 deg flat)
         tilt[f] = th
         # Undo the forward pitch, then tip him the other way.
-        R = Matrix.Rotation(sign * th, 4, axis) @ Matrix.Rotation(th, 4, "X")
+        # ... and further than the forward dive pitches him: flat out (level with the ground) from early in the flight
+        # (the user's call, 2026-12-19: on his side or his back he flew half upright).
+        k = max(0.0, min(1.0, th / math.radians(FLAT_FROM)))
+        over = math.radians(90) * k * k * (3 - 2 * k)
+        R = Matrix.Rotation(sign * max(th, over), 4, axis) @ Matrix.Rotation(th, 4, "X")
         mw = rig.matrix_world @ hips.matrix
         p = mw.translation.copy()
         mw = Matrix.Translation(p) @ R @ Matrix.Translation(-p) @ mw
@@ -993,8 +1003,8 @@ def directional_dive(name, base, axis, sign):
         # chin down, so he looks ahead over his feet (where he aims), not back at the sky behind him.
         for f in range(f0, f1 + 1):
             scene.frame_set(f)
-            for bone, deg in (("mixamorig:Spine", 15), ("mixamorig:Spine1", 15), ("mixamorig:Spine2", 15),
-                              ("mixamorig:Neck", 35), ("mixamorig:Head", 30)):
+            for bone, deg in (("mixamorig:Spine", 6), ("mixamorig:Spine1", 6), ("mixamorig:Spine2", 6),
+                              ("mixamorig:Neck", 25), ("mixamorig:Head", 20)):
                 pb = rig.pose.bones[bone]
                 loc, rot, sca = (rig.matrix_world @ pb.matrix).decompose()
                 have = rot @ Vector((0, 1, 0))
@@ -1057,6 +1067,198 @@ if _dive:
     for nm, axis, sign in (("dive_back", "X", 1), ("dive_right", "Y", 1), ("dive_left", "Y", -1)):
         CLIP_ACTS.append((nm, directional_dive(nm, _dive, axis, sign)))
 
+# =========================================================================== getting up after a dive
+# 2026-12-19: Mixamo's own get-ups (from the stomach; from the back), one per dive. Each starts where its dive leaves
+# him lying and ends standing over the root, facing ahead:
+#  - turned about the vertical so he lies as the dive left him (the sideways dives: head to that side), the turn (and
+#    the fighting stance Mixamo ends in) unwound as he comes to his feet;
+#  - his hips' travel over the ground is taken out of the clip and written to the rig's `motions` extra instead
+#    ([seconds, metres right, metres ahead] samples): the game moves him by it, so his feet stay where they are planted.
+PRONE_FRAME = 32  # the dives' lying frame (1.07 s)
+MOTION = {}
+
+
+def heading(f):
+    """Which way his chest faces at frame f: radians about the vertical, 0 ahead (+Y), positive to his left."""
+    scene.frame_set(f)
+    across = bone_w("mixamorig:RightArm") - bone_w("mixamorig:LeftArm")
+    fw = Vector((0, 0, 1)).cross(across)
+    return math.atan2(-fw.x, fw.y)
+
+
+def getup(name, src, dive, yaw0):
+    act = src.copy()
+    act.name = name
+    hips = rig.pose.bones[HIPS]
+    use(dive)
+    scene.frame_set(PRONE_FRAME)
+    lying = bone_w(HIPS).copy()
+    lying.z = 0
+    use(act)
+    f0, f1 = (int(round(v)) for v in act.frame_range)
+    end = heading(f1)
+    mats = {}
+    for f in range(f0, f1 + 1):
+        scene.frame_set(f)
+        mats[f] = (rig.matrix_world @ hips.matrix).copy()
+    p0 = mats[f0].translation.copy()
+    for fc in fcurves(act):
+        if fc.data_path in (f'pose.bones["{HIPS}"].location', f'pose.bones["{HIPS}"].rotation_quaternion'):
+            fc.keyframe_points.clear()
+    samples = []
+    turn0 = Matrix.Rotation(yaw0, 3, "Z")
+    for f in range(f0, f1 + 1):
+        u = (f - f0) / max(f1 - f0, 1)
+        e = max(0.0, min(1.0, (u - 0.45) / 0.5))
+        e = e * e * (3 - 2 * e)
+        yaw = yaw0 + (-end - yaw0) * e
+        loc, rot, sca = mats[f].decompose()
+        went = turn0 @ Vector((loc.x - p0.x, loc.y - p0.y, 0))
+        root = lying * u + went  # the game's share: he ends standing over the root
+        here = lying * (1 - u)  # the clip's: from where the dive left his hips to over the root
+        new = (Matrix.Translation(Vector((here.x, here.y, loc.z)))
+               @ (Matrix.Rotation(yaw, 3, "Z").to_quaternion() @ rot).to_matrix().to_4x4() @ Matrix.Diagonal(sca.to_4d()))
+        scene.frame_set(f)
+        hips.matrix = rig.matrix_world.inverted() @ new
+        bpy.context.view_layer.update()
+        hips.keyframe_insert("rotation_quaternion", frame=f)
+        hips.keyframe_insert("location", frame=f)
+        if (f - f0) % 2 == 0 or f == f1:
+            samples.append([round((f - f0) / scene.render.fps, 3), round(root.x, 3), round(root.y, 3)])
+    linear(act)
+    MOTION[name] = samples
+    print(f"GETUP {name}: {f1 - f0} frames ({(f1 - f0) / scene.render.fps:.2f} s); lying {lying.x:+.2f} {lying.y:+.2f}; faces"
+          f" {math.degrees(heading(f0)):+.0f} deg at the start, {math.degrees(heading(f1)):+.0f} at the end; the root goes"
+          f" {samples[-1][1]:+.2f} right, {samples[-1][2]:+.2f} ahead")
+    return act
+
+
+_raw = {n: a for n, a in CLIP_ACTS if n.startswith("_getup")}
+CLIP_ACTS[:] = [(n, a) for n, a in CLIP_ACTS if not n.startswith("_getup")]
+_dives = {n: a for n, a in CLIP_ACTS if n.startswith("dive")}
+if _dive and len(_raw) == 2:
+    for nm, src, dv, yaw0 in (("getup", "_getup_front", "dive", 0.0), ("getup_back", "_getup_back", "dive_back", 0.0),
+                              ("getup_right", "_getup_front", "dive_right", -math.pi / 2),
+                              ("getup_left", "_getup_front", "dive_left", math.pi / 2)):
+        CLIP_ACTS.append((nm, getup(nm, _raw[src], _dives[dv], yaw0)))
+
+# =========================================================================== the coat's skirt (2026-12-19)
+# His coat is one shell from the waist to below the knee, skinned to the hips and thighs: running, his shins swung
+# through it. The skirt gets bones of its own, COAT_CHAINS chains round him (coat_<i>_a at the waist, _b at mid thigh,
+# _c a leaf at the hem), children of the hips; the skirt's vertices are weighted to them (by angle round him and by
+# height) instead of to the legs. No clip keys them: the game swings them (coat-sim.ts), pushed out by his legs.
+COAT_CHAINS = 8
+COAT_TOP_BELOW_HIPS = 0.04  # the skirt starts this far under the hips joint (m)
+COAT_LEG_RADIUS = 0.12  # nearer than this to a shin's axis, under the hem's level, is trouser, not coat
+
+
+def coat_skirt():
+    rig.animation_data.action = None
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
+    was = rig.data.pose_position
+    rig.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    hips = bone_w(HIPS)
+    top = hips.z - COAT_TOP_BELOW_HIPS
+    groups = {g.index: g.name for g in body.vertex_groups}
+    mw = body.matrix_world
+    knee = {s_: bone_w(f"mixamorig:{s_}Leg") for s_ in ("Left", "Right")}
+    foot = {s_: bone_w(f"mixamorig:{s_}Foot") for s_ in ("Left", "Right")}
+
+    def shin_dist(p):
+        best = 9.0
+        for s_ in knee:
+            a, b = knee[s_], foot[s_]
+            t = max(0.0, min(1.0, (p - a).dot(b - a) / (b - a).length_squared))
+            best = min(best, (p - (a + (b - a) * t)).length)
+        return best
+
+    # The skirt: under the waist, not an arm or a hand, not the trouser legs coming out under the hem.
+    skirt = {}
+    for v in body.data.vertices:
+        p = mw @ v.co
+        if p.z > top or p.z < 0.25:
+            continue
+        w = {groups[g.group]: g.weight for g in v.groups if g.weight > 0}
+        if sum(x for n, x in w.items() if any(k in n for k in ("Arm", "Hand", "Shoulder"))) > 0.25:
+            continue
+        if sum(x for n, x in w.items() if "Foot" in n or "Toe" in n) > 0.05:
+            continue
+        if p.z < knee["Left"].z + 0.06 and shin_dist(p) < COAT_LEG_RADIUS:
+            continue
+        skirt[v.index] = p
+    # The hem: the lowest of what is clearly not a leg (well off both shins), stray bits aside.
+    far = sorted(p.z for p in skirt.values() if shin_dist(p) > 0.17)
+    hem = far[len(far) // 50]
+    skirt = {i: p for i, p in skirt.items() if p.z >= hem - 0.01}
+    mid = (top + hem) / 2
+
+    def ang(p):
+        return math.atan2(p.x - hips.x, p.y - hips.y) % (2 * math.pi)  # 0 ahead (+Y), growing to his right
+
+    step = 2 * math.pi / COAT_CHAINS
+    centre = [(i + 0.5) * step for i in range(COAT_CHAINS)]
+
+    def ring(z, i):  # where the coat is, at height z, in chain i's sector
+        pts = [p for p in skirt.values() if abs(p.z - z) < 0.05 and abs((ang(p) - centre[i] + math.pi) % (2 * math.pi) - math.pi) < step / 2]
+        r = sum(math.hypot(p.x - hips.x, p.y - hips.y) for p in pts) / len(pts) if pts else 0.2
+        return Vector((hips.x + math.sin(centre[i]) * r, hips.y + math.cos(centre[i]) * r, z))
+
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    inv = rig.matrix_world.inverted()
+    eb = rig.data.edit_bones
+    for i in range(COAT_CHAINS):
+        a, b, c = ring(top - 0.03, i), ring(mid, i), ring(hem + 0.03, i)
+        a.z, c.z = top, hem
+        parent = eb[HIPS]
+        for nm, h, t in (("a", a, b), ("b", b, c), ("c", c, c + (c - b).normalized() * 0.05)):
+            e = eb.new(f"coat_{i}_{nm}")
+            e.head, e.tail = inv @ h, inv @ t
+            e.parent = parent
+            e.use_connect = False
+            e.use_deform = nm != "c"
+            parent = e
+    bpy.ops.object.mode_set(mode="OBJECT")
+    rig.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+
+    vg = {n: (body.vertex_groups.get(n) or body.vertex_groups.new(name=n))
+          for i in range(COAT_CHAINS) for n in (f"coat_{i}_a", f"coat_{i}_b")}
+
+    def smooth(x):
+        x = max(0.0, min(1.0, x))
+        return x * x * (3 - 2 * x)
+
+    for vi, p in skirt.items():
+        t = (top - p.z) / (top - hem)  # 0 at the waist, 1 at the hem
+        k = smooth(t / 0.22)  # how much of him is skirt (the rest stays what it was: hips, spine)
+        low = smooth((t - 0.3) / 0.5)  # of that, the lower bone's share
+        f = (ang(p) / step - 0.5) % COAT_CHAINS
+        i0 = int(f) % COAT_CHAINS
+        i1 = (i0 + 1) % COAT_CHAINS
+        u = smooth(f - int(f))
+        v = body.data.vertices[vi]
+        for g in v.groups:
+            g.weight *= 1 - k
+        for i, share in ((i0, 1 - u), (i1, u)):
+            if share * k > 0.001:
+                vg[f"coat_{i}_a"].add([vi], share * k * (1 - low), "ADD")
+                vg[f"coat_{i}_b"].add([vi], share * k * low, "ADD")
+    with bpy.context.temp_override(object=body, active_object=body, selected_objects=[body]):
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+        bpy.ops.object.vertex_group_limit_total(limit=4)
+        bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+    rig.data.pose_position = was
+    bpy.context.view_layer.update()
+    print(f"COAT skirt: {len(skirt)} vertices on {COAT_CHAINS} chains, waist {top:.2f} m, hem {hem:.2f} m")
+
+
+coat_skirt()
+
 # =========================================================================== gun mounts + muzzle, on the right hand
 # Each placed in its aim (the first frame of that gun's shot clip): the grip in the right palm, the barrel straight
 # ahead (+Y, where he aims), level. guns.py: a gun's origin is its rear grip, it points +Y, Z up. gun_mount: long guns;
@@ -1103,6 +1305,7 @@ for name, act in CLIP_ACTS:
     tr.mute = True
 print("STRIDE", {k: round(v, 3) for k, v in STRIDE.items()}, "metres per cycle")
 rig["strides"] = json.dumps({k: round(v, 4) for k, v in STRIDE.items()})  # read by the game (thomas-model.ts)
+rig["motions"] = json.dumps(MOTION)
 
 bpy.ops.object.select_all(action="DESELECT")
 for ob in (rig, body, shirt, mount, pistol_mount, muzzle):

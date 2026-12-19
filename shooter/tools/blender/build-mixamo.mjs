@@ -10,9 +10,11 @@ import { join, resolve } from 'node:path';
 
 /** The takedowns a thug suffers (spec 0040), the same five for every man. */
 const TAKEN = 'td_unconscious,knocked_back,knocked_stomach,dl_victim_ground,dl_victim_standing';
-const GUNMAN = 'idle,walk,run,death,hit,shoot,idle_relaxed,walk_relaxed,' + TAKEN;
+// The sidesteps and the back step (2026-12-19) are Thomas's clips, on their rigs: a man in a gunfight moves like one.
+const MOVES = 'strafe_l,strafe_r,walk_back,';
+const GUNMAN = 'idle,walk,run,death,hit,shoot,idle_relaxed,walk_relaxed,' + MOVES + TAKEN;
 // The relaxed pair (the undertaker's, retargeted): a calm brawler isn't squared up for a fight (2026-12-18).
-const BRAWLER = 'idle,walk,run,death,hit,punch,idle_relaxed,walk_relaxed,' + TAKEN;
+const BRAWLER = 'idle,walk,run,death,hit,punch,idle_relaxed,walk_relaxed,' + MOVES + TAKEN;
 
 /** out: the model file; height in metres; prop on the right hand; clips: the files to use from final/<name>/;
  * keyed: name:base:kind clips keyed over them (mixamo_keyed.py). */

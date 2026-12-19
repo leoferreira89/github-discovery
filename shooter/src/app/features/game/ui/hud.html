@@ -1,4 +1,11 @@
-@if (store.reloading()) {
+@if (store.tending(); as t) {
+  <!-- A syringe or a medkit (spec 0046): the ring fills as he uses it, its name under it. -->
+  <svg class="reload-ring tend" viewBox="0 0 36 36" aria-hidden="true" [style.--reload.s]="t.seconds">
+    <circle class="track" cx="18" cy="18" r="14" />
+    <circle class="fill" cx="18" cy="18" r="14" pathLength="100" />
+  </svg>
+  <div class="tend-label" role="status">{{ t.name }}</div>
+} @else if (store.reloading()) {
   <!-- Reloading (2026-12-18): the crosshair gives way to a ring that fills as the rounds go in. -->
   <svg class="reload-ring" viewBox="0 0 36 36" aria-hidden="true" [style.--reload.s]="store.reloadSeconds()">
     <circle class="track" cx="18" cy="18" r="14" />
@@ -23,6 +30,12 @@
 @for (d of [store.damageFlash()]; track d) {
   @if (d > 0) {
     <div class="damage-flash" aria-hidden="true"></div>
+  }
+}
+<!-- Where it came from (spec 0044): a red arc on that side of the crosshair. -->
+@for (d of [store.damageFrom()]; track d?.id) {
+  @if (d) {
+    <div class="damage-from" [style.--from.deg]="d.deg" aria-hidden="true"><i></i></div>
   }
 }
 <div class="low-health" [class.active]="store.lowHealth()" aria-hidden="true"></div>
@@ -67,11 +80,14 @@
       }
     </div>
   }
-  @if (store.money() || store.medkits()) {
+  @if (store.money() || store.medkits() || store.syringes()) {
     <div class="level">
       <span class="label">${{ store.money() }}</span>
+      @if (store.syringes()) {
+        <span class="label">Syringes {{ store.syringes() }} · {{ keys().syringe }}</span>
+      }
       @if (store.medkits()) {
-        <span class="label">Medkits {{ store.medkits() }} · H</span>
+        <span class="label">Medkits {{ store.medkits() }} · {{ keys().medkit }}</span>
       }
     </div>
   }
@@ -125,3 +141,9 @@
     }
   </div>
 </section>
+<!-- Into his pockets (2026-12-19): a slip per thing, on the right, for a few seconds. -->
+<div class="gains" aria-live="polite">
+  @for (g of store.gains(); track g.id) {
+    <div class="gain"><img [src]="g.icon" alt="" /><span>+ {{ g.text }}</span></div>
+  }
+</div>

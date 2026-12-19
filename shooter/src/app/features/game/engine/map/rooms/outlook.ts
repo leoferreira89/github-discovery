@@ -38,6 +38,9 @@ export const OUTLOOKS = {
   flat: { building: 'THE TENEMENT', row: 'north', x: -24.65, below: 3.9 },
   // The Riverside's 3rd floor, 305 to 309 (the room's s wall; 309 at -56.75, 305 at -49.75): the agency across.
   hotel3: { building: 'RIVERSIDE HOTEL', row: 'south', x: -53.35, below: 8.1 },
+  // Morelli & Sons' shop window, east of its door at -65 (room x 0.85..3.05, so world -65.85..-68.05): the Riverside's
+  // west end and the lot across.
+  gunsmith: { building: 'MORELLI & SONS', row: 'north', x: -66.95, below: 0 },
 } as const satisfies Record<string, Outlook>;
 
 /** A building on the far side, in world x, with what a painter needs. */

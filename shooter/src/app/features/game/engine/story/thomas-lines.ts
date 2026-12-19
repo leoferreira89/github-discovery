@@ -73,6 +73,13 @@ export const THOMAS = {
   tunnelOut: "The Eye's own yard, by the river gate. The crates come up here, onto the trucks for Dock Seven, and never once cross the street.",
   hatchBolted: 'An iron hatch in the ground, a winch over it. Bolted from underneath.',
   barNoGun: 'Not in here. The Last Call is the one quiet place on the street.',
+  // Morelli & Sons (spec 0047).
+  shopNoGun: "Not in Morelli's. He'd never sell me another round.",
+  gunsmithRifles: 'Springfields, a Winchester, a Mauser somebody brought home from France. All tagged. All dear.',
+  gunsmithTarget: 'Five holes you could cover with a dime. Not mine. I shoot like a cop.',
+  gunsmithPhoto: 'Morelli, younger, with two boys in his aprons. Same sign behind them. The paint was fresh.',
+  gunsmithBench: "A pistol in pieces, laid out in order. Somebody's waiting on it. Morelli doesn't hurry.",
+  gunsmithCabinet: "Locked. Whatever's in there, it isn't on the price list.",
   lobbyNoGun: "Not down here. The clerk's seen enough tonight. Whatever's waiting is upstairs.",
   jukeboxBroke: 'Five dollars a song. I can hear it from the street for free.',
   restrooms: "Out of order. It's been out of order since the war.",
@@ -115,6 +122,8 @@ export const THOMAS = {
 
 /** What Thomas says reading a clue or looking at a thing (the card shows VESPER's text; this is him saying it). */
 export const THOMAS_READS: Record<string, string> = {
+  // Morelli & Sons (spec 0047).
+  gunsmithLedger: "Morelli's order book. J. Hart, one thirty-two with a silencer, paid in full. A week ago. He knew he'd need it quiet. Or that I would.",
   // Dock Seven (spec 0043).
   dockLog: "The gate log. Marigold, twelve crates, machine parts, aboard before the tone. No customs, by order. And under it, another hand. Plus one. Ask nobody.",
   dockChalkboard: "The foreman's tally. Twelve strokes, and a thirteenth chalked on after. Where the ship is bound has been rubbed out. Where the name goes, somebody drew an eye.",

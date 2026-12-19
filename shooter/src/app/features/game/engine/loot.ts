@@ -4,7 +4,7 @@
  */
 import type { WeaponId } from './weapon';
 
-export type LootKind = 'money' | 'ammo' | 'medkit' | 'clue' | 'gun' | 'rock';
+export type LootKind = 'money' | 'ammo' | 'medkit' | 'syringe' | 'clue' | 'gun' | 'rock';
 
 export interface LootItem {
   kind: LootKind;
@@ -23,17 +23,25 @@ interface TableSpec {
   money: [number, number];
   ammo: { chance: number; weapon: WeaponId; amount: [number, number] };
   medkit: number;
+  syringe: number;
 }
 
 /** VESPER's money_drop, ammo_drop_chance and medkit_drop_chance, per kind of man. */
 export const LOOT_TABLES: Readonly<Record<LootTable, TableSpec>> = {
-  tommy: { money: [12, 30], ammo: { chance: 0.75, weapon: 'thompson', amount: [20, 40] }, medkit: 0.15 },
-  pistol: { money: [5, 20], ammo: { chance: 0.6, weapon: 'silenced', amount: [6, 8] }, medkit: 0.12 },
-  knife: { money: [8, 25], ammo: { chance: 0.45, weapon: 'shotgun', amount: [3, 5] }, medkit: 0.12 },
+  tommy: { money: [12, 30], ammo: { chance: 0.75, weapon: 'thompson', amount: [20, 40] }, medkit: 0.07, syringe: 0.2 },
+  pistol: { money: [5, 20], ammo: { chance: 0.6, weapon: 'silenced', amount: [6, 8] }, medkit: 0.05, syringe: 0.16 },
+  knife: { money: [8, 25], ammo: { chance: 0.45, weapon: 'shotgun', amount: [3, 5] }, medkit: 0.05, syringe: 0.16 },
 };
 
-/** Health a medkit gives back (VESPER: 40). */
-export const MEDKIT_HEAL = 40;
+/**
+ * The two things that heal him (spec 0046; he no longer mends by himself): a syringe is quick and small, a medkit slow
+ * and big. `seconds` to use it (he can walk, not run, shoot or dive), `share` of his full health given back at the end.
+ */
+export type HealKind = 'syringe' | 'medkit';
+export const HEALS: Readonly<Record<HealKind, { seconds: number; share: number; name: string }>> = {
+  syringe: { seconds: 2, share: 0.2, name: 'SYRINGE' },
+  medkit: { seconds: 5.5, share: 0.45, name: 'MEDKIT' },
+};
 /** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
 export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
 /**
@@ -67,6 +75,7 @@ export function rollLoot(
     const n = between(t.ammo.amount, rand);
     items.push({ kind: 'ammo', amount: opts.takedown ? Math.round(n * TAKEDOWN_ROUNDS) : n, weapon: t.ammo.weapon });
   }
+  if (rand() < t.syringe) items.push({ kind: 'syringe', amount: 1 });
   if (rand() < t.medkit) items.push({ kind: 'medkit', amount: 1 });
   return items;
 }
@@ -80,6 +89,8 @@ export function lootLabel(it: LootItem): string {
       return `${it.amount} ${it.weapon === 'shotgun' ? 'SHELLS' : 'ROUNDS'}  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
     case 'medkit':
       return it.amount === 1 ? 'MEDKIT' : `${it.amount} MEDKITS`;
+    case 'syringe':
+      return it.amount === 1 ? 'SYRINGE' : `${it.amount} SYRINGES`;
     case 'clue':
       return it.name ?? 'SOMETHING';
     case 'gun':
@@ -98,14 +109,15 @@ const AMMO_NAMES: Record<WeaponId, string> = {
 
 /** Icon on the loot list: VESPER's painted ones in public/ui/loot/. */
 export function lootIcon(it: LootItem): string {
-  const name = it.kind === 'clue' ? (it.id === 'matchbook' ? 'matchbook' : 'note') : it.kind === 'gun' ? 'ammo' : it.kind;
+  const name = it.kind === 'clue' ? (it.id === 'matchbook' ? 'matchbook' : 'note') : it.kind === 'gun' ? 'ammo' : it.kind === 'syringe' ? 'medkit' : it.kind;
   return `/ui/loot/loot_${name}.png`;
 }
 
-/** What Thomas carries besides his guns: cash and medkits. */
+/** What Thomas carries besides his guns: cash, syringes and medkits. */
 export class Inventory {
   money = 0;
   medkits = 0;
+  syringes = 0;
   /** Rocks to throw (picked up from the piles, at most ROCK.max). */
   rocks = 0;
   /** Brass knuckles from Morelli's (spec 0023). */
@@ -114,15 +126,21 @@ export class Inventory {
   reset(): void {
     this.money = 0;
     this.medkits = 0;
+    this.syringes = 0;
     this.rocks = 0;
     this.knuckles = false;
   }
 
-  /** Uses a medkit if he has one and is hurt; returns the health to give back, or 0. */
-  useMedkit(health: number, maxHealth: number): number {
-    if (this.medkits <= 0 || health >= maxHealth) return 0;
-    this.medkits--;
-    return Math.min(MEDKIT_HEAL, maxHealth - health);
+  count(kind: HealKind): number {
+    return kind === 'syringe' ? this.syringes : this.medkits;
+  }
+
+  /** Takes one out to use, if he has one and is hurt. */
+  take(kind: HealKind, health: number, maxHealth: number): boolean {
+    if (this.count(kind) <= 0 || health >= maxHealth) return false;
+    if (kind === 'syringe') this.syringes--;
+    else this.medkits--;
+    return true;
   }
 }
 

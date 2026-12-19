@@ -911,14 +911,12 @@ export class Chapter2 implements Chapter {
 
   private guardShoots(g: Guard, from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void {
     const fx = this.host.effects;
-    fx.tracer(from, to, 0xffe2a0);
+    this.host.incoming(from, to, hit); // the tracer, and where a miss lands (spec 0044)
     fx.muzzleFlash(from, 0.8);
-    if (!hit) fx.spark(to);
-    else fx.blood(to, this.tmp.subVectors(to, from).normalize(), null, 0.6);
+    if (hit) fx.blood(to, this.tmp.subVectors(to, from).normalize(), null, 0.6);
     const d = from.distanceTo(this.host.camera.position);
     const s = this.host.sounds;
     s.playAt(pick(g.spec.gun === 'tommy' ? SFX.tommy : SFX.gunshot), from.x, from.z, Math.min(0.85, 0.5 + 12 / (d + 12)), 110, 0.06);
     if (hit) s.play(pick(SFX.flesh), 0.45, 0, 0.08);
-    else s.playAt(pick(Math.random() < 0.3 ? SFX.hitMetal : SFX.impact), to.x, to.z, 0.35, 30);
   }
 }

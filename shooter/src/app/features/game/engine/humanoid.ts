@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { FloorProbe } from './foot-ik';
 import type { Grip } from './weapon';
 
 /** What the body is doing, for skeletal animation (see thomas-model.ts, thug-model.ts). */
@@ -11,6 +12,8 @@ export type MotionState =
   /** Sidesteps (spec 0030): walking to his left or right without turning. */
   | 'strafe_l'
   | 'strafe_r'
+  /** Stepping backwards without turning (the thugs, 2026-12-19). */
+  | 'walk_back'
   /** Crouched sidesteps (spec 0031). */
   | 'crouch_strafe_l'
   | 'crouch_strafe_r'
@@ -20,6 +23,11 @@ export type MotionState =
   | 'dive_back'
   | 'dive_left'
   | 'dive_right'
+  /** Getting up after each of those (2026-12-19). */
+  | 'getup'
+  | 'getup_back'
+  | 'getup_left'
+  | 'getup_right'
   /** On a ladder (the fire escape's): the clip plays at his climbing speed, backwards going down. */
   | 'climb'
   /** Getting up off the edge of the bed (spec 0037): played once, the opening. */
@@ -35,6 +43,17 @@ export interface Motion {
   state: MotionState;
   /** Ground speed in m/s; negative when moving backwards (plays the gait in reverse). */
   speed: number;
+  /**
+   * His velocity against where his body faces (m/s): with it a thug's gaits are blended by direction (a diagonal is part
+   * walk, part sidestep) instead of switched between (thug-model.ts).
+   */
+  move?: { ahead: number; right: number };
+  /** Seconds to blend into this state's clip, when not the usual (the dive's quick crouch). */
+  fade?: number;
+  /** Where in the clip he is (s), when the game says so itself instead of letting it play (the dive, 2026-12-19). */
+  clipTime?: number;
+  /** Where he aims (a unit vector, world): in a dive his chest, arms and gun turn to it whatever his body is doing. */
+  aim?: THREE.Vector3;
   /** Playback rate of a clip played once (a quicker takedown); 1 if unset. */
   rate?: number;
 }
@@ -67,16 +86,38 @@ export interface Humanoid {
   animate?: (dt: number, motion: Motion) => void;
   /** The clip the skeletal animation is playing (for debugging and tests). */
   clipName?: () => string;
+  /** How long a clip is (s), if the model has it. */
+  clipSeconds?: (clip: string) => number | undefined;
+  /**
+   * Where a clip has carried him `t` seconds in, over the ground: metres to his right (x) and ahead (y) of where he
+   * started it. The clip itself stays over the root; whoever plays it moves him. False if the clip has none.
+   */
+  rootMotion?: (clip: string, t: number, out: THREE.Vector2) => boolean;
   /** Plays the firing recoil on top of whatever the body is doing; `weapon` (its id) picks the gun's own, if any. */
   recoil?: (weapon?: string) => void;
   /** Plays the attack (a punch, or the weapon's recoil) on top of whatever the body is doing (thugs). */
   attack?: () => void;
   /** Plays a flinch from being hit on top of whatever the body is doing (thugs). */
   flinch?: () => void;
+  /** Hit at `point` by something going `dir` (world): that part of him is thrown by it and springs back (hit-react.ts). */
+  struck?: (point: THREE.Vector3, dir: THREE.Vector3, force: number) => void;
+  /** The floor under a foot, when the game can tell (physics): the thugs' feet follow it (foot-ik.ts). */
+  floorAt?: FloorProbe;
+  /** The skinned figure itself (thugs), and letting go of it: no clip plays on it again (a ragdoll has it, ragdoll.ts). */
+  figure?: THREE.Object3D;
+  goLimp?: () => void;
   /** Dead to a takedown (thugs, spec 0040): his death is this clip instead, after `wait` seconds standing. */
   fall?: (clip: string, wait: number, rate?: number) => void;
   /** A gunman's gun out (in his hands) or put away, arms hanging (spec 0024). */
   setArmed?: (armed: boolean) => void;
+  /** The gun in his hand, if the model has one to show (thugs): what a disarm shot aims at, and takes. */
+  gun?: THREE.Object3D;
+  /** His gun is gone for good (shot out of his hand): never shown again. */
+  dropGun?: () => void;
+  /** He has it back in his hand (picked up off the ground). */
+  takeGun?: () => void;
+  /** A gunman with his gun up on his man (2026-12-19): his arms hold the aim while his legs walk, sidestep or back off. */
+  setAiming?: (aiming: boolean) => void;
   dispose(): void;
 }
 
@@ -116,6 +157,7 @@ export function buildHumanoid({ color, height, visorColor = 0x222831, withGun = 
   torso.position.y = 1.15 * s;
   const head = mesh(new THREE.SphereGeometry(0.22 * s, 14, 10), bodyMat);
   head.position.y = 1.62 * s;
+  head.userData['head'] = true; // a bullet here is a headshot
   const visor = mesh(new THREE.BoxGeometry(0.3 * s, 0.09 * s, 0.1 * s), visorMat, false);
   visor.position.set(0, 1.64 * s, -0.19 * s);
   body.add(torso, head, visor);

@@ -86,8 +86,8 @@ describe('attachThugModel', () => {
     attachThugModel(h, library().pick('grunt') as NonNullable<ReturnType<ThugLibrary['pick']>>);
     h.animate?.(0.25, { state: 'run', speed: 3 }); // stride 3 m per 1 s cycle: 1x
     expect(hipsOf(h.root).position.x).toBeCloseTo(0.25, 3);
-    h.animate?.(0.1, { state: 'run', speed: 6 });
-    expect(hipsOf(h.root).position.x).toBeCloseTo(0.45, 3);
+    h.animate?.(0.1, { state: 'run', speed: 4.5 }); // 1.5x (the rate is kept under 1.7x)
+    expect(hipsOf(h.root).position.x).toBeCloseTo(0.4, 3);
     h.dispose();
   });
 

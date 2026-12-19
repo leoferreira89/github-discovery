@@ -201,12 +201,36 @@ def onto_rig(arm, act, label):
     print(f"REST {label}: another upload, {len(fixes)} bones turned onto our rig (most {math.degrees(worst):.0f} deg)")
 
 
+# Clips borrowed from Thomas's upload (2026-12-19: the thugs' sidesteps and back step). Another man's legs: his hips
+# keys are scaled to ours, so the feet stay on the ground.
+BORROWED = ("strafe_l", "strafe_r", "walk_back")
+
+
+def leg_of(a):
+    return (a.data.bones[HIPS].head_local - a.data.bones[B("LeftFoot")].head_local).length
+
+
+def hips_to_our_legs(arm, act, label):
+    k = leg_of(rig) / leg_of(arm)
+    if abs(k - 1) < 0.01:
+        return
+    for fc in hips_fc(act).values():
+        for kp in fc.keyframe_points:
+            kp.co.y *= k
+            kp.handle_left.y *= k
+            kp.handle_right.y *= k
+        fc.update()
+    print(f"LEGS {label}: hips keys x{k:.3f} (his legs to ours)")
+
+
 for name in names:
     arm, new = import_fbx(os.path.join(SRC, name + ".fbx"))
     act = arm.animation_data.action
     act.use_fake_user = True
     act.name = name
     onto_rig(arm, act, name)
+    if name in BORROWED:
+        hips_to_our_legs(arm, act, name)
     for o in new["objects"]:
         bpy.data.objects.remove(o, do_unlink=True)
     for c in ("meshes", "materials", "images", "armatures"):

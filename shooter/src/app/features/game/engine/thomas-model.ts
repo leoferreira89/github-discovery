@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { coatSim } from './coat-sim';
+import { turn } from './foot-ik';
 import { Humanoid, Motion, MotionState } from './humanoid';
 import type { Grip } from './weapon';
 
@@ -44,6 +46,22 @@ const PUNCH_OUT = 0.05;
 const PUNCH_RATE = 2;
 /** Seconds to swing the gun to point straight ahead as a dive starts (and back after). */
 const DIVE_GUN_BLEND = 0.15;
+/**
+ * The dive's aim (2026-12-19). His arms come from the standing aim instead of the dive clip (ARMS: the tracks that are
+ * an arm's), and his spine turns his chest toward the crosshair; what the spine can't reach (AIM_REACH), his arms and
+ * his head make up: diving backwards and aiming behind him, he leans back, tips his head back and points over it.
+ */
+const ARMS = /(Shoulder|Arm|Hand)[^.]*\.(quaternion|position|scale)$/;
+const NO_ARMS = ':body';
+/** How far each part goes toward the aim (rad): his spine first, then his arms from the shoulders, and his head. */
+const AIM_REACH = { spine: 1.0, arms: 1.35, head: 0.45 };
+/** The same when the turn is a bend backwards or forwards instead of a twist: a spine bends far less than it twists, and
+ * his arms go up over his head instead. */
+const AIM_BEND = { spine: 0.3, arms: 2.5 };
+/** On his back the bend depends on which way: aiming down past his feet he sits up into it (curl); aiming back over his
+ * head he lies straight (arch), and his arms do it all. */
+const AIM_BACK = { curl: 0.6, arch: 0.04 };
+const AIM_BLEND = 0.12;
 /** Of those, the arm holds: blended in and out by weight. */
 const HOLDS = ['pistol', 'unarmed'];
 
@@ -147,6 +165,96 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     actions.set(clip.name, a);
   }
 
+  // The dives without their arms, and each standing aim's arms alone, to play together (see ARMS).
+  for (const clip of gltf.animations) {
+    if (clip.name.startsWith('dive')) {
+      const body = new THREE.AnimationClip(clip.name + NO_ARMS, clip.duration, clip.tracks.filter((t) => !ARMS.test(t.name)));
+      const a = mixer.clipAction(body);
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+      actions.set(body.name, a);
+    } else if (clip.name === 'idle' || clip.name === 'idle_pistol') {
+      const arms = new THREE.AnimationClip('arms:' + clip.name, clip.duration, clip.tracks.filter((t) => ARMS.test(t.name)));
+      const a = mixer.clipAction(arms);
+      a.setLoop(THREE.LoopRepeat, Infinity);
+      a.setEffectiveWeight(0);
+      actions.set(arms.name, a);
+    }
+  }
+  const spine = ['Spine', 'Spine1', 'Spine2'].map((n) => model.getObjectByName(`mixamorig${n}`)).filter((o): o is THREE.Object3D => !!o);
+  const chest = spine[spine.length - 1] as THREE.Object3D | undefined;
+  // Which way his chest faces, in the chest bone's own frame: from the rest pose, where it faces as his body does.
+  const chestAhead = new THREE.Vector3(0, 0, 1);
+  if (chest) {
+    model.updateWorldMatrix(true, true);
+    // Ahead is across his shoulders, turned a quarter (up x right), whichever way the file has him standing.
+    const l = model.getObjectByName('mixamorigLeftArm');
+    const r = model.getObjectByName('mixamorigRightArm');
+    if (l && r) {
+      const across = r.getWorldPosition(new THREE.Vector3()).sub(l.getWorldPosition(new THREE.Vector3())).setY(0).normalize();
+      chestAhead.crossVectors(new THREE.Vector3(0, 1, 0), across).normalize();
+    }
+    chestAhead.applyQuaternion(chest.getWorldQuaternion(new THREE.Quaternion()).invert());
+  }
+  const shoulders = ['LeftShoulder', 'RightShoulder'].map((n) => model.getObjectByName(`mixamorig${n}`)).filter((o): o is THREE.Object3D => !!o);
+  const head = model.getObjectByName('mixamorigHead');
+  const hips = model.getObjectByName('mixamorigHips');
+  const aimBones = [...spine, ...shoulders, ...(head ? [head] : [])].map((bone) => ({
+    bone,
+    clean: bone.quaternion.clone(),
+    wrote: bone.quaternion.clone(),
+  }));
+  const coat = coatSim(model);
+  let aimWeight = 0;
+  let armsOn: THREE.AnimationAction | undefined;
+  const qChest = new THREE.Quaternion();
+  const qTurn = new THREE.Quaternion();
+  const qNone = new THREE.Quaternion();
+  const qPart = new THREE.Quaternion();
+  const vChest = new THREE.Vector3();
+  const vAcross = new THREE.Vector3();
+  const vTmp = new THREE.Vector3();
+  /** Turns his chest (and so his arms and head) onto `aim`, by `weight`. */
+  const aimChest = (aim: THREE.Vector3, weight: number): void => {
+    if (!chest) return;
+    model.updateWorldMatrix(true, true);
+    /** The turn still wanted from his chest to the aim (into qTurn), and its angle. */
+    const left = (): number => {
+      vChest.copy(chestAhead).applyQuaternion(chest.getWorldQuaternion(qChest));
+      qTurn.setFromUnitVectors(vChest.normalize(), aim);
+      return 2 * Math.acos(Math.min(1, Math.abs(qTurn.w)));
+    };
+    // How much of the turn is a bend (about the line across his shoulders) and not a twist.
+    const whole = left();
+    let bend = 0;
+    if (shoulders.length === 2 && whole > 1e-3) {
+      vAcross.subVectors(shoulders[1].getWorldPosition(vAcross), shoulders[0].getWorldPosition(vTmp)).normalize();
+      const s = Math.sqrt(Math.max(1e-9, 1 - qTurn.w * qTurn.w));
+      bend = Math.abs((qTurn.x * vAcross.x + qTurn.y * vAcross.y + qTurn.z * vAcross.z) / s);
+    }
+    // Lying chest up (the backward dive): how much his spine may bend goes by whether the aim is toward his feet.
+    let bendReach = AIM_BEND.spine;
+    if (vChest.y > 0.5 && hips) {
+      vTmp.subVectors(chest.getWorldPosition(vTmp), hips.getWorldPosition(vAcross)).normalize();
+      const toFeet = THREE.MathUtils.clamp(0.5 - 0.5 * aim.dot(vTmp) * 1.4, 0, 1);
+      const onBack = THREE.MathUtils.clamp((vChest.y - 0.5) / 0.3, 0, 1);
+      bendReach = THREE.MathUtils.lerp(bendReach, THREE.MathUtils.lerp(AIM_BACK.arch, AIM_BACK.curl, toFeet), onBack);
+    }
+    const spineReach = THREE.MathUtils.lerp(AIM_REACH.spine, bendReach, bend);
+    const armsReach = THREE.MathUtils.lerp(AIM_REACH.arms, AIM_BEND.arms, bend);
+    const each = Math.min(whole, spineReach) / spine.length;
+    for (const bone of spine) {
+      const angle = left();
+      if (angle > 1e-3) turn(bone, qPart.slerpQuaternions(qNone, qTurn, Math.min(1, each / angle) * weight));
+    }
+    // What is left: his arms swing to it from the shoulders, and his head goes some of the way.
+    const rest = left();
+    if (rest < 0.02) return;
+    qPart.slerpQuaternions(qNone, qTurn, (Math.min(rest, armsReach) / rest) * weight);
+    for (const s of shoulders) turn(s, qPart);
+    if (head) turn(head, qPart.slerpQuaternions(qNone, qTurn, (Math.min(rest, AIM_REACH.head) / rest) * weight));
+  };
+
   // In the dives the hand turns every which way: the gun is pointed straight ahead (where he faces, which is where he
   // aims) instead of following the hand (spec 0031).
   const mounts = [gunMount, model.getObjectByName('gun_mount_pistol')]
@@ -162,6 +270,25 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     if (typeof raw === 'string') strides = { ...STRIDE, ...(JSON.parse(raw) as Record<string, number>) };
   });
 
+  // Clips that travel (the get-ups): [seconds, metres right, metres ahead] samples, the rig's `motions` extra.
+  let motions: Record<string, number[][]> = {};
+  model.traverse((o) => {
+    const raw: unknown = o.userData['motions'];
+    if (typeof raw === 'string') motions = JSON.parse(raw) as Record<string, number[][]>;
+  });
+  h.clipSeconds = (clip) => actions.get(clip)?.getClip().duration;
+  h.rootMotion = (clip, t, out) => {
+    const s = motions[clip];
+    if (!s?.length) return false;
+    let i = 1;
+    while (i < s.length - 1 && s[i][0] < t) i++;
+    const a = s[i - 1] ?? s[0];
+    const b = s[i] ?? a;
+    const k = b[0] > a[0] ? THREE.MathUtils.clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 1;
+    out.set(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+    return true;
+  };
+
   // The pistol hold and the bare-handed hang, each blended toward its target weight.
   const holds = HOLDS.map((n) => ({ name: n, action: actions.get(n), target: 0 }));
   let current: THREE.AnimationAction | undefined;
@@ -172,6 +299,8 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
   let grip: Grip = 'long';
   /** The clip for a state: its backward version when backing up, then its grip's version, else the plain one. */
   const clipFor = (s: MotionState, back: boolean) => {
+    // A dive with a gun out: the body only, his arms are the aim's.
+    if (s.startsWith('dive')) return grip !== 'none' && actions.has(s + NO_ARMS) ? s + NO_ARMS : s;
     const g = grip === 'none' ? FREE : grip === 'pistol' ? PISTOL : '';
     const bases = back && actions.has(s + BACK) ? [s + BACK] : [s];
     for (const b of bases) if (g && actions.has(b + g)) return b + g;
@@ -184,7 +313,7 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       if (next && next !== current) {
         const strafe = isStrafe(m.state);
         // Sidesteps cut in quickly: a slow blend drags the planted foot along with the body.
-        const fade = m.state.startsWith('dive') || strafe ? 0.08 : FADE;
+        const fade = m.fade ?? (m.state.startsWith('dive') || strafe ? 0.08 : FADE);
         // Walk <-> run <-> crouch walk keep the step phase, so feet don't skip.
         const phase = current && state && GAITS.includes(state) && GAITS.includes(m.state) ? current.time / current.getClip().duration : 0;
         next.reset();
@@ -207,6 +336,18 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       if (isStrafe(m.state)) current.timeScale = Math.min(current.timeScale, STRAFE_MAX_RATE);
     }
     else if (current) current.timeScale = m.rate ?? 1;
+    if (current && m.clipTime !== undefined && (m.state.startsWith('dive') || m.state.startsWith('getup'))) {
+      current.timeScale = 0;
+      current.time = Math.min(m.clipTime, current.getClip().duration);
+    }
+    // The aim's arms over a dive, while there is a gun in them.
+    const armed = m.state.startsWith('dive') && grip !== 'none';
+    const arms = armed ? (actions.get(grip === 'pistol' ? 'arms:idle_pistol' : 'arms:idle') ?? actions.get('arms:idle')) : undefined;
+    if (arms !== armsOn) {
+      armsOn?.fadeOut(AIM_BLEND);
+      arms?.reset().setEffectiveWeight(1).fadeIn(AIM_BLEND).play();
+      armsOn = arms;
+    }
     // On a ladder both hands are on the rungs, and a takedown (spec 0040) needs them both: no arm holds, gun away.
     const climbing = m.state === 'climb' || m.state.startsWith('takedown');
     for (const { o } of mounts) o.visible = !climbing;
@@ -226,7 +367,18 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       } else punching.setEffectiveWeight(Math.max(w, 0) * PUNCH_WEIGHT);
     }
     mixer.update(dt);
-    const diving = m.state.startsWith('dive');
+    const aimed = !!m.aim && armed;
+    aimWeight = aimed ? Math.min(1, aimWeight + dt / AIM_BLEND) : Math.max(0, aimWeight - dt / AIM_BLEND);
+    // The mixer only writes a bone when its clip's value changes: on a held pose (lying there) last frame's turn would
+    // still be on it, and this one would add to it. So each bone goes back to the clip's own value first.
+    for (const k of aimBones) {
+      if (k.bone.quaternion.equals(k.wrote)) k.bone.quaternion.copy(k.clean);
+      else k.clean.copy(k.bone.quaternion);
+    }
+    if (aimWeight > 0 && m.aim) aimChest(m.aim, aimWeight);
+    for (const k of aimBones) k.wrote.copy(k.bone.quaternion);
+    // Bare-handed he keeps the dive's own arms, and the old trick (nothing to point).
+    const diving = m.state.startsWith('dive') && !armed;
     gunAhead = diving ? Math.min(1, gunAhead + dt / DIVE_GUN_BLEND) : Math.max(0, gunAhead - dt / DIVE_GUN_BLEND);
     if (gunAhead > 0) {
       model.updateWorldMatrix(true, true);
@@ -236,6 +388,8 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
         o.quaternion.slerpQuaternions(rest, qParent.invert().multiply(qAhead), gunAhead);
       }
     } else for (const { o, rest } of mounts) o.quaternion.copy(rest);
+    // Last, on the finished pose: the skirt of his coat (coat-sim.ts).
+    coat?.update(dt, h.root.position.y);
   };
   h.clipName = () => clipName;
   h.recoil = (weapon?: string) => (actions.get(SHOT[weapon ?? ''] ?? '') ?? actions.get('shoot'))?.reset().play();

@@ -11,6 +11,7 @@ import {
   GameMode,
   GameSink,
   GameStatus,
+  Pockets,
   HudSnapshot,
   RoomView,
 } from '../engine/game-events';
@@ -41,6 +42,8 @@ export class GameStore implements GameSink {
   /** Incremented per event so the UI can restart CSS animations. */
   readonly hitMarker = signal({ id: 0, kill: false, crit: false });
   readonly damageFlash = signal(0);
+  /** Where the last hit came from (spec 0044): degrees clockwise from straight ahead; null when it can't be told. */
+  readonly damageFrom = signal<{ id: number; deg: number } | null>(null);
   readonly waveBanner = signal({ id: 0, wave: 0 });
   /** Caption of the current opening shot (spec 0007). */
   readonly introCaption = signal({ title: '', subtitle: '' });
@@ -56,6 +59,9 @@ export class GameStore implements GameSink {
   /** The subtitle on screen; `id` restarts its typewriter. */
   readonly subtitle = signal<{ id: number; speaker: string; text: string; seconds: number } | null>(null);
   readonly notice = signal({ id: 0, text: '' });
+  /** What he has just pocketed, newest last; each slip stays a few seconds. */
+  readonly gains = signal<readonly { id: number; text: string; icon: string }[]>([]);
+  private gainId = 0;
   readonly objective = signal({ id: 0, text: '' });
   /** A count under the objective (spec 0043: "CRATES 4/12"), or null. */
   readonly tally = signal<string | null>(null);
@@ -83,6 +89,11 @@ export class GameStore implements GameSink {
   readonly reserve = signal<number | null>(null);
   readonly money = signal(0);
   readonly medkits = signal(0);
+  readonly syringes = signal(0);
+  /** A syringe or a medkit in his hands (spec 0046): the crosshair becomes its ring. */
+  readonly tending = signal<{ name: string; seconds: number } | null>(null, { equal: (a, b) => a?.name === b?.name });
+  /** His pockets, as the case file last opened on them. */
+  readonly pockets = signal<Pockets | null>(null);
   readonly rocks = signal(0);
   readonly loot = signal<LootView | null>(null);
   readonly shop = signal<ShopView | null>(null);
@@ -142,6 +153,8 @@ export class GameStore implements GameSink {
     this.reserve.set(s.reserve);
     this.money.set(s.money);
     this.medkits.set(s.medkits);
+    this.syringes.set(s.syringes ?? 0);
+    this.tending.set(s.tending ?? null);
     this.rocks.set(s.rocks ?? 0);
   }
 
@@ -152,6 +165,7 @@ export class GameStore implements GameSink {
         break;
       case 'damaged':
         this.damageFlash.update((n) => n + 1);
+        this.damageFrom.update((d) => (e.bearing === undefined ? null : { id: (d?.id ?? 0) + 1, deg: Math.round((e.bearing * 180) / Math.PI) }));
         break;
       case 'intro':
         this.introCaption.set({ title: e.title, subtitle: e.subtitle });
@@ -171,6 +185,12 @@ export class GameStore implements GameSink {
         }, e.seconds * 1000);
         break;
       }
+      case 'gain': {
+        const id = ++this.gainId;
+        this.gains.update((g) => [...g.slice(-3), { id, text: e.text, icon: e.icon }]);
+        setTimeout(() => this.gains.update((g) => g.filter((x) => x.id !== id)), 3600);
+        break;
+      }
       case 'note':
         this.notice.update((n) => ({ id: n.id + 1, text: e.text }));
         break;
@@ -183,6 +203,9 @@ export class GameStore implements GameSink {
       case 'modal':
         this.clue.set(e.clue);
         this.room.set(e.room);
+        break;
+      case 'pockets':
+        this.pockets.set(e.pockets);
         break;
       case 'case-notes':
         this.caseNotes.set(e.notes);

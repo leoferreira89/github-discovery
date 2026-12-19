@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { footIk } from './foot-ik';
+import { hitReact } from './hit-react';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
@@ -31,6 +33,10 @@ const OVERLAYS = ['punch', 'shoot', 'hit', 'relaxed'];
 const LOWER_BODY = /^mixamorig\w*?(Hips|UpLeg|Leg|Foot|ToeBase|Toe_End)\./;
 /** Seconds to draw the gun, or put it away. */
 const DRAW_TIME = 0.35;
+/** Travelling loops: each has a `legs:` twin (hips and legs only) for a gunman who keeps his aim while he moves. */
+const GAITS = ['walk', 'run', 'strafe_l', 'strafe_r', 'walk_back'];
+/** The gait plays between these rates of its clip: past them his feet slide a little rather than blur or crawl. */
+const GAIT_RATE = { min: 0.55, max: 1.7 } as const;
 const FADE = 0.2;
 
 export interface Prepared {
@@ -103,6 +109,16 @@ function prepare(gltf: GLTF): Prepared {
       clips.set(clip.name, delta);
     } else {
       clips.set(clip.name, clip);
+    }
+  }
+  // A gunman (he has a `shoot`) aiming on the move: his legs from the gait, everything above the hips from the idle,
+  // which is his aiming stance. Without this the walk and the run carry the gun across his chest, pointing left.
+  const idle = clips.get('idle');
+  if (idle && clips.has('shoot')) {
+    clips.set('aim', new THREE.AnimationClip('aim', idle.duration, idle.tracks.filter((t) => !LOWER_BODY.test(t.name))));
+    for (const g of GAITS) {
+      const c = clips.get(g);
+      if (c) clips.set(`legs:${g}`, new THREE.AnimationClip(`legs:${g}`, c.duration, c.tracks.filter((t) => LOWER_BODY.test(t.name))));
     }
   }
   let stride = { ...DEFAULT_STRIDE };
@@ -186,6 +202,16 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   relaxed?.setEffectiveWeight(0).play();
   const calmClips = thug.clips.has('idle_relaxed');
   const gun = model.getObjectByName('gun');
+  h.gun = gun;
+  let gunGone = false;
+  h.dropGun = () => {
+    gunGone = true;
+    if (gun) gun.visible = false;
+  };
+  h.takeGun = () => {
+    gunGone = false;
+    if (gun) gun.visible = true;
+  };
   let relaxedTarget = 0;
   let calm = false;
   let calmFor = 0;
@@ -193,13 +219,13 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     ? (armed: boolean) => {
         relaxedTarget = armed ? 0 : 1;
         // Out of sight as soon as he puts it away; back in his hand as he starts to draw.
-        if (gun && armed) gun.visible = true;
+        if (gun && armed && !gunGone) gun.visible = true;
       }
     : calmClips
       ? (armed: boolean) => {
           calm = !armed;
           calmFor = 0;
-          if (gun && armed) gun.visible = true;
+          if (gun && armed && !gunGone) gun.visible = true;
         }
       : undefined;
 
@@ -218,13 +244,112 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     });
   };
 
+  // Gun up on his man: the aim holds his arms, chest and head; the gait under it is its legs-only twin.
+  const aim = action('aim');
+  aim?.setEffectiveWeight(0).play();
+  let aiming = false;
+  let playingAim = false;
+  if (aim) h.setAiming = (on: boolean) => (aiming = on);
+
+  const plant = footIk(model);
+  const react = hitReact(model);
+  h.struck = (point, dir, force) => react?.strike(point, dir, force);
+  let limp = false;
+  h.figure = model;
+  h.goLimp = () => {
+    limp = true;
+    mixer.stopAllAction();
+    // He may land outside the sphere he's culled by.
+    model.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+    });
+  };
+
   let current: THREE.AnimationAction | undefined;
+  // The gaits as one blend (2026-12-19): each clip weighted by how much of his movement is its direction, all on one
+  // stride phase so the feet fall together. `locoFade` brings the whole blend in and out against the other states.
+  const canBlend = GAITS.every((g) => thug.clips.has(g));
+  const loco = new Map<string, { action: THREE.AnimationAction; weight: number; on: boolean }>();
+  const locoTargets: Record<string, number> = { walk: 1, run: 0, strafe_l: 0, strafe_r: 0, walk_back: 0 };
+  let locoFade = 0;
+  let locoPhase = 0;
+  let locoLegs = false;
+  let inLoco = false;
+  const locoAction = (key: string) => {
+    let l = loco.get(key);
+    if (!l) {
+      const a = action(key);
+      if (!a) return undefined;
+      a.timeScale = 0; // its time is set from the shared phase
+      l = { action: a, weight: 0, on: false };
+      loco.set(key, l);
+    }
+    return l;
+  };
+  const blendGaits = (dt: number, blending: boolean, m: Motion, legsOnly: boolean): void => {
+    const step = dt / FADE;
+    locoFade = blending ? Math.min(1, locoFade + step) : Math.max(0, locoFade - step);
+    if (blending && m.move) {
+      const { ahead, right } = m.move;
+      const l = Math.hypot(ahead, right) || 1;
+      const f = Math.max(0, ahead / l);
+      const b = Math.max(0, -ahead / l);
+      const r = Math.max(0, right / l);
+      const lf = Math.max(0, -right / l);
+      const sum = f + b + r + lf || 1;
+      const running = THREE.MathUtils.smoothstep(Math.abs(m.speed), RUN_FROM - 0.4, RUN_FROM + 0.4);
+      locoTargets['walk'] = (f / sum) * (1 - running);
+      locoTargets['run'] = (f / sum) * running;
+      locoTargets['walk_back'] = b / sum;
+      locoTargets['strafe_r'] = r / sum;
+      locoTargets['strafe_l'] = lf / sum;
+      locoLegs = legsOnly && thug.clips.has('legs:walk');
+    }
+    if (locoFade <= 0 && !blending) {
+      for (const l of loco.values()) {
+        if (l.on) l.action.stop();
+        l.on = false;
+        l.weight = 0;
+      }
+      return;
+    }
+    const k = 1 - Math.exp(-9 * dt);
+    let cycles = 0;
+    for (const g of GAITS) {
+      for (const legs of [false, true]) {
+        if (legs && !thug.clips.has('legs:walk')) continue;
+        const want = legs === locoLegs ? locoTargets[g] : 0;
+        if (want <= 0 && !loco.has((legs ? 'legs:' : '') + g)) continue;
+        const l = locoAction((legs ? 'legs:' : '') + g);
+        if (!l) continue;
+        l.weight += (want - l.weight) * k;
+        const w = l.weight * locoFade;
+        const dur = l.action.getClip().duration;
+        if (w > 0.002) {
+          if (!l.on) l.action.reset().play();
+          l.on = true;
+          l.action.timeScale = 0;
+          l.action.setEffectiveWeight(w);
+          l.action.time = locoPhase * dur;
+          cycles += (l.weight * THREE.MathUtils.clamp(Math.abs(m.speed) / (strideOf(g) / dur), GAIT_RATE.min, GAIT_RATE.max)) / dur;
+        } else if (l.on) {
+          l.action.stop();
+          l.on = false;
+        }
+      }
+    }
+    if (blending) locoPhase = (locoPhase + cycles * dt) % 1;
+  };
   /** Time the mixer skipped while far off or out of view (spec 0035 #4): run on the next frame it animates. */
   let pending = 0;
   let state: MotionState | undefined;
   let playingCalm = false;
-  const strideOf = (clip: string, s: 'walk' | 'run') => thug.strides[clip] ?? thug.stride[s];
+  const strideOf = (clip: string): number => {
+    const name = clip.replace('legs:', '');
+    return thug.strides[name] ?? thug.stride[name === 'run' ? 'run' : 'walk'];
+  };
   h.animate = (dt: number, motion: Motion) => {
+    if (limp) return;
     let m = motion;
     if (m.state === 'death' && fallClip) {
       fallWait -= dt;
@@ -239,29 +364,54 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       calmFor += dt;
       if (gun && calmFor > DRAW_TIME / 2) gun.visible = false;
     }
-    if (m.state !== state || calm !== playingCalm) {
+    // A sidestep or a back step this build doesn't have (an older file): the plain walk or run.
+    if (GAITS.includes(m.state) && !thug.clips.has(m.state)) m = { ...m, state: m.speed > RUN_FROM ? 'run' : 'walk' };
+    const aimNow = aiming && !calm && m.state !== 'death' && !fallClip;
+    if (aim && aimNow !== playingAim) {
+      if (aimNow) aim.reset().setEffectiveWeight(1).fadeIn(FADE).play();
+      else aim.fadeOut(FADE);
+    }
+    const blending = canBlend && !!m.move && !calm && GAITS.includes(m.state);
+    if (blending !== inLoco) {
+      inLoco = blending;
+      if (blending) {
+        current?.fadeOut(FADE);
+        current = undefined;
+        state = undefined;
+      }
+    }
+    blendGaits(dt, blending, m, aimNow);
+    if (blending) playingAim = aimNow;
+    else if (m.state !== state || calm !== playingCalm || aimNow !== playingAim) {
       const relaxedClip = calm && m.state !== 'death' ? baseAction(`${m.state}_relaxed` as MotionState) : undefined;
-      const next = relaxedClip ?? baseAction(m.state) ?? baseAction('idle');
+      const legs = aimNow ? baseAction(`legs:${m.state}`) : undefined;
+      const next = relaxedClip ?? legs ?? baseAction(m.state) ?? baseAction('idle');
       if (next && next !== current) {
-        const gaits: MotionState[] = ['walk', 'run'];
+        const gaits = GAITS as string[];
         const phase = current && state && gaits.includes(state) && gaits.includes(m.state) ? current.time / current.getClip().duration : 0;
         next.reset();
         next.time = phase * next.getClip().duration;
-        next.fadeIn(m.state !== state ? FADE : DRAW_TIME).play();
+        next.setEffectiveWeight(1).fadeIn(m.state !== state ? FADE : DRAW_TIME).play();
         current?.fadeOut(m.state !== state ? FADE : DRAW_TIME);
         current = next;
       }
       state = m.state;
       playingCalm = calm;
+      playingAim = aimNow;
     }
-    if (current && (m.state === 'walk' || m.state === 'run')) {
-      current.timeScale = m.speed / (strideOf(current.getClip().name, m.state) / current.getClip().duration);
+    if (blending) {
+      // (the blend keeps its own time)
+    } else if (current && GAITS.includes(m.state)) {
+      const rate = Math.abs(m.speed) / (strideOf(current.getClip().name) / current.getClip().duration);
+      current.timeScale = THREE.MathUtils.clamp(rate, GAIT_RATE.min, GAIT_RATE.max);
     } else if (current) {
       current.timeScale = m.rate ?? 1;
     }
     pending += dt;
     if (!characterView.animates(model, model.id) && motion.state !== 'death') return;
     mixer.update(pending);
+    if (plant && h.floorAt && motion.state !== 'death') plant(pending, h.root.position.y, h.floorAt);
+    if (motion.state !== 'death') react?.update(pending);
     pending = 0;
   };
   h.attack = overlay(thug.clips.has('punch') ? 'punch' : 'shoot');

@@ -16,6 +16,7 @@ function fakePlayer(x: number, z: number) {
     moving: false,
     diving: null,
     chest: (v: THREE.Vector3) => v.set(position.x, 1.3, position.z),
+    head: (v: THREE.Vector3) => v.set(position.x, 1.65, position.z),
   };
 }
 
@@ -35,7 +36,7 @@ function setup(boxes: Aabb[] = [], player = fakePlayer(-300, 0)) {
     removeEnemy: vi.fn(),
     spotted: vi.fn(),
     peaceBroken: vi.fn(),
-    litAt: () => true,
+    litAt: (): boolean => true,
   } satisfies GuardHost;
   const sys = new GuardSystem(host);
   let n = 0;
@@ -243,5 +244,72 @@ describe('GuardSystem: takedowns', () => {
     g.setState('search');
     g.enemy.facing = SOUTH; // now he faces Thomas
     expect(sys.canTakedown()).toBe(false);
+  });
+});
+
+describe('GuardSystem: sight and cover (spec 0045)', () => {
+  /** A crate `top` metres high across the line between a guard at x=10 and Thomas at x=0. */
+  const crate = (top: number): Aabb => ({ minX: 4, maxX: 5, minZ: -2, maxZ: 2, minY: 0, maxY: top });
+  const WEST = Math.PI / 2;
+
+  it('his head showing over a crate is seen; all of him behind it is not', () => {
+    const low = setup([crate(1.5)], fakePlayer(0, 0)); // chest (1.3) hidden, head (1.65) over the top
+    const a = low.spawn(10, 0, WEST);
+    run(low.sys, 0.2);
+    expect(a.state).not.toBe('post'); // he has seen him
+    expect(a.headOnly).toBe(true);
+
+    const high = setup([crate(2.2)], fakePlayer(0, 0));
+    const b = high.spawn(10, 0, WEST);
+    run(high.sys, 0.2);
+    expect(b.state).toBe('post');
+  });
+
+  it('one shot from behind cover turns his head and no more; he does not know the spot', () => {
+    const { sys, spawn, player } = setup([crate(3)], fakePlayer(0, 0));
+    const g = spawn(30, 0, NORTH);
+    sys.onPlayerShot(false);
+    expect(g.state).toBe('search');
+    expect(g.listening).toBe(true);
+    run(sys, 2);
+    expect(g.enemy.position.x).toBeCloseTo(30); // he stood and looked
+    expect(Math.hypot(g.lastSeen.x - player.position.x, g.lastSeen.z - player.position.z)).toBeLessThanOrEqual(10);
+    run(sys, 4);
+    expect(g.state).not.toBe('search'); // nothing more: back to his post
+  });
+
+  it('a second shot brings him over, to about where it came from', () => {
+    const { sys, spawn } = setup([crate(3)], fakePlayer(0, 0));
+    const g = spawn(30, 0, NORTH);
+    sys.onPlayerShot(false);
+    run(sys, 1);
+    sys.onPlayerShot(false);
+    expect(g.listening).toBe(false);
+    run(sys, 2);
+    expect(g.enemy.position.x).toBeLessThan(29);
+  });
+
+  it('shot from hiding, he hunts but has not seen who fired', () => {
+    const { sys, spawn, host } = setup([crate(3)], fakePlayer(0, 0));
+    const g = spawn(30, 0, NORTH);
+    g.enemy.hit(1);
+    sys.onGuardHit(g.enemy, false);
+    expect(g.state).toBe('alert');
+    expect(host.spotted).not.toHaveBeenCalled();
+  });
+
+  it('on the street in the dark they carry no flashlight and still see, only less far', () => {
+    const near = setup([], fakePlayer(0, 0));
+    near.host.litAt = () => false;
+    const a = near.spawn(10, 0, WEST);
+    run(near.sys, 0.5);
+    expect(a.torch).toBe(false);
+    expect(a.state).not.toBe('post');
+
+    const far = setup([], fakePlayer(0, 0));
+    far.host.litAt = () => false;
+    const b = far.spawn(20, 0, WEST); // inside 24 m, outside 24 x 0.6
+    run(far.sys, 0.5);
+    expect(b.state).toBe('post');
   });
 });

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Aabb } from './collision';
 import { CONFIG } from './config';
 import { PropKind, SIDEWALK_SLABS } from './map/layout';
+import { Blow, CHARACTER_GROUPS, Ragdoll } from './ragdoll';
 
 /** Collision shape and mass of each loose prop (origin at its base). */
 export const PROP_BODIES: Partial<Record<PropKind, { shape: 'cyl'; r: number; h: number; mass: number } | { shape: 'box'; hx: number; hy: number; hz: number; mass: number }>> = {
@@ -10,6 +11,10 @@ export const PROP_BODIES: Partial<Record<PropKind, { shape: 'cyl'; r: number; h:
   drum: { shape: 'cyl', r: 0.31, h: 0.92, mass: 20 },
   crate: { shape: 'box', hx: 0.4, hy: 0.4, hz: 0.4, mass: 10 },
 };
+
+/** Straight down, for floorUnder; and the groups that see only the scenery (not capsules, not the limp dead). */
+let floorRay: RAPIER.Ray | null = null;
+const SCENERY_ONLY = (0xffff << 16) | 0x0001;
 
 /** Result of moving a character: its new feet position and whether it stands on something. */
 export interface CharacterMove {
@@ -51,12 +56,12 @@ export class Character {
       this.world.propagateModifiedBodyPositionsToColliders();
     }
     const flags = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
-    this.controller.computeColliderMovement(this.collider, delta, flags);
+    this.controller.computeColliderMovement(this.collider, delta, flags, CHARACTER_GROUPS);
     let m = this.controller.computedMovement();
     // Still refused with nothing in the way: try once more without the downward part (snap-to-ground keeps him down).
     const want = Math.hypot(delta.x, delta.z);
     if (want > 1e-4 && delta.y < 0 && Math.hypot(m.x, m.z) < want * 0.05) {
-      this.controller.computeColliderMovement(this.collider, { x: delta.x, y: 0, z: delta.z }, flags);
+      this.controller.computeColliderMovement(this.collider, { x: delta.x, y: 0, z: delta.z }, flags, CHARACTER_GROUPS);
       m = this.controller.computedMovement();
     }
     const t = this.collider.translation();
@@ -70,6 +75,14 @@ export class Character {
     this.out.z = z;
     this.out.grounded = this.controller.computedGrounded();
     return this.out;
+  }
+
+  /** The scenery's top under (x, z), from 0.45 m above `y` to as far below (foot-ik.ts); null if there's none. */
+  floorUnder(x: number, y: number, z: number): number | null {
+    const ray = (floorRay ??= new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }));
+    ray.origin = { x, y: y + 0.45, z };
+    const toi = this.world.castRay(ray, 0.9, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SCENERY_ONLY);
+    return toi ? y + 0.45 - toi.timeOfImpact : null;
   }
 
   /** Jumps straight to a feet position (spawn, reset). */
@@ -98,6 +111,7 @@ interface Loose {
 export class Physics {
   private readonly loose: Loose[] = [];
   private readonly byRoot = new Map<THREE.Object3D, Loose>();
+  private ragdolls: Ragdoll[] = [];
 
   private constructor(readonly world: RAPIER.World) {}
 
@@ -158,8 +172,15 @@ export class Physics {
     const half = Math.max(0.05, height / 2 - radius);
     const lift = half + radius;
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + lift, z));
-    const collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(half, radius), body);
+    const collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(half, radius).setCollisionGroups(CHARACTER_GROUPS), body);
     return new Character(this.world, body, collider, lift);
+  }
+
+  /** A dead man's skinned model goes limp where he stands (ragdoll.ts); null if its skeleton isn't a Mixamo one. */
+  ragdoll(model: THREE.Object3D, velocity: { x: number; z: number }, blow?: Blow): Ragdoll | null {
+    const doll = Ragdoll.create(this.world, model, velocity, blow);
+    if (doll) this.ragdolls.push(doll);
+    return doll;
   }
 
   /** Bullet hit on a loose prop: an impulse at the hit point, along the shot. */
@@ -189,12 +210,15 @@ export class Physics {
       root.position.set(t.x, t.y, t.z);
       root.quaternion.set(r.x, r.y, r.z, r.w);
     }
+    if (this.ragdolls.length) this.ragdolls = this.ragdolls.filter((d) => d.sync(dt));
   }
 
   dispose(): void {
     for (const { root } of this.loose) root.traverse((o) => delete o.userData['prop']);
     this.loose.length = 0;
     this.byRoot.clear();
+    for (const d of this.ragdolls) d.dispose();
+    this.ragdolls = [];
     this.world.free();
   }
 }

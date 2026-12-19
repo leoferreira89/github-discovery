@@ -1,114 +1,225 @@
-import { afterNextRender, Component, computed, ElementRef, inject, output } from '@angular/core';
-import { ATTRIBUTE_INFO, ATTRIBUTES, Attribute, Progression, Skill, SKILL_INFO, SKILL_MAX_RANK, SKILLS } from '../engine/progression';
+import {
+  afterNextRender,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  output,
+  signal,
+} from '@angular/core';
+import { bindings, codeLabel } from '../engine/bindings';
+import { HEALS } from '../engine/loot';
+import {
+  ATTRIBUTE_INFO,
+  ATTRIBUTES,
+  Attribute,
+  Progression,
+  Skill,
+  SKILL_INFO,
+  SKILL_MAX_RANK,
+  SKILLS,
+} from '../engine/progression';
 import { GameStore } from '../state/game-store';
 
 /**
  * Thomas Pierce's case file, open on the desk (VESPER's character sheet, spec 0013). The left page holds his stats:
  * photo, level, XP, the attributes to spend points on, and what they add up to. The right page holds his skills.
  * Typed in a typewriter face, headings stamped in red, over VESPER's painting of the folder.
+ * Turn the page (the corner button, or the arrow keys) for what he has on him (spec 0046): his pockets on the left,
+ * his guns and the evidence so far on the right.
  */
 @Component({
   selector: 'app-case-file',
+  host: { '(document:keydown)': 'onKey($event)' },
   template: `
     @if (store.progress(); as p) {
       <div class="desk" role="dialog" aria-modal="true" aria-labelledby="cf-name">
         <img class="photo" [src]="photo()" alt="Thomas Pierce's ID photo" />
 
-        <section class="page left" aria-label="Stats">
-          <h2 class="stamp">Stats</h2>
-          <p id="cf-name" class="name">Thomas Pierce</p>
-          <p class="sub">Private investigator</p>
-          <dl class="facts">
-            <dt>Level</dt>
-            <dd>{{ p.level }}</dd>
-            <dt>XP</dt>
-            <dd>
-              {{ p.xp }} / {{ p.xpNext }}
-              <span class="xpbar" aria-hidden="true"><span [style.width.%]="(p.xp / p.xpNext) * 100"></span></span>
-            </dd>
-            <dt>Points</dt>
-            <dd [class.red]="p.statPoints > 0">
-              {{ p.statPoints }}
-              @if (p.statPoints > 0) {
-                <small>to spend</small>
+        @if (page() === 0) {
+          <section class="page left turn" aria-label="Stats">
+            <h2 class="stamp">Stats</h2>
+            <p id="cf-name" class="name">Thomas Pierce</p>
+            <p class="sub">Private investigator</p>
+            <dl class="facts">
+              <dt>Level</dt>
+              <dd>{{ p.level }}</dd>
+              <dt>XP</dt>
+              <dd>
+                {{ p.xp }} / {{ p.xpNext }}
+                <span class="xpbar" aria-hidden="true"
+                  ><span [style.width.%]="(p.xp / p.xpNext) * 100"></span
+                ></span>
+              </dd>
+              <dt>Points</dt>
+              <dd [class.red]="p.statPoints > 0">
+                {{ p.statPoints }}
+                @if (p.statPoints > 0) {
+                  <small>to spend</small>
+                }
+              </dd>
+            </dl>
+
+            <h3 class="heading">Attributes</h3>
+            <ul class="attrs">
+              @for (a of attributes; track a) {
+                <li>
+                  <span class="attr">{{ a }}</span>
+                  <span class="num">{{ p.attributes[a] }}</span>
+                  <button
+                    type="button"
+                    class="ink"
+                    [disabled]="p.statPoints <= 0"
+                    [attr.aria-label]="'Add a point to ' + a"
+                    (click)="spendAttribute.emit(a)"
+                  >
+                    +
+                  </button>
+                  <span class="info">{{ attributeInfo[a] }}</span>
+                </li>
               }
-            </dd>
-          </dl>
+            </ul>
 
-          <h3 class="heading">Attributes</h3>
-          <ul class="attrs">
-            @for (a of attributes; track a) {
-              <li>
-                <span class="attr">{{ a }}</span>
-                <span class="num">{{ p.attributes[a] }}</span>
-                <button
-                  type="button"
-                  class="ink"
-                  [disabled]="p.statPoints <= 0"
-                  [attr.aria-label]="'Add a point to ' + a"
-                  (click)="spendAttribute.emit(a)"
-                >
-                  +
-                </button>
-                <span class="info">{{ attributeInfo[a] }}</span>
-              </li>
+            <h3 class="heading">Condition</h3>
+            <dl class="cond">
+              <dt>Health</dt>
+              <dd>{{ store.health() }}/{{ p.maxHealth }}</dd>
+              <dt>Damage</dt>
+              <dd>x{{ p.damageMult.toFixed(2) }}</dd>
+              <dt>Reload</dt>
+              <dd>x{{ (1 / p.reloadMult).toFixed(2) }}</dd>
+              <dt>Critical</dt>
+              <dd>{{ (p.critChance * 100).toFixed(0) }}%</dd>
+            </dl>
+          </section>
+
+          <section class="page right turn" aria-label="Skills">
+            <h2 class="stamp">Skills</h2>
+            <p class="points">
+              Points <b [class.red]="p.skillPoints > 0">{{ p.skillPoints }}</b>
+            </p>
+            <ul class="skills">
+              @for (s of skillRows(); track s.id) {
+                <li [class.locked]="!s.unlocked">
+                  <div class="row">
+                    <span class="sname">{{ s.name }}</span>
+                    @if (s.unlocked) {
+                      <span class="rank">Rank {{ s.rank }}</span>
+                      <button
+                        type="button"
+                        class="ink"
+                        [disabled]="p.skillPoints <= 0 || s.rank >= maxRank"
+                        [attr.aria-label]="'Raise ' + s.name"
+                        (click)="spendSkill.emit(s.id)"
+                      >
+                        +
+                      </button>
+                    } @else {
+                      <span class="locked-stamp">Locked</span>
+                      <button
+                        type="button"
+                        class="ink wide"
+                        [disabled]="p.skillPoints <= 0"
+                        [attr.aria-label]="'Unlock ' + s.name"
+                        (click)="spendSkill.emit(s.id)"
+                      >
+                        Unlock
+                      </button>
+                    }
+                  </div>
+                  <p class="desc">{{ s.desc }}</p>
+                  <p class="effect">{{ s.effect }}</p>
+                </li>
+              }
+            </ul>
+            <p class="hint">Each level gives a point of each</p>
+          </section>
+        } @else {
+          <section class="page left turn" aria-label="Pockets">
+            <h2 class="stamp">Pockets</h2>
+            <p class="name">On his person</p>
+            <p class="sub">What Thomas Pierce carries</p>
+            @if (store.pockets(); as k) {
+              <ul class="carry">
+                <li>
+                  <img src="/ui/loot/loot_money.png" alt="" />
+                  <span class="what">Cash</span>
+                  <span class="num">\${{ k.money }}</span>
+                </li>
+                <li [class.none]="!k.syringes">
+                  <img src="/ui/loot/loot_medkit.png" alt="" />
+                  <span class="what">Syringes</span>
+                  <span class="num">{{ k.syringes }}</span>
+                  <span class="use">{{ heal.syringe }}</span>
+                </li>
+                <li [class.none]="!k.medkits">
+                  <img src="/ui/loot/loot_medkit.png" alt="" />
+                  <span class="what">Medkits</span>
+                  <span class="num">{{ k.medkits }}</span>
+                  <span class="use">{{ heal.medkit }}</span>
+                </li>
+                <li [class.none]="!k.rocks">
+                  <img src="/ui/loot/loot_note.png" alt="" class="blank" />
+                  <span class="what">Rocks</span>
+                  <span class="num">{{ k.rocks }}</span>
+                  <span class="use">Thrown, they turn a man's head</span>
+                </li>
+                @if (k.knuckles) {
+                  <li>
+                    <img src="/ui/loot/loot_note.png" alt="" class="blank" />
+                    <span class="what">Brass knuckles</span>
+                    <span class="num">1</span>
+                    <span class="use">Fists hit half again as hard</span>
+                  </li>
+                }
+              </ul>
             }
-          </ul>
+          </section>
 
-          <h3 class="heading">Condition</h3>
-          <dl class="cond">
-            <dt>Health</dt>
-            <dd>{{ store.health() }}/{{ p.maxHealth }}</dd>
-            <dt>Damage</dt>
-            <dd>x{{ p.damageMult.toFixed(2) }}</dd>
-            <dt>Reload</dt>
-            <dd>x{{ (1 / p.reloadMult).toFixed(2) }}</dd>
-            <dt>Critical</dt>
-            <dd>{{ (p.critChance * 100).toFixed(0) }}%</dd>
-          </dl>
-        </section>
-
-        <section class="page right" aria-label="Skills">
-          <h2 class="stamp">Skills</h2>
-          <p class="points">
-            Points <b [class.red]="p.skillPoints > 0">{{ p.skillPoints }}</b>
-          </p>
-          <ul class="skills">
-            @for (s of skillRows(); track s.id) {
-              <li [class.locked]="!s.unlocked">
-                <div class="row">
-                  <span class="sname">{{ s.name }}</span>
-                  @if (s.unlocked) {
-                    <span class="rank">Rank {{ s.rank }}</span>
-                    <button
-                      type="button"
-                      class="ink"
-                      [disabled]="p.skillPoints <= 0 || s.rank >= maxRank"
-                      [attr.aria-label]="'Raise ' + s.name"
-                      (click)="spendSkill.emit(s.id)"
-                    >
-                      +
-                    </button>
-                  } @else {
-                    <span class="locked-stamp">Locked</span>
-                    <button
-                      type="button"
-                      class="ink wide"
-                      [disabled]="p.skillPoints <= 0"
-                      [attr.aria-label]="'Unlock ' + s.name"
-                      (click)="spendSkill.emit(s.id)"
-                    >
-                      Unlock
-                    </button>
+          <section class="page right turn" aria-label="Guns and evidence">
+            <h2 class="stamp">Guns</h2>
+            @if (store.pockets(); as k) {
+              @if (k.guns.length) {
+                <ul class="guns">
+                  @for (g of k.guns; track g.name) {
+                    <li>
+                      <img src="/ui/loot/loot_ammo.png" alt="" />
+                      <span class="sname">{{ g.name }}</span>
+                      <span class="rounds"
+                        >{{ g.loaded }} loaded ·
+                        {{ g.spare === null ? '∞' : g.spare }} spare</span
+                      >
+                      @if (g.inHand) {
+                        <span class="in-hand">In hand</span>
+                      }
+                    </li>
                   }
-                </div>
-                <p class="desc">{{ s.desc }}</p>
-                <p class="effect">{{ s.effect }}</p>
-              </li>
+                </ul>
+              } @else {
+                <p class="desc">No gun. Bare hands.</p>
+              }
             }
-          </ul>
-          <p class="hint">Each level gives a point of each</p>
-        </section>
+            <h3 class="heading evidence">Evidence</h3>
+            @if (store.caseNotes().length) {
+              <ol class="notes">
+                @for (n of store.caseNotes(); track n.id) {
+                  <li>{{ n.title }}</li>
+                }
+              </ol>
+            } @else {
+              <p class="desc">Nothing yet.</p>
+            }
+          </section>
+        }
+
+        <button
+          type="button"
+          class="turn-page ink wide"
+          (click)="turn()"
+          [attr.aria-label]="page() === 0 ? 'Turn to his pockets' : 'Turn back to his stats'"
+        >
+          {{ page() === 0 ? 'Pockets  ›' : '‹  Stats' }}
+        </button>
 
         <button type="button" class="close ink wide" (click)="closed.emit()">Close</button>
       </div>
@@ -324,6 +435,124 @@ import { GameStore } from '../state/game-store';
       color: #6d5f52;
       font-size: 0.85em;
     }
+    /* The page turns (spec 0046): each sheet swings in from the spine. */
+    .turn {
+      animation: turn-in 380ms ease-out both;
+      transform-origin: left center;
+    }
+    .left.turn {
+      transform-origin: right center;
+    }
+    @keyframes turn-in {
+      from {
+        opacity: 0;
+        transform: perspective(60cqw) rotateY(-70deg);
+      }
+      to {
+        opacity: 1;
+        transform: perspective(60cqw) rotateY(0deg);
+      }
+    }
+    .left.turn {
+      animation-name: turn-in-left;
+    }
+    @keyframes turn-in-left {
+      from {
+        opacity: 0;
+        transform: perspective(60cqw) rotateY(70deg);
+      }
+      to {
+        opacity: 1;
+        transform: perspective(60cqw) rotateY(0deg);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .turn {
+        animation-duration: 1ms;
+      }
+    }
+    .carry,
+    .guns,
+    .notes {
+      list-style: none;
+      padding: 0;
+    }
+    .carry li {
+      display: grid;
+      grid-template-columns: 2.4em 1fr 3em;
+      align-items: center;
+      margin-top: 0.7em;
+      img {
+        width: 1.9em;
+        height: 1.9em;
+        object-fit: contain;
+        grid-row: span 2;
+      }
+      .blank {
+        opacity: 0.35;
+      }
+      .num {
+        text-align: right;
+        font-size: 1.25cqw;
+      }
+      .use {
+        grid-column: 2 / 4;
+        font-size: 0.78em;
+        color: #54453a;
+        text-transform: none;
+        line-height: 1.25;
+      }
+    }
+    .carry li.none {
+      color: #8f8272;
+      img {
+        opacity: 0.35;
+      }
+    }
+    .guns li {
+      display: grid;
+      grid-template-columns: 2.2em 11em 1fr auto;
+      align-items: center;
+      margin-bottom: 0.45em;
+      img {
+        width: 1.7em;
+        height: 1.7em;
+        object-fit: contain;
+      }
+    }
+    .rounds {
+      color: #54453a;
+    }
+    .in-hand {
+      color: #9e1a14;
+      border: 2px solid #9e1a14;
+      padding: 0 0.4em;
+      transform: rotate(-4deg);
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      font-size: 0.85em;
+    }
+    .heading.evidence {
+      margin-top: 1.4em;
+    }
+    .notes {
+      columns: 2;
+      column-gap: 1.5em;
+      font-size: 0.9em;
+      line-height: 1.5;
+      li::before {
+        content: '· ';
+        color: #9e1a14;
+      }
+    }
+    .turn-page {
+      position: absolute;
+      right: 19%;
+      bottom: 9.5%;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 1.1cqw;
+      height: 1.8em;
+    }
     .close {
       position: absolute;
       right: 11%;
@@ -339,6 +568,29 @@ export class CaseFile {
   readonly spendAttribute = output<Attribute>();
   readonly spendSkill = output<Skill>();
   readonly closed = output<void>();
+  /** Which spread is open: 0 his stats and skills, 1 his pockets, guns and evidence. */
+  protected readonly page = signal(0);
+  /** What each of the two does, with its key as bound now. */
+  protected readonly heal = {
+    syringe: `${codeLabel(bindings().syringe)} · ${HEALS.syringe.seconds} s · +${HEALS.syringe.share * 100}% health`,
+    medkit: `${codeLabel(bindings().medkit)} · ${HEALS.medkit.seconds} s · +${HEALS.medkit.share * 100}% health`,
+  };
+
+  protected turn(): void {
+    this.page.update((p) => 1 - p);
+  }
+
+  protected onKey(e: KeyboardEvent): void {
+    if (
+      e.code === 'ArrowRight' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'PageDown' ||
+      e.code === 'PageUp'
+    ) {
+      e.preventDefault();
+      this.turn();
+    }
+  }
   protected readonly attributes = ATTRIBUTES;
   protected readonly attributeInfo = ATTRIBUTE_INFO;
   protected readonly maxRank = SKILL_MAX_RANK;
@@ -364,13 +616,19 @@ export class CaseFile {
         desc: info.desc,
         unlocked,
         rank: calc.rank(id),
-        effect: unlocked ? `${calc.skillEffect(id)} · next ${info.perRank}` : `1 point; then a rank: ${info.perRank}`,
+        effect: unlocked
+          ? `${calc.skillEffect(id)} · next ${info.perRank}`
+          : `1 point; then a rank: ${info.perRank}`,
       };
     });
   });
 
   constructor() {
     const host = inject(ElementRef<HTMLElement>);
-    afterNextRender(() => (host.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
+    afterNextRender(() =>
+      (host.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('button:not(:disabled)')
+        ?.focus(),
+    );
   }
 }
