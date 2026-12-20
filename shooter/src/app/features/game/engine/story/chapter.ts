@@ -53,9 +53,12 @@ export interface Carry {
   knuckles: boolean;
 }
 
-/** Where Dock Seven starts: by the road (he followed the car) or in its boot (the car's men took him), and at which zone. */
+/**
+ * Where a chapter after Delancey starts, and at which zone (spec 0043; spec 0055 made it every chapter's). Dock Seven:
+ * by the road (he followed the car) or in its boot (the car's men took him). The Whitlock: 'night' (night two).
+ */
 export interface DockStart {
-  from: 'road' | 'trunk';
+  from: 'road' | 'trunk' | 'night';
   /** Index into DOCK_ZONES: 0 at the start, later ones after a checkpoint. */
   zone: number;
   /** A checkpoint's restart (no opening, no card). */

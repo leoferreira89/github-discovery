@@ -171,7 +171,7 @@ export type GameEvent =
 /** Where a game from the title screen starts: the story (its prologue, or a dev map with none), or the arena. */
 export interface GameStart {
   mode: GameMode;
-  map?: RoomId | 'street' | 'dock';
+  map?: RoomId | 'street' | 'dock' | 'whitlock';
 }
 
 export interface GameSink {

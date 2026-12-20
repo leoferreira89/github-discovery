@@ -1,6 +1,6 @@
 # 0041 · The Eye's back room: a stealth mission
 
-Status: built (2026-12-18), E1–E4 included; `map/rooms/backroom.spec.ts` checks the beats, spots, routes and light
+Status: superseded by spec 0053 (2026-12-19: the room rebuilt bigger, with real stealth tools). Was: built (2026-12-18), E1–E4 included; `map/rooms/backroom.spec.ts` checks the beats, spots, routes and light
 budget. In-game tuning still open (the QA checklist, §10). Built differently from the text: the inside walls get UVs in
 metres (else the brick stretches); the packing bench's highlight is its tools, not the whole bench (fewer unmerged
 meshes); E2 also checks Thomas's slide to his start; E4 checks prompt spots for reach (a clear 0.45 m spot within 0.8 m)

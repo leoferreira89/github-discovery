@@ -16,6 +16,8 @@ export interface NightSky {
   setDetail(drift: boolean): void;
   /** 0 night .. 1 the first grey of morning (spec 0043): the overcast pales, the city's glow goes cold. */
   setDawn(k: number): void;
+  /** 0 .. 1: dense fog (the dock's): the horizon band deepens and the sky goes half into the fog's colour. */
+  setFog(k: number): void;
 }
 
 /** The sky's colours (linear), for the fog to match: what the street's far end melts into. */
@@ -23,10 +25,13 @@ export const SKY_HORIZON = new THREE.Color(0x2e2722);
 const SKY_GLOW = new THREE.Color(0x553c22);
 const SKY_ZENITH = new THREE.Color(0x181c25);
 const SKY_GAP = new THREE.Color(0x07090d);
-/** The same sky an hour before the sun (spec 0043): a flat pale grey, nothing warm left in it. */
-const DAWN_ZENITH = new THREE.Color(0x3a4250);
-const DAWN_GLOW = new THREE.Color(0x5a5c60);
-const DAWN_GAP = new THREE.Color(0x232a36);
+/**
+ * The same sky an hour before the sun (spec 0043), as the blue hour (2026-12-20): deep cobalt overhead, paler blue
+ * low down where the light is coming, the breaks in the deck darker still.
+ */
+const DAWN_ZENITH = new THREE.Color(0x1c3878);
+const DAWN_GLOW = new THREE.Color(0x4a66a8);
+const DAWN_GAP = new THREE.Color(0x10275c);
 /** Cloud speed (noise units per second) along the wind. */
 const DRIFT = new THREE.Vector2(0.02, 0.008);
 
@@ -48,6 +53,7 @@ const fragmentShader = /* glsl */ `
   uniform vec3 gap;
   uniform vec3 moonDir;
   uniform vec2 drift;
+  uniform float fogLift;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -87,7 +93,9 @@ const fragmentShader = /* glsl */ `
     float thin = 1.0 - cloud * 0.7;
     col += vec3(0.11, 0.12, 0.15) * (pow(m, 90.0) * 0.9 + pow(m, 12.0) * 0.18) * thin;
     // Into the fog's colour at the horizon (and below it), so the street's far ends go into the sky.
-    col = mix(col, horizon, smoothstep(0.16, 0.0, d.y));
+    // In dense fog (fogLift) the band is deep and the whole sky is half fog: a far shape dissolves into what is behind it.
+    col = mix(col, horizon, smoothstep(0.16 + 0.34 * fogLift, 0.0, d.y));
+    col = mix(col, horizon, 0.35 * fogLift);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -100,6 +108,7 @@ export function createNightSky(bag: ResourceBag, moonDir: THREE.Vector3, horizon
     gap: { value: SKY_GAP.clone() },
     moonDir: { value: moonDir.clone().normalize() },
     drift: { value: new THREE.Vector2(0, 0) },
+    fogLift: { value: 0 },
   };
   const mat = bag.track(
     new THREE.ShaderMaterial({
@@ -125,6 +134,9 @@ export function createNightSky(bag: ResourceBag, moonDir: THREE.Vector3, horizon
       if (moving) uniforms.drift.value.addScaledVector(DRIFT, dt);
       // Keep the offset small: the noise hash loses precision far out.
       if (uniforms.drift.value.x > 500) uniforms.drift.value.set(0, 0);
+    },
+    setFog: (k) => {
+      uniforms.fogLift.value = k;
     },
     setDawn: (k) => {
       uniforms.zenith.value.copy(SKY_ZENITH).lerp(DAWN_ZENITH, k);

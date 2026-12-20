@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeMistTexture, makePoolTexture, makeSpatterTexture, makeSpeckTexture } from './blood-textures';
 
 interface Transient {
   object: THREE.Object3D;
@@ -8,38 +9,60 @@ interface Transient {
   grow: number;
 }
 
-/** A drop of blood in flight (spec 0014). */
+/** A drop of blood in flight (spec 0014). Made once and reused. */
 interface Drop {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
   life: number;
+  alive: boolean;
 }
 
-/** A splat left on the street or a wall; `grow` > 0 spreads it (a pool under a body). */
+/** The mist puff at a wound. Made once and reused; each has its own material for its fade. */
+interface Mist {
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  vel: THREE.Vector3;
+  life: number;
+  size: number;
+}
+
+/** A splat or a speck on the street or a wall, or a pool under a body (`grow` > 0). Meshes are made once and recycled. */
 interface Decal {
   mesh: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
-  size: number;
-  grow: number;
+  sx: number;
+  sy: number;
+  start: number;
+  end: number;
   age: number;
+  growing: boolean;
 }
 
-const BLOOD = 0x5c0808;
-const MAX_DECALS = 90;
-const MAX_DROPS = 160;
+// Dark, desaturated arterial red to near-black maroon; it reads as blood under sodium lamps, not paint.
+const POOL_COLOUR = 0x640909; // dark, but still red under the night grade (0x3a0405 read as a shadow)
+const SPLAT_COLOUR = 0x6e0b0b;
+const DROP_COLOUR = 0x520707;
+const MIST_COLOUR = 0x5a0909;
+const MAX_SPLATS = 24;
+const MAX_POOLS = 12;
+const MAX_DROPS = 48;
+const MAX_MISTS = 6;
+/** Real gravity for the drops (the game's own is stronger), so their arcs look right. */
+const DROP_GRAVITY = 9.8;
+const MIST_LIFE = 0.3;
+/** A pool's spread: ease-out with this time constant (s); it stops being updated after POOL_SETTLED. */
+const POOL_TAU = 2.6;
+const POOL_SETTLED = 14;
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpN = new THREE.Vector3();
+const tmpX = new THREE.Vector3();
+const tmpY = new THREE.Vector3();
+const tmpP = new THREE.Vector3();
+const tmpM = new THREE.Matrix4();
+const noRaycast = (): void => undefined;
 
 /** Short-lived visual effects: tracers, impact sparks, muzzle flash; blood (spec 0014). */
 export class Effects {
   private readonly items: Transient[] = [];
-  private readonly drops: Drop[] = [];
-  private readonly decals: Decal[] = [];
-  private readonly dropGeo = new THREE.SphereGeometry(0.025, 5, 3);
-  private readonly dropMat = new THREE.MeshBasicMaterial({ color: 0x6e0b0b });
-  private readonly mistGeo = new THREE.SphereGeometry(0.12, 8, 6);
-  private readonly decalGeo = new THREE.PlaneGeometry(1, 1);
-  private readonly splatTextures = [0, 1, 2, 3].map((i) => makeSplat(i));
   private readonly sparkGeo = new THREE.SphereGeometry(0.08, 6, 4);
   private readonly flashLight = new THREE.PointLight(0xffc46b, 0, 8, 2);
   private readonly flashMesh: THREE.Mesh;
@@ -47,10 +70,52 @@ export class Effects {
   private readonly flashGeo = new THREE.OctahedronGeometry(0.14, 0);
   private flashTimer = 0;
 
+  // Blood: every texture, material and mesh is made here, once, and recycled.
+  private readonly dropGeo = new THREE.SphereGeometry(0.012, 4, 3);
+  private readonly dropMat = new THREE.MeshBasicMaterial({ color: DROP_COLOUR });
+  private readonly decalGeo = new THREE.PlaneGeometry(1, 1);
+  private readonly poolTextures = [0, 1, 2].map((i) => makePoolTexture(i));
+  private readonly wallTextures = [0, 1, 2].map((i) => makeSpatterTexture(i, true));
+  private readonly groundTextures = [3, 4].map((i) => makeSpatterTexture(i, false));
+  private readonly speckTextures = [0, 1].map((i) => makeSpeckTexture(i));
+  private readonly mistTexture = makeMistTexture();
+  // Wet and glossy, so a pool catches the street lamps; splats on walls a little drier.
+  private readonly poolMats = this.poolTextures.map((t) => decalMaterial(t, POOL_COLOUR, 0.16, -4));
+  private readonly wallMats = this.wallTextures.map((t) => decalMaterial(t, SPLAT_COLOUR, 0.42, -6));
+  private readonly groundMats = this.groundTextures.map((t) => decalMaterial(t, SPLAT_COLOUR, 0.3, -6));
+  private readonly speckMats = this.speckTextures.map((t) => decalMaterial(t, SPLAT_COLOUR, 0.3, -6));
+  private readonly drops: Drop[] = [];
+  private readonly mists: Mist[] = [];
+  private readonly splats: Decal[] = [];
+  private readonly pools: Decal[] = [];
+  private nextDrop = 0;
+  private nextMist = 0;
+  private nextSplat = 0;
+  private nextPool = 0;
+
   constructor(private readonly scene: THREE.Scene) {
     this.flashMesh = new THREE.Mesh(this.flashGeo, this.flashMat);
     this.flashMesh.visible = false;
     scene.add(this.flashLight, this.flashMesh);
+    for (let i = 0; i < MAX_DROPS; i++) {
+      const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
+      mesh.raycast = noRaycast;
+      this.drops.push({ mesh, vel: new THREE.Vector3(), life: 0, alive: false });
+    }
+    for (let i = 0; i < MAX_MISTS; i++) {
+      const material = new THREE.SpriteMaterial({ map: this.mistTexture, color: MIST_COLOUR, transparent: true, opacity: 0, depthWrite: false });
+      const sprite = new THREE.Sprite(material);
+      sprite.raycast = noRaycast;
+      this.mists.push({ sprite, material, vel: new THREE.Vector3(), life: 0, size: 0 });
+    }
+    const decal = (renderOrder: number, mat: THREE.Material): Decal => {
+      const mesh = new THREE.Mesh(this.decalGeo, mat);
+      mesh.raycast = noRaycast;
+      mesh.renderOrder = renderOrder;
+      return { mesh, sx: 1, sy: 1, start: 1, end: 1, age: 0, growing: false };
+    };
+    for (let i = 0; i < MAX_POOLS; i++) this.pools.push(decal(1, this.poolMats[0]));
+    for (let i = 0; i < MAX_SPLATS; i++) this.splats.push(decal(2, this.wallMats[0]));
   }
 
   tracer(from: THREE.Vector3, to: THREE.Vector3, color = 0xfff3b0): void {
@@ -68,66 +133,109 @@ export class Effects {
   }
 
   /**
-   * A bullet through a man (spec 0014): a red mist at the wound, drops sprayed out along the shot (and a few back),
-   * which leave spots where they land, and, when `wall` is close behind him, a splatter on it.
-   * `amount` 0..1: a shotgun pellet sprays less than a pistol round.
+   * A bullet through a man (spec 0014): a brief dark mist at the wound, a few small fast drops thrown out along the
+   * shot (and one or two back) that leave specks where they land, and, when `wall` is close behind him, a spatter
+   * on it with runs going down. `amount` 0..1: a shotgun pellet sprays less than a pistol round.
    */
   blood(at: THREE.Vector3, dir: THREE.Vector3, wall: { point: THREE.Vector3; normal: THREE.Vector3 } | null, amount = 1): void {
-    const mat = new THREE.MeshBasicMaterial({ color: 0x7a0d0d, transparent: true, opacity: 0.85, depthWrite: false });
-    const mist = new THREE.Mesh(this.mistGeo, mat);
-    mist.position.copy(at);
-    this.add(mist, mat, 0.22, 9);
+    const m = this.mists[this.nextMist];
+    this.nextMist = (this.nextMist + 1) % MAX_MISTS;
+    m.sprite.position.copy(at).addScaledVector(dir, 0.06);
+    m.vel.copy(dir).multiplyScalar(1.2);
+    m.life = MIST_LIFE;
+    m.size = 0.22 + 0.35 * amount;
+    m.material.rotation = Math.random() * Math.PI * 2;
+    m.sprite.scale.setScalar(0.08);
+    if (!m.sprite.parent) this.scene.add(m.sprite);
 
-    const n = Math.round(6 + 12 * amount);
-    for (let i = 0; i < n && this.drops.length < MAX_DROPS; i++) {
+    const n = Math.round(3 + 7 * amount);
+    for (let i = 0; i < n; i++) {
+      const d = this.drops[this.nextDrop];
+      this.nextDrop = (this.nextDrop + 1) % MAX_DROPS;
       const out = i < n * 0.8; // most go out the back, along the bullet
-      const speed = (out ? 3 : 1.5) + Math.random() * 3;
-      const vel = new THREE.Vector3()
+      const speed = out ? 2.5 + Math.random() * 3.5 : 1 + Math.random() * 1.5;
+      d.vel
         .copy(dir)
         .multiplyScalar(out ? 1 : -0.6)
-        .add(tmpN.set(Math.random() - 0.5, Math.random() * 0.9 - 0.2, Math.random() - 0.5).multiplyScalar(0.9))
+        .add(tmpN.set(Math.random() - 0.5, Math.random() * 0.7 - 0.15, Math.random() - 0.5).multiplyScalar(0.7))
         .normalize()
         .multiplyScalar(speed);
-      const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
-      mesh.position.copy(at);
-      mesh.scale.setScalar(0.6 + Math.random() * 1.2);
-      this.scene.add(mesh);
-      this.drops.push({ mesh, vel, life: 1.5 });
+      d.mesh.position.copy(at);
+      d.mesh.scale.setScalar(0.6 + Math.random() * 0.9);
+      d.life = 1.4;
+      d.alive = true;
+      if (!d.mesh.parent) this.scene.add(d.mesh);
     }
     if (wall && Math.random() < 0.35 + 0.5 * amount) {
-      this.decal(wall.point, wall.normal, 0.45 + Math.random() * 0.5 * (0.5 + amount), 0);
+      const size = (0.22 + 0.34 * amount) * (0.8 + Math.random() * 0.4);
+      const ground = Math.abs(wall.normal.y) > 0.7;
+      const mats = ground ? this.groundMats : this.wallMats;
+      this.splat(wall.point, wall.normal, dir, size, mats[Math.floor(Math.random() * mats.length)], !ground);
     }
   }
 
-  /** Blood spreading on the street under a man who went down. */
+  /** Blood spreading slowly on the street under a man who went down. */
   bloodPool(at: THREE.Vector3): void {
-    this.decal(tmpN.set(at.x + (Math.random() - 0.5) * 0.3, 0, at.z + (Math.random() - 0.5) * 0.3), UP, 0.35, 0.5);
+    const p = this.pools[this.nextPool];
+    this.nextPool = (this.nextPool + 1) % MAX_POOLS;
+    const mesh = p.mesh;
+    mesh.material = this.poolMats[Math.floor(Math.random() * this.poolMats.length)];
+    mesh.position.set(at.x + (Math.random() - 0.5) * 0.3, 0.004, at.z + (Math.random() - 0.5) * 0.3);
+    mesh.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
+    const stretch = 0.85 + Math.random() * 0.3;
+    p.sx = stretch;
+    p.sy = 1 / stretch;
+    p.start = 0.25;
+    p.end = 1.0 + Math.random() * 0.45;
+    p.age = 0;
+    p.growing = true;
+    mesh.scale.set(p.sx * p.start, p.sy * p.start, 1);
+    if (!mesh.parent) this.scene.add(mesh);
   }
 
-  private decal(at: THREE.Vector3, normal: THREE.Vector3, size: number, grow: number): void {
-    const material = new THREE.MeshBasicMaterial({
-      color: BLOOD,
-      map: this.splatTextures[Math.floor(Math.random() * this.splatTextures.length)],
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2 - this.decals.length * 0.01, // later splats over earlier ones
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(this.decalGeo, material);
-    mesh.position.copy(at).addScaledVector(normal, 0.012);
-    mesh.lookAt(tmpN.copy(mesh.position).add(normal));
-    mesh.rotateZ(Math.random() * Math.PI * 2);
-    mesh.scale.setScalar(size);
-    mesh.renderOrder = 1;
-    this.scene.add(mesh);
-    this.decals.push({ mesh, material, size, grow, age: 0 });
-    while (this.decals.length > MAX_DECALS) {
-      const old = this.decals.shift() as Decal;
-      this.scene.remove(old.mesh);
-      old.material.dispose();
+  /**
+   * A spatter on a wall or the street. On a wall the texture's down is the world's down (so the runs drip) and it is
+   * mirrored to fan out the way the shot went; on the street it is turned along the shot.
+   */
+  private splat(at: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3, size: number, mat: THREE.Material, wall: boolean): void {
+    const s = this.splats[this.nextSplat];
+    this.nextSplat = (this.nextSplat + 1) % MAX_SPLATS;
+    const mesh = s.mesh;
+    mesh.material = mat;
+    tmpN.copy(normal).normalize();
+    let flip = 1;
+    if (wall) {
+      tmpY.copy(UP).addScaledVector(tmpN, -tmpN.dot(UP)).normalize();
+      tmpX.crossVectors(tmpY, tmpN);
+      if (tmpX.dot(dir) < 0) flip = -1;
+    } else {
+      tmpX.copy(dir).addScaledVector(tmpN, -tmpN.dot(dir));
+      if (tmpX.lengthSq() < 1e-4) tmpX.set(1, 0, 0).addScaledVector(tmpN, -tmpN.x);
+      tmpX.normalize();
+      tmpY.crossVectors(tmpN, tmpX);
     }
+    tmpM.makeBasis(tmpX, tmpY, tmpN);
+    mesh.quaternion.setFromRotationMatrix(tmpM);
+    mesh.rotateZ((Math.random() - 0.5) * 0.25);
+    // The texture's impact sits left of centre: put that on the hit point.
+    mesh.position.copy(at).addScaledVector(tmpN, 0.006);
+    mesh.position.addScaledVector(tmpP.set(1, 0, 0).applyQuaternion(mesh.quaternion), flip * size * 0.15);
+    mesh.scale.set(size * flip, size, 1);
+    s.growing = false;
+    if (!mesh.parent) this.scene.add(mesh);
+  }
+
+  /** A speck where a drop hit the street. */
+  private speck(x: number, z: number): void {
+    const s = this.splats[this.nextSplat];
+    this.nextSplat = (this.nextSplat + 1) % MAX_SPLATS;
+    const mesh = s.mesh;
+    mesh.material = this.speckMats[Math.floor(Math.random() * this.speckMats.length)];
+    mesh.position.set(x, 0.004, z);
+    mesh.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
+    mesh.scale.setScalar(0.05 + Math.random() * 0.07);
+    s.growing = false;
+    if (!mesh.parent) this.scene.add(mesh);
   }
 
   /** `size` scales the flash and its light (a silencer: small; a shotgun: big). */
@@ -164,38 +272,57 @@ export class Effects {
   }
 
   private updateBlood(dt: number): void {
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i];
+    for (const m of this.mists) {
+      if (m.life <= 0) continue;
+      m.life -= dt;
+      if (m.life <= 0) {
+        this.scene.remove(m.sprite);
+        continue;
+      }
+      const t = 1 - m.life / MIST_LIFE; // 0 → 1
+      m.sprite.position.addScaledVector(m.vel, dt);
+      m.vel.multiplyScalar(Math.max(0, 1 - 6 * dt)); // air stops it quickly
+      m.sprite.scale.setScalar(0.08 + m.size * (1 - (1 - t) * (1 - t)));
+      m.material.opacity = 0.55 * (1 - t) * (1 - t);
+    }
+    for (const d of this.drops) {
+      if (!d.alive) continue;
       d.life -= dt;
-      d.vel.y -= 9.8 * dt;
+      d.vel.y -= DROP_GRAVITY * dt;
       d.mesh.position.addScaledVector(d.vel, dt);
       const landed = d.mesh.position.y <= 0.01;
       if (landed || d.life <= 0) {
-        // A spot where it lands (not every drop: the street would be painted).
-        if (landed && Math.random() < 0.3) this.decal(tmpN.set(d.mesh.position.x, 0, d.mesh.position.z), UP, 0.06 + Math.random() * 0.12, 0);
+        // A speck where it lands (not every drop: the street would be painted).
+        if (landed && Math.random() < 0.45) this.speck(d.mesh.position.x, d.mesh.position.z);
+        d.alive = false;
         this.scene.remove(d.mesh);
-        this.drops.splice(i, 1);
       }
     }
-    for (const dc of this.decals) {
-      if (!dc.grow) continue;
-      dc.age += dt;
-      // A pool spreads fast at first, then slows, to about three times its first size.
-      const s = dc.size * (1 + 2.2 * (1 - Math.exp(-dc.age * dc.grow)));
-      dc.mesh.scale.setScalar(s);
-      if (dc.age > 12) dc.grow = 0;
+    for (const p of this.pools) {
+      if (!p.growing) continue;
+      p.age += dt;
+      // Spreads quickly at first, then slows as it soaks out (ease-out).
+      const s = p.start + (p.end - p.start) * (1 - Math.exp(-p.age / POOL_TAU));
+      p.mesh.scale.set(p.sx * s, p.sy * s, 1);
+      if (p.age > POOL_SETTLED) p.growing = false;
     }
   }
 
   clear(): void {
     for (let i = this.items.length - 1; i >= 0; i--) this.removeAt(i);
-    for (const d of this.drops) this.scene.remove(d.mesh);
-    this.drops.length = 0;
-    for (const dc of this.decals) {
-      this.scene.remove(dc.mesh);
-      dc.material.dispose();
+    for (const d of this.drops) {
+      d.alive = false;
+      this.scene.remove(d.mesh);
     }
-    this.decals.length = 0;
+    for (const m of this.mists) {
+      m.life = 0;
+      this.scene.remove(m.sprite);
+    }
+    for (const dc of this.splats) this.scene.remove(dc.mesh);
+    for (const dc of this.pools) {
+      dc.growing = false;
+      this.scene.remove(dc.mesh);
+    }
   }
 
   dispose(): void {
@@ -203,12 +330,13 @@ export class Effects {
     this.scene.remove(this.flashLight, this.flashMesh);
     this.sparkGeo.dispose();
     this.flashGeo.dispose();
+    this.flashMat.dispose();
     this.dropGeo.dispose();
     this.dropMat.dispose();
-    this.mistGeo.dispose();
     this.decalGeo.dispose();
-    this.splatTextures.forEach((t) => t.dispose());
-    this.flashMat.dispose();
+    for (const m of this.mists) m.material.dispose();
+    [...this.poolMats, ...this.wallMats, ...this.groundMats, ...this.speckMats].forEach((m) => m.dispose());
+    [...this.poolTextures, ...this.wallTextures, ...this.groundTextures, ...this.speckTextures, this.mistTexture].forEach((t) => t.dispose());
   }
 
   private add(object: THREE.Object3D, material: Transient['material'], life: number, grow: number): void {
@@ -226,58 +354,19 @@ export class Effects {
 }
 
 /**
- * A blood splat drawn once on a canvas: a ragged blob, a few drops around it, and streaks thrown out one way.
- * White on transparent; the material tints it. `seed` gives each of the four its own shape.
+ * A lit, wet-looking decal material, shared by every splat drawn with that texture. Lit (not basic) so blood in a
+ * dark alley is dark, and a pool under a lamp shows a highlight. No shadows; depth-tested but not written.
  */
-function makeSplat(seed: number): THREE.Texture {
-  let s = seed * 9301 + 49297;
-  const rand = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-  const size = 128;
-  const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
-  if (!canvas) return new THREE.Texture();
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext('2d');
-  if (!g) return new THREE.Texture();
-  g.fillStyle = '#fff';
-  const c = size / 2;
-  // The blob: a wobbly circle.
-  g.beginPath();
-  const r0 = size * (0.16 + rand() * 0.06);
-  for (let i = 0; i <= 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    const r = r0 * (0.75 + rand() * 0.5);
-    const x = c + Math.cos(a) * r;
-    const y = c + Math.sin(a) * r;
-    if (i === 0) g.moveTo(x, y);
-    else g.lineTo(x, y);
-  }
-  g.closePath();
-  g.fill();
-  // Streaks thrown out mostly one way, each ending in a drop.
-  const main = rand() * Math.PI * 2;
-  for (let i = 0; i < 7; i++) {
-    const a = main + (rand() - 0.5) * 1.6;
-    const len = r0 + rand() * size * 0.3;
-    const w = 1.5 + rand() * 4;
-    g.lineWidth = w;
-    g.strokeStyle = '#fff';
-    g.beginPath();
-    g.moveTo(c, c);
-    g.lineTo(c + Math.cos(a) * len, c + Math.sin(a) * len);
-    g.stroke();
-    g.beginPath();
-    g.arc(c + Math.cos(a) * len, c + Math.sin(a) * len, w * (0.8 + rand()), 0, Math.PI * 2);
-    g.fill();
-  }
-  // Loose drops all round.
-  for (let i = 0; i < 14; i++) {
-    const a = rand() * Math.PI * 2;
-    const d = r0 * 1.2 + rand() * size * 0.3;
-    g.beginPath();
-    g.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, 0.8 + rand() * 2.6, 0, Math.PI * 2);
-    g.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function decalMaterial(map: THREE.Texture, colour: number, roughness: number, offsetUnits: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: colour,
+    map,
+    roughness,
+    metalness: 0,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: offsetUnits,
+  });
 }

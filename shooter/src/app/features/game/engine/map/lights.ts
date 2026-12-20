@@ -18,6 +18,8 @@ export interface ShootableLight {
   /** The fake pool of light on the ground under it, if it has one. */
   pool?: THREE.Object3D;
   broken: boolean;
+  /** The power to it is off (spec 0053: the back room's fuse box): dark, but not broken. */
+  off?: boolean;
 }
 
 /** The hitbox a bullet can find: an invisible mesh round the glass, tagged with its light. */
@@ -57,9 +59,20 @@ export class LightSet {
     return true;
   }
 
+  /** The power to a lamp cut, or back on (a shot-out lamp stays out). */
+  power(l: ShootableLight, on: boolean): void {
+    l.off = !on;
+    if (l.broken) return;
+    l.light.intensity = on ? l.base : 0;
+    for (const g of l.glows) {
+      g.userData['litMaterial'] ??= g.material;
+      g.material = on ? (g.userData['litMaterial'] as THREE.Material) : this.dead;
+    }
+  }
+
   /** Is a man at (x, z) in a working light's reach? */
   litAt(x: number, z: number): boolean {
-    for (const l of this.list) if (!l.broken && Math.hypot(l.x - x, l.z - z) < l.reach) return true;
+    for (const l of this.list) if (!l.broken && !l.off && Math.hypot(l.x - x, l.z - z) < l.reach) return true;
     return false;
   }
 

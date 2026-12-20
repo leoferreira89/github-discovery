@@ -26,7 +26,7 @@ interface MenuItem {
 const LEAVE_SECONDS = 0.6;
 
 /** Dev map select: where a story game can start, in the order he meets them. */
-export const DEV_MAPS: readonly { id: RoomId | 'street' | 'dock'; label: string }[] = [
+export const DEV_MAPS: readonly { id: RoomId | 'street' | 'dock' | 'whitlock'; label: string }[] = [
   { id: 'apartment', label: 'His apartment (the opening)' },
   { id: 'street', label: 'Delancey Street' },
   { id: 'office', label: 'The agency office' },
@@ -41,6 +41,7 @@ export const DEV_MAPS: readonly { id: RoomId | 'street' | 'dock'; label: string 
   { id: 'hotel', label: 'The Riverside lobby' },
   { id: 'hotel3', label: 'The Riverside, third floor' },
   { id: 'dock', label: 'Dock Seven (chapter two)' },
+  { id: 'whitlock', label: 'The Whitlock (chapter three)' },
 ];
 
 /**
@@ -59,7 +60,7 @@ export class TitleScreen {
   /** The player chose NEW GAME (the story) or ARENA (after the fade to black). */
   readonly start = output<GameMode>();
   /** Dev map select: a story game straight into this map. */
-  readonly devStart = output<RoomId | 'street' | 'dock'>();
+  readonly devStart = output<RoomId | 'street' | 'dock' | 'whitlock'>();
 
   protected readonly audio = inject(MenuAudio);
   protected readonly items: MenuItem[] = [
@@ -132,7 +133,7 @@ export class TitleScreen {
     this.buttons()[this.items.length - 1]?.nativeElement.focus();
   }
 
-  protected pickMap(id: RoomId | 'street' | 'dock'): void {
+  protected pickMap(id: RoomId | 'street' | 'dock' | 'whitlock'): void {
     if (this.leaving()) return;
     this.audio.shot();
     this.flash.update((n) => n + 1);

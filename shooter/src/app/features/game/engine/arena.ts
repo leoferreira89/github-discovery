@@ -3,9 +3,10 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { Aabb, Vec2 } from './collision';
+import { FOG_UNIFORMS, heightFogFor } from './height-fog';
 import { createBuildings } from './map/buildings';
 import { loadCarModels } from './map/cars';
-import { applyInteriors } from './map/interiors';
+import { applyInteriors, tickInteriors } from './map/interiors';
 import { resignModel } from './map/resign';
 import { buildAvenue, buildSideStreet } from './map/avenue';
 import { holedPlane, place, ResourceBag } from './map/kit';
@@ -24,6 +25,8 @@ import {
   LOOSE_PROPS,
   PropKind,
   PROPS,
+  RIVER_LAMPS,
+  RIVER_PROPS,
   RAILWAY,
   SIDE_STREET,
   SPAWN_POINTS,
@@ -53,6 +56,8 @@ import { createRoad } from './map/road';
 import { addStoryDressing } from './map/story-dressing';
 import { buildDock, type Dock } from './map/dock/dock';
 import { DOCK_LAMPS, DOCK_X, dockBoxes } from './map/dock/dock-layout';
+import { buildWhitlock, type Whitlock } from './map/whitlock/whitlock';
+import { WHITLOCK_LAMPS, whitlockBoxes, WX } from './map/whitlock/whitlock-layout';
 import { addStreetDogs, type StreetDogs } from './map/street-dogs';
 import { FireLadder } from './map/fire-ladder';
 import { asphaltTexture, chainLinkTexture, sidewalkTexture } from './map/textures';
@@ -112,11 +117,15 @@ export interface Arena {
   setRain(level: number): void;
   /** Dock Seven (spec 0043): built far east of the street, in the same world; the chapter works its gates and boat. */
   dock: Dock;
+  /** The Whitlock and Linden Avenue (spec 0055): far east of the dock; the chapter works its ladder, rug and window. */
+  whitlock: Whitlock;
   /**
    * The air outdoors (spec 0043): `fog` is its density (the street's own is 0.016; the harbour's mist is thicker), and
    * `dawn` 0..1 lets the first grey light into the sky, the fog and the sky light.
    */
   setAtmosphere(fog: number, dawn: number): void;
+  /** How far into the blue hour the sky outside is (0 night .. 1), and 0 indoors: for the grade to keep the blue. */
+  readonly blueHour: number;
   /** The colliders where Thomas is now: the street's, or the room's (bullets and the camera skip the rest). */
   readonly activeColliders: readonly THREE.Object3D[];
   /** The Graphics setting (spec 0035 #6): the moon's shadow, and how many real lights the street gets. */
@@ -147,9 +156,15 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const ROOM_FOG = new THREE.Color(0x0a0f1a);
   /** The street's fog, and the first grey of morning it turns to at the dock (spec 0043). */
   const STREET_FOG = 0.016;
-  const DAWN_FOG = new THREE.Color(0x4a4f58);
+  // The dock's dawn is the blue hour (the user, 2026-12-20): the sun under the sea, the whole sky one deep cobalt, the
+  // fog blue with it, and the sodium lamps the only warm thing left.
+  const DAWN_FOG = new THREE.Color(0x263c6a);
   const HEMI_NIGHT = { sky: new THREE.Color(0x6a7ca8), ground: new THREE.Color(0x1e1812) };
-  const HEMI_DAWN = { sky: new THREE.Color(0xa8b2c4), ground: new THREE.Color(0x2a2824) };
+  const HEMI_DAWN = { sky: new THREE.Color(0x5874c4), ground: new THREE.Color(0x141a2c) };
+  const MOON_NIGHT = new THREE.Color(0x9fb2ff);
+  const MOON_DAWN = new THREE.Color(0x6f8eff);
+  /** The moon's light: in the blue hour the sky is the light, there is little direct left. */
+  const moonAt = (k: number): number => 1.25 * (1 - 0.55 * k);
   let outdoorFog = STREET_FOG;
   let dawn = 0;
   const outdoorColour = new THREE.Color().copy(SKY_HORIZON);
@@ -177,6 +192,8 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   // The overcast night sky, the moon a smudge behind it where its light comes from (map/night-sky.ts).
   const sky = createNightSky(bag, MOON_DIR, (scene.fog as THREE.FogExp2).color);
+  /** How much of the height fog is on (height-fog.ts): set with the atmosphere. */
+  let heavyFog = 0;
   group.add(sky.mesh);
 
   // ---------------------------------------------------------------- ground, sidewalks, river
@@ -248,19 +265,20 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     }
   }
 
-  addStoryDressing(group, bag, link, roadMat);
+  const riverFlow = addStoryDressing(group, bag, link, roadMat, envMap);
+  let riverClock = 0;
   const dogs = addStreetDogs(group, bag, SIDEWALK_Y);
   const fireLadder = new FireLadder(bag);
   group.add(fireLadder.group);
 
   const factory = new PropFactory(bag);
-  const lamps: Lamp[] = [...LAMPS, ...AVENUE_LAMPS].map((l) => factory.lamp(group, l.x, l.z));
+  const lamps: Lamp[] = [...LAMPS, ...AVENUE_LAMPS, ...RIVER_LAMPS].map((l) => factory.lamp(group, l.x, l.z));
   // Each lamp's glass can be shot out (spec 0025): a hitbox round the lantern, over the pole's own collision box.
   const lights = new LightSet(bag.track(new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.3, metalness: 0.4 })));
   const lampFor = new Map<Lamp, ShootableLight>();
   const hitboxMat = bag.track(new THREE.MeshBasicMaterial());
   const lightHitboxes: THREE.Object3D[] = [];
-  [...LAMPS, ...AVENUE_LAMPS].forEach((p, i) => {
+  [...LAMPS, ...AVENUE_LAMPS, ...RIVER_LAMPS].forEach((p, i) => {
     const lamp = lamps[i];
     const l = lights.add({ x: p.x, z: p.z, reach: 7, light: lamp.light, base: lamp.baseIntensity, glows: [lamp.lantern], pool: lamp.pool, broken: false });
     lampFor.set(lamp, l);
@@ -275,12 +293,21 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     const l = lights.add({ x: p.x, z: p.z, reach: p.reach, light: b.light, base: b.base, glows: [b.glass], pool: b.pool, broken: false });
     lightHitboxes.push(lightHitbox(l, b.hitCentre, b.hitSize, unit, hitboxMat));
   });
+  // The Whitlock (spec 0055): past the dock, out of its view; its lamps pooled like the street's.
+  const whitlock = buildWhitlock(bag, { envMap, chainLink: link, wetMat: roadMat, shadowMinRadius: STREET_SHADOW_MIN });
+  group.add(whitlock.group);
+  WHITLOCK_LAMPS.forEach((p, i) => {
+    const b = whitlock.lamps[i];
+    if (!b) return;
+    const l = lights.add({ x: p.x, z: p.z, reach: p.reach, light: b.light, base: b.base, glows: [b.glass], pool: b.pool, broken: false });
+    lightHitboxes.push(lightHitbox(l, b.hitCentre, b.hitSize, unit, hitboxMat));
+  });
   const looseProps: Arena['looseProps'] = [];
   const cars: { root: THREE.Group; variant: number }[] = [];
   // The parked cars, in their own group: their models come in later, and are merged by material then.
   const parked = new THREE.Group();
   group.add(parked);
-  for (const p of PROPS) {
+  for (const p of [...PROPS, ...RIVER_PROPS]) {
     const root = factory.build(p.kind === 'car' ? parked : group, p);
     if (LOOSE_PROPS.has(p.kind)) {
       looseProps.push({ kind: p.kind, root });
@@ -372,11 +399,11 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     group.add(r.group);
     for (const s of r.shootable) lights.add(s.light);
   }
-  const outdoorBoxes = [...collisionBoxes(), ...dockBoxes()];
+  const outdoorBoxes = [...collisionBoxes(), ...dockBoxes(), ...whitlockBoxes()];
   const boxes = [...outdoorBoxes, ...office.boxes, ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
   const proxyMat = bag.track(new THREE.MeshBasicMaterial());
   const streetProxies: THREE.Object3D[] = [];
-  const colliders: THREE.Object3D[] = [ground, ...dock.ground, ...office.colliders, ...lightHitboxes, ...roomList.flatMap((r) => r.colliders)];
+  const colliders: THREE.Object3D[] = [ground, ...dock.ground, ...whitlock.ground, ...office.colliders, ...lightHitboxes, ...roomList.flatMap((r) => r.colliders)];
   for (const b of outdoorBoxes) {
     const proxy = new THREE.Mesh(unit, proxyMat);
     proxy.visible = false; // raycasts still hit invisible meshes
@@ -425,6 +452,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     pool.group,
     moonLight.target,
     ...dock.keep,
+    ...whitlock.keep,
     ...placeholders.values(),
     ...looseProps.map((p) => p.root),
     ...lamps.flatMap((l) => [l.lantern, l.pool]),
@@ -433,7 +461,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   mergeStatic(group, { keep, cell: STREET_CELL, shadowMinRadius: STREET_SHADOW_MIN, bag });
 
   let inRoom: RoomId | null = null;
-  const streetColliders: THREE.Object3D[] = [ground, ...dock.ground, ...lightHitboxes, ...streetProxies];
+  const streetColliders: THREE.Object3D[] = [ground, ...dock.ground, ...whitlock.ground, ...lightHitboxes, ...streetProxies];
   const roomColliders = new Map<RoomId, THREE.Object3D[]>([
     ['office', office.colliders],
     ...Object.entries(rooms).map(([id, r]) => [id as RoomId, r.colliders] as [RoomId, THREE.Object3D[]]),
@@ -516,20 +544,31 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     lights,
     setRain: (level) => rain.setLevel(level),
     dock,
+    whitlock,
+    get blueHour() {
+      return inRoom === null ? dawn : 0;
+    },
     setAtmosphere: (fog, k) => {
       outdoorFog = fog;
       dawn = THREE.MathUtils.clamp(k, 0, 1);
       outdoorColour.copy(SKY_HORIZON).lerp(DAWN_FOG, dawn);
       hemi.color.copy(HEMI_NIGHT.sky).lerp(HEMI_DAWN.sky, dawn);
       hemi.groundColor.copy(HEMI_NIGHT.ground).lerp(HEMI_DAWN.ground, dawn);
+      moonLight.color.copy(MOON_NIGHT).lerp(MOON_DAWN, dawn);
+      if (inRoom === null) moonLight.intensity = moonAt(dawn);
       sky.setDawn(dawn);
       dock.setDawn(dawn);
+      // Dense fog (the dock's) lies low and moves: height fog, the sky into it at the horizon, halos round the lamps.
+      heavyFog = heightFogFor(fog);
+      sky.setFog(heavyFog);
+      dock.setFog(heavyFog);
+      if (inRoom === null) FOG_UNIFORMS.fogHeight.value = heavyFog;
       if (inRoom === null) {
         const f = scene.fog as THREE.FogExp2;
         f.density = outdoorFog;
         f.color.copy(outdoorColour);
         (scene.background as THREE.Color).copy(outdoorColour);
-        hemi.intensity = 1.25 + 0.5 * dawn;
+        hemi.intensity = 1.25 - 0.15 * dawn; // the blue hour is no brighter than the night, only bluer
       }
     },
     trainCentre: () => ({ x: train.position.x + ((TRAIN.cars - 1) * (TRAIN.carLength + TRAIN.gap)) / 2, z: train.position.z }),
@@ -543,8 +582,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     setRoom: (room) => {
       const on = room !== null;
       // The street's sky light, dimmer inside; the back room is darker still (its bulbs are what light it).
-      hemi.intensity = !on ? 1.25 + 0.5 * dawn : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : room === 'apartment' ? 0.15 : room === 'gunsmith' ? 0.14 : room === 'range' ? 0.08 : 0.35;
-      moonLight.intensity = on ? 0 : 1.25;
+      hemi.intensity = !on ? 1.25 - 0.15 * dawn : room === 'backroom' ? 0.12 : room === 'office' ? 0.8 : room === 'flat' ? 0.15 : room === 'tunnel' ? 0.06 : room === 'hotel3' ? 0.1 : room === 'hotel' ? 0.14 : room === 'shaft' ? 0.3 : room === 'flat2' ? 0.15 : room === 'hall' ? 0.12 : room === 'hartsRoom' ? 0.12 : room === 'apartment' ? 0.15 : room === 'gunsmith' ? 0.14 : room === 'range' ? 0.08 : 0.35;
+      moonLight.intensity = on ? 0 : moonAt(dawn);
+      FOG_UNIFORMS.fogHeight.value = on ? 0 : heavyFog; // a room's own fog is plain
       rain.mesh.visible = !on;
       (scene.fog as THREE.FogExp2).density = on ? 0.03 : outdoorFog;
       (scene.fog as THREE.FogExp2).color.copy(on ? ROOM_FOG : outdoorColour);
@@ -581,6 +621,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       if (room) return [rooms[room].group];
       // The dock's far slabs too (the compile skips what is hidden); the next frame hides them again.
       dock.update(0, null);
+      whitlock.update(0, null);
       return group.children.filter((c) => !indoorRoots.has(c) || c === hatch.group);
     },
     setQuality: (preset) => {
@@ -604,14 +645,20 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         pool.update(dt, moonCentre.copy(focus).add(moonAhead.multiplyScalar(0.5)).setY(2), frustum ?? null);
       }
       if (!inRoom) sky.update(dt);
+      FOG_UNIFORMS.fogTime.value = (FOG_UNIFORMS.fogTime.value + dt) % 2000;
+      if (!inRoom) tickInteriors(dt); // the life in the street's windows
+      // The river at the quay ripples only while he is near enough to see it (the east end).
+      if (!inRoom && focus.x > 60 && focus.x < DOCK_X - 60) riverFlow((riverClock += dt));
       rain.update(dt, focus);
       // The dock's own clock (its searchlight, water and mist) runs only while he is there: it is 300 m past the fog.
       // With the camera, it hides what of it is past the fog from here.
-      if (!inRoom && focus.x > DOCK_X - 60) {
+      if (!inRoom && focus.x > DOCK_X - 60 && focus.x < DOCK_X + 400) {
         dock.update(dt, camera);
         const sl = dock.searchlight.light;
         pool.move(sl, sl.position.x, sl.position.y, sl.position.z);
       }
+      // The Whitlock's clock (the patrol car's lamp, its windows) only while he is there.
+      if (!inRoom && focus.x > WX - 120) whitlock.update(dt, camera);
       office.update(dt);
       fireLadder.update(dt);
       for (const r of roomList) r.update(dt);

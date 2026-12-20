@@ -127,6 +127,124 @@ bpy.context.view_layer.update()
 rx, ry, rz = (bone_w("mixamorig:Head"))
 print(f"RIG turned {math.degrees(turn):+.0f} deg, scaled x{k:.3f}; head at ({rx:+.2f}, {ry:+.2f}, {rz:.2f})")
 
+# =========================================================================== the leg joints, put inside his legs
+# Mixamo's auto-rigger set his knees and ankles ~15 cm in front of his legs (the long coat misled it: knee at y +0.15,
+# ankle +0.09, while his shins are around -0.04). Every clip then swung his shins and trousers about pivots out in
+# front of him, which pulled them into a flat slab on a wide step (the sidestep, 2026-12-19), and the knees pushed
+# the coat's front out. The joints are moved into the legs here, before anything is bound to them: the ankle to the
+# middle of the shin Mixamo skinned, the knee on the line from the hip joint to it (a touch forward, so it bends the
+# right way), the ball of the foot under the boot. Only the joints move (each bone keeps its axes), so the clips'
+# rotations are read from a straight leg, as Mixamo meant them.
+LEG_FIX = {}  # per side, in the rig's own space: knee and ankle as Mixamo had them (k0, a0) and as moved (k1, a1)
+
+
+def mend_legs():
+    mw = rig.matrix_world
+    rest = rig.data.pose_position
+    rig.data.pose_position = "REST"  # the joints as bound, not as the idle left them
+    bpy.context.view_layer.update()
+    vs = [body.matrix_world @ v.co for v in body.data.vertices]
+    toe_y = max(v.y for v in vs if v.z < 0.08)
+    plan = {}
+    for side, sx in (("Right", 1), ("Left", -1)):
+        hip, knee, foot, toe = (bone_w(f"mixamorig:{side}{n}") for n in ("UpLeg", "Leg", "Foot", "ToeBase"))
+        shin = [v for v in vs if 0.12 < v.z < 0.3 and v.x * sx > 0.03]
+        cx = (min(v.x for v in shin) + max(v.x for v in shin)) / 2
+        cy = (min(v.y for v in shin) + max(v.y for v in shin)) / 2
+        ankle = Vector((cx, cy - 0.01, foot.z))
+        t = (hip.z - knee.z) / (hip.z - ankle.z)
+        new_knee = hip.lerp(ankle, t) + Vector((0, 0.015, 0))
+        new_toe = Vector((cx, min(toe.y, toe_y - 0.09), toe.z))
+        mwi = mw.inverted()
+        LEG_FIX[side] = {"k0": mwi @ knee, "a0": mwi @ foot, "k1": mwi @ new_knee, "a1": mwi @ ankle, "hip": mwi @ hip}
+        plan[side] = {"Leg": new_knee - knee, "Foot": ankle - foot, "ToeBase": new_toe - toe, "Toe_End": new_toe - toe}
+        print(f"LEGS {side}: knee y {knee.y:+.3f} -> {new_knee.y:+.3f}, ankle y {foot.y:+.3f} -> {ankle.y:+.3f} x {foot.x:+.3f} -> {ankle.x:+.3f}, toe y {toe.y:+.3f} -> {new_toe.y:+.3f}")
+    inv = mw.inverted().to_3x3()
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    # Each joint to its own place: a bone moved in edit mode can take its children along, so every bone is set from
+    # where it was before any of them moved (head and tail by the same step: its axes stay as they are).
+    was = {eb.name: (eb.head.copy(), eb.tail.copy(), eb.roll) for eb in rig.data.edit_bones}
+    for eb in rig.data.edit_bones:
+        if any(k in eb.name for k in ("Leg", "Foot", "Toe")):
+            eb.use_connect = False
+    for side, moves in plan.items():
+        for n, d in moves.items():
+            eb = rig.data.edit_bones.get(f"mixamorig:{side}{n}")
+            if eb:
+                h, t, roll = was[eb.name]
+                eb.head, eb.tail, eb.roll = h + inv @ d, t + inv @ d, roll
+    bpy.ops.object.mode_set(mode="OBJECT")
+    rig.data.pose_position = rest
+    bpy.context.view_layer.update()
+
+
+mend_legs()
+
+
+def legs_onto_new_joints(act, label):
+    """
+    A clip made for Mixamo's joints, played on the moved ones: the feet must land where they did. Frame by frame, where
+    the ankle was (the clip's own rotations over the old joints) gives where the new ankle goes (the same foot, turned
+    the same way); the knee is solved between the hip and that (two bones, bending the way the old knee did), and the
+    foot keeps its turn. Only the three leg bones' rotations are rewritten.
+    """
+    use(act)
+    f0, f1 = (int(round(v)) for v in act.frame_range)
+    bones = {s: [rig.pose.bones[f"mixamorig:{s}{n}"] for n in ("UpLeg", "Leg", "Foot")] for s in ("Left", "Right")}
+    for trio in bones.values():
+        for pb in trio:
+            pb.rotation_mode = "QUATERNION"
+    last = {}
+    worst = 0.0
+    for f in range(f0, f1 + 1):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        for side, (U, L, F) in bones.items():
+            j = LEG_FIX[side]
+            Um, Lr, Fr = U.matrix.copy(), L.matrix.to_3x3(), F.matrix.to_3x3()
+            H = Um.translation.copy()
+            old_k = Um @ (U.bone.matrix_local.inverted() @ j["k0"])
+            old_a = old_k + Lr @ (L.bone.matrix_local.to_3x3().inverted() @ (j["a0"] - j["k0"]))
+            T = old_a + Fr @ (F.bone.matrix_local.to_3x3().inverted() @ (j["a1"] - j["a0"]))
+            l1, l2 = (j["k1"] - j["hip"]).length, (j["a1"] - j["k1"]).length
+            d = T - H
+            dist = min(max(d.length, abs(l1 - l2) + 1e-3), l1 + l2 - 1e-4)
+            worst = max(worst, d.length - dist)
+            dn = d.normalized()
+            T = H + dn * dist
+            pole = old_k - H
+            pole -= dn * pole.dot(dn)
+            if pole.length < 1e-4:
+                pole = Um.to_3x3() @ Vector((0, 0, 1))
+                pole -= dn * pole.dot(dn)
+            pole.normalize()
+            a_ = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+            K = H + dn * a_ + pole * math.sqrt(max(l1 * l1 - a_ * a_, 0.0))
+            have = L.matrix.translation - H
+            U.matrix = Matrix.Translation(H) @ (have.rotation_difference(K - H).to_matrix() @ Um.to_3x3()).to_4x4()
+            bpy.context.view_layer.update()
+            K = L.matrix.translation.copy()
+            have = Lr @ (L.bone.matrix_local.to_3x3().inverted() @ (j["a1"] - j["k1"]))
+            L.matrix = Matrix.Translation(K) @ (have.rotation_difference(T - K).to_matrix() @ Lr).to_4x4()
+            bpy.context.view_layer.update()
+            F.matrix = Matrix.Translation(F.matrix.translation.copy()) @ Fr.to_4x4()
+            bpy.context.view_layer.update()
+            for pb in (U, L, F):
+                q = pb.rotation_quaternion.copy()
+                if pb.name in last and last[pb.name].dot(q) < 0:
+                    q.negate()
+                    pb.rotation_quaternion = q
+                last[pb.name] = q
+                pb.keyframe_insert("rotation_quaternion", frame=f)
+    for fc in fcurves(act):
+        fc.update()
+    for pb in rig.pose.bones:
+        pb.matrix_basis = Matrix()
+    print(f"LEGS {label}: {f1 - f0 + 1} frames re-solved (furthest reach short by {worst * 100:.1f} cm)")
+
 # =========================================================================== the shirt-sleeves body (spec 0037)
 # A second body on the same skeleton: Thomas without his coat (he wakes in shirt sleeves and puts the coat on). The
 # game shows one of "Thomas" / "ThomasShirt" at a time (thomas-model.ts). The mesh is images/hunyuan/thomas4_baked.glb
@@ -749,6 +867,7 @@ for name, fn, kind in CLIPS:
             for x in new[c]:
                 if x.users == 0:
                     getattr(bpy.data, c).remove(x)
+        legs_onto_new_joints(src, fn)
         loaded[fn] = src
     act = loaded[fn].copy()
     act.name = name
@@ -1149,7 +1268,92 @@ if _dive and len(_raw) == 2:
 # height) instead of to the legs. No clip keys them: the game swings them (coat-sim.ts), pushed out by his legs.
 COAT_CHAINS = 8
 COAT_TOP_BELOW_HIPS = 0.04  # the skirt starts this far under the hips joint (m)
-COAT_LEG_RADIUS = 0.12  # nearer than this to a shin's axis, under the hem's level, is trouser, not coat
+COAT_LEG_RADIUS = 0.105  # (0.12 while the shin joints sat in front of his legs) nearer than this to a shin's axis, under the hem's level, is trouser, not coat
+
+
+def free_legs(skirt, knee, top):
+    """
+    The body is one closed shell: under the hem a flat skin joins the coat to each trouser leg, and there is no thigh
+    inside the coat. A leg stepping out pulled that skin into a board between his knee and the coat (the sidestep,
+    2026-12-19). The skin is cut away (faces with both a skirt and a leg vertex), each trouser leg is run up to the
+    hip joint as a plain tube on the thigh bone, and around the knee the leg is weighted cleanly: shin below, thigh
+    above. The coat's bottom is left open: its material is drawn on both sides.
+    """
+    import bmesh
+
+    me = body.data
+    mw = body.matrix_world
+    names = {g.index: g.name for g in body.vertex_groups}
+    gi = {g.name: g.index for g in body.vertex_groups}
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    dl = bm.verts.layers.deform.verify()
+    limit = knee["Left"].z + 0.06
+    leg = set()
+    for v in bm.verts:
+        if v.index in skirt or (mw @ v.co).z >= limit:
+            continue
+        w = v[dl]
+        if sum(x for g, x in w.items() if any(k in names[g] for k in ("Leg", "Foot", "Toe"))) > 0.5:
+            leg.add(v.index)
+    cut = [f for f in bm.faces if any(v.index in skirt for v in f.verts) and any(v.index in leg for v in f.verts)]
+    cut_edges = {e for f in cut for e in f.edges if all(v.index in leg for v in e.verts)}
+    leg_verts = [v for v in bm.verts if v.index in leg]  # the vertices themselves: the cut renumbers them
+    bmesh.ops.delete(bm, geom=cut, context="FACES")
+    leg_verts = [v for v in leg_verts if v.is_valid]
+    # Round the knee: his own side's shin below, thigh above.
+    for v in leg_verts:
+        p = mw @ v.co
+        side = "Right" if p.x > 0 else "Left"
+        up = (p.z - (knee[side].z - 0.07)) / 0.14
+        if up <= 0:
+            continue
+        up = min(1.0, up)
+        up = up * up * (3 - 2 * up)
+        w = v[dl]
+        keep = {g: x * (1 - up) for g, x in w.items()}
+        w.clear()
+        for g, x in keep.items():
+            if x > 1e-4:
+                w[g] = x
+        w[gi[f"mixamorig:{side}UpLeg"]] = w.get(gi[f"mixamorig:{side}UpLeg"], 0.0) + up
+    # The open top of each leg, run up to the hip joint.
+    rim = [e for e in cut_edges if e.is_valid and e.is_boundary]  # only where the skin was cut: the shell has other open edges
+    new_faces = 0
+    if rim:
+        out = bmesh.ops.extrude_edge_only(bm, edges=rim)
+        fresh = [g for g in out["geom"] if isinstance(g, bmesh.types.BMVert)]
+        inv = mw.inverted()
+        for v in fresh:
+            p = mw @ v.co
+            side = "Right" if p.x > 0 else "Left"
+            hip, kn = bone_w(f"mixamorig:{side}UpLeg"), knee[side]
+            axis = (hip - kn).normalized()
+            radial = (p - kn) - axis * (p - kn).dot(axis)
+            if radial.length > 0.085:
+                radial = radial.normalized() * 0.085
+            v.co = inv @ (hip - axis * 0.04 + radial)
+            w = v[dl]
+            w.clear()
+            w[gi[f"mixamorig:{side}UpLeg"]] = 1.0
+        for f in [g for g in out["geom"] if isinstance(g, bmesh.types.BMFace)]:
+            c = mw @ f.calc_center_median()
+            side = "Right" if c.x > 0 else "Left"
+            hip, kn = bone_w(f"mixamorig:{side}UpLeg"), knee[side]
+            axis = (hip - kn).normalized()
+            radial = (c - kn) - axis * (c - kn).dot(axis)
+            if (mw.to_3x3() @ f.normal).dot(radial) < 0:
+                f.normal_flip()
+            f.smooth = True
+            new_faces += 1
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    for mat in me.materials:
+        if mat:
+            mat.use_backface_culling = False
+    print(f"LEGS freed of the coat: {len(cut)} joining faces cut, {len(leg)} leg vertices, thighs of {new_faces} faces")
 
 
 def coat_skirt():
@@ -1252,6 +1456,7 @@ def coat_skirt():
         bpy.ops.object.vertex_group_normalize_all(lock_active=False)
         bpy.ops.object.vertex_group_limit_total(limit=4)
         bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+    free_legs(skirt, knee, top)
     rig.data.pose_position = was
     bpy.context.view_layer.update()
     print(f"COAT skirt: {len(skirt)} vertices on {COAT_CHAINS} chains, waist {top:.2f} m, hem {hem:.2f} m")

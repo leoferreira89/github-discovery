@@ -66,14 +66,20 @@ export interface DockGate {
   /** 'fence': a chain-link leaf on a rail; 'door': a warehouse's sliding door. */
   kind: 'fence' | 'door';
   height: number;
+  /**
+   * What keeps it shut until he has it (2026-12-19, the user: "a speed run takes less than a minute"): the yard key
+   * (the lanes' gate is chained), the door winch out on the quay (the warehouse door), the key wired to the frost
+   * crate's lid (the pier door). An open gate shuts in front of him too while the Eye's men are after him.
+   */
+  lock?: 'key' | 'winch' | 'crate';
 }
 
 export const DOCK_GATES: readonly DockGate[] = [
   { zone: 'park', x: dx(30), z0: -2.2, z1: 2.2, past: dx(32), kind: 'fence', height: 3 },
-  { zone: 'lanes', x: dx(65), z0: 5, z1: 11, past: dx(67), kind: 'fence', height: 3 },
+  { zone: 'lanes', x: dx(65), z0: 5, z1: 11, past: dx(67), kind: 'fence', height: 3, lock: 'key' },
   { zone: 'apron', x: dx(110), z0: -11, z1: -5, past: dx(112), kind: 'fence', height: 3 },
-  { zone: 'warehouse', x: dx(150), z0: -1.6, z1: 1.6, past: dx(152), kind: 'door', height: 4.2 },
-  { zone: 'pier', x: dx(180), z0: 3, z1: 6, past: dx(182), kind: 'door', height: 3.2 },
+  { zone: 'warehouse', x: dx(150), z0: -1.6, z1: 1.6, past: dx(152), kind: 'door', height: 4.2, lock: 'winch' },
+  { zone: 'pier', x: dx(180), z0: 3, z1: 6, past: dx(182), kind: 'door', height: 3.2, lock: 'crate' },
 ];
 
 // ---------------------------------------------------------------- solids
@@ -105,7 +111,9 @@ export type DockSolidKind =
   | 'drums'
   | 'hull'
   | 'edge'
-  | 'bench';
+  | 'bench'
+  | 'spool'
+  | 'tyres';
 
 export interface DockSolid {
   kind: DockSolidKind;
@@ -181,6 +189,11 @@ export const DOCK_SOLIDS: readonly DockSolid[] = [
   s('crates', 136.5, 138.5, -4.4, -2.4, 1.4),
   s('pallets', 143, 145, 4, 6, 1.5),
   s('crates', 145.5, 147, -9.6, -8.1, 1.3),
+  // More to hide behind (2026-12-19): a lone container in the searchlight's sweep, a cable spool and tyres by the quay.
+  s('containers', 119.5, 125.5, -1.2, 1.2, 2.6),
+  s('spool', 129.4, 130.6, 8.9, 10.5, 1.6),
+  s('tyres', 137.2, 138.2, 9.2, 10.2, 1.1),
+  s('tyres', 127.5, 128.5, 3.6, 4.6, 0.8),
 
   // ------------------------------------------------ 5 · Warehouse Seven (150..180), roofed
   s('shed', 150, 150.6, -H, -1.6, 8, 'westWall'),
@@ -198,6 +211,8 @@ export const DOCK_SOLIDS: readonly DockSolid[] = [
   s('crates', 159.2, 161.2, -9.6, -7.6, 1.5, 'frostCrate'),
   s('drums', 152, 153.6, 8.4, 10.2, 1.0),
   s('crates', 171, 173, 8.2, 10.2, 1.4),
+  s('crates', 162, 164, 8, 10, 1.4),
+  s('crates', 157, 158.6, 8.6, 10.2, 1.0),
 
   // ------------------------------------------------ 6 · the pier (180..205)
   // Open water north of it, the boat along its south side.
@@ -209,6 +224,7 @@ export const DOCK_SOLIDS: readonly DockSolid[] = [
   s('drums', 188.6, 190, 3.6, 5, 1.0),
   s('pallets', 192, 193.8, -3.8, -2, 1.4),
   s('crates', 196.4, 198, 0.4, 2, 1.3),
+  s('pallets', 202.6, 204.2, -3.6, -2, 1.2),
 ];
 
 /** The collision boxes (world coordinates), for movement, bullets and sight. A 'quay' and its 'edge' are one wall. */
@@ -290,7 +306,19 @@ export function searchlightAt(t: number, out: Vec2 = { x: 0, z: 0 }): Vec2 {
 // ---------------------------------------------------------------- spots
 
 /** Loose rocks, one pile a zone, each where it's of use (the user's rule for every stealth map). */
-export const DOCK_ROCKS: readonly Vec2[] = [at(8.5, 6.6), at(33.4, 8.8), at(69.5, 10.3), at(112.6, -9.9), at(152.6, -9.4), at(182.4, -3.9)];
+export const DOCK_ROCKS: readonly Vec2[] = [
+  at(8.5, 6.6),
+  at(33.4, 8.8),
+  at(69.5, 10.3),
+  // At the lanes' two bends, for the men in the niches.
+  at(76.6, 9.9),
+  at(99.5, -9.9),
+  at(112.6, -9.9),
+  // On the quay by the winch: the man walking the apron's south side.
+  at(120.2, 10.2),
+  at(152.6, -9.4),
+  at(182.4, -3.9),
+];
 
 export const DOCK_SPOTS = {
   /** The watchman's clipboard, on a nail by the hut's door. */
@@ -301,12 +329,16 @@ export const DOCK_SPOTS = {
   trunk: { ...at(40.9, -6.6), yaw: YAW.west },
   /** His gun and his things, on the bench by the wall. */
   bench: at(48.6, -9.8),
+  /** The yard key, on the lorry's running board by the water (it opens the lanes' gate). */
+  yardKey: at(44.2, 5.7),
+  /** The warehouse door's winch, in its box on the quay's edge, under the searchlight's sweep. */
+  winch: at(134, 10.1),
   /** The tally board at the lanes' far end. */
   chalkboard: at(107.4, -10.5),
   /** The crate with the air holes. */
   frostCrate: at(160.2, -7.2),
-  /** The hatch in the boat's side, at the pier's edge. */
-  hatch: at(196, 6.5),
+  /** The hatch in the boat's side, at the pier's far end, past the man at its end. */
+  hatch: at(201.4, 6.5),
   /** Where the boat lies, and where it goes. */
   boat: at(194.5, 10.6),
 } as const;

@@ -8,6 +8,9 @@ import type { Character } from './physics';
 import { Progression } from './progression';
 import { buildThomas } from './thomas';
 
+/** How fast he goes with a body in tow (m/s). */
+const DRAG_SPEED = 1.15;
+
 const P = CONFIG.player;
 
 /** Seconds a scripted clip (a takedown) takes to slide him into place. */
@@ -28,6 +31,10 @@ export class Player {
   diving: number | null = null;
   /** Detective mode is on (the engine sets it): he walks slowly. */
   looking = false;
+  /** Dragging a body (body-drag.ts; the user, 2026-12-20): slow, no run, no jump or dive. */
+  dragging = false;
+  /** Shut in a locker, a crate, under a tarp (spec 0053): out of sight, and he does not move. */
+  hidden = false;
   /**
    * The dive (remade 2026-12-19): in the air, then flat on the ground for as long as he aims or shoots, then up. His body
    * goes where he jumped; his chest, arms and gun follow the crosshair all the way (thomas-model.ts).
@@ -64,7 +71,7 @@ export class Player {
   /** Rapier capsule once physics is ready (spec 0006); until then the box collision below is used. */
   private character: Character | null = null;
   /** On a ladder: W climbs, S goes down (off at the foot), jump lets go; `onTop` fires at the top. */
-  private ladder: { x: number; z: number; facing: number; top: number; onTop: () => void } | null = null;
+  private ladder: { x: number; z: number; facing: number; top: number; onTop: () => void; base: number; onBase?: () => void } | null = null;
   /**
    * A clip played once with no input (getting up off the bed, spec 0037; a takedown, spec 0040): slid from `from` to
    * (x, z) and turned to `facing` first, he stands `wait` seconds, plays `state` for `seconds`, then is moved to `end`,
@@ -108,6 +115,7 @@ export class Player {
   }
 
   reset(): void {
+    this.setHidden(false);
     this.ladder = null;
     this.rise = null;
     const y0 = streetFloorY(PLAYER_START.x, PLAYER_START.z);
@@ -127,7 +135,19 @@ export class Player {
    * @param yaw camera yaw; @param faceCamera rotate body to camera yaw even when idle (aiming/firing);
    * @param aiming moving while aiming is a walk.
    */
+  /** In, or out of, a hiding place. */
+  setHidden(on: boolean): void {
+    this.hidden = on;
+    this.model.root.visible = !on;
+  }
+
   update(dt: number, input: InputController, yaw: number, faceCamera: boolean, boxes: readonly Aabb[], aiming = false): void {
+    if (this.hidden) {
+      input.consumeDive();
+      input.consumeJump();
+      input.consumeCrouch();
+      return;
+    }
     if (this.ladder) {
       this.updateClimb(dt, input);
       return;
@@ -145,9 +165,9 @@ export class Player {
     const len = Math.hypot(ix, iz);
     const sin = Math.sin(yaw);
     const cos = Math.cos(yaw);
-    const wantDive = input.consumeDive() && !this.tending;
+    const wantDive = input.consumeDive() && !this.tending && !this.dragging;
     const wantCrouch = input.consumeCrouch();
-    const wantJump = input.consumeJump();
+    const wantJump = input.consumeJump() && !this.dragging;
     let speed = 0;
     const sx = this.position.x;
     const sy = this.position.y;
@@ -243,7 +263,7 @@ export class Player {
         // Sprint from a crouch, going forward: he stands up and runs (2026-12-18).
         if (sprint && this.crouching && iz < 0 && !aiming && !this.sidestep) this.crouching = false;
         // Sprinting forward is the only run: the run clip plays then and only then.
-        this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep && !this.tending;
+        this.sprinting = sprint && iz < 0 && !this.crouching && !aiming && !this.sidestep && !this.tending && !this.dragging;
         speed = this.progress.moveMult * (this.crouching
           ? P.crouchSpeed
           : aiming && !sprint
@@ -255,6 +275,8 @@ export class Player {
                 : this.model.grip === 'long' ? P.longGunWalkSpeed : P.walkSpeed);
         // Looking (detective mode, spec 0052): no faster than a careful walk.
         if (this.looking) speed = Math.min(speed, P.aimWalkSpeed * this.progress.moveMult);
+        // A dead man is heavy: a slow pull, whichever way he goes.
+        if (this.dragging) speed = Math.min(speed, DRAG_SPEED);
         // Rotate local input (x right, z back) by yaw.
         this.position.x += (ix * cos + iz * sin) * speed * dt;
         this.position.z += (-ix * sin + iz * cos) * speed * dt;
@@ -360,6 +382,14 @@ export class Player {
     this.syncModel();
   }
 
+  /** Kept west of `maxX` (a gate that is shut in front of him). */
+  holdWest(maxX: number): void {
+    if (this.position.x <= maxX) return;
+    this.position.x = maxX;
+    this.character?.teleport(this.position.x, this.position.y, this.position.z);
+    this.syncModel();
+  }
+
   /** Pushed aside, by a car he walked into (spec 0018). */
   shove(dx: number, dz: number): void {
     this.position.x += dx;
@@ -376,8 +406,8 @@ export class Player {
    * Onto a ladder whose foot is at (x, z), facing it (`facing`, his yaw), from `fromY` (0 at the foot, `top` coming
    * down from above). He leaves it at the top (`onTop`), at the foot going down, or by letting go.
    */
-  startClimb(x: number, z: number, facing: number, top: number, onTop: () => void, fromY = 0): void {
-    this.ladder = { x, z, facing, top, onTop };
+  startClimb(x: number, z: number, facing: number, top: number, onTop: () => void, fromY = 0, base = 0, onBase?: () => void): void {
+    this.ladder = { x, z, facing, top, onTop, base, onBase };
     this.position.set(x, fromY, z);
     this.facing = facing;
     this.velocityY = 0;
@@ -394,7 +424,7 @@ export class Player {
     input.consumeCrouch();
     const v = input.has('forward') ? P.climbSpeed : input.has('back') ? -P.climbSpeed : 0;
     const y = Math.min(l.top, this.position.y + v * dt);
-    this.position.set(l.x, Math.max(0, y), l.z);
+    this.position.set(l.x, Math.max(l.base, y), l.z);
     this.character?.teleport(l.x, this.position.y, l.z);
     this.facing = l.facing;
     this.motion.state = 'climb';
@@ -403,13 +433,14 @@ export class Player {
     this.syncModel();
     if (input.consumeJump()) {
       this.ladder = null; // lets go: falls from where he is
-      this.grounded = this.position.y <= 0.01;
+      this.grounded = this.position.y <= l.base + 0.01;
     } else if (y >= l.top) {
       this.ladder = null;
       l.onTop();
-    } else if (v < 0 && y <= 0) {
+    } else if (v < 0 && y <= l.base) {
       this.ladder = null; // off at the foot
       this.grounded = true;
+      l.onBase?.();
     }
   }
 
@@ -484,10 +515,10 @@ export class Player {
   }
 
   /** Moves him straight to a spot on the ground (through a door, spec 0015). */
-  teleport(x: number, z: number): void {
+  teleport(x: number, z: number, atY?: number): void {
     this.ladder = null;
     this.rise = null;
-    const y = streetFloorY(x, z);
+    const y = atY ?? streetFloorY(x, z);
     this.position.set(x, y, z);
     this.velocityY = 0;
     this.diving = null;

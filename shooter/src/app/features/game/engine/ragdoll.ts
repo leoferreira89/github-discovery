@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { CONFIG } from './config';
 
 /**
  * Collision groups (memberships << 16 | filter). The scenery and the loose props keep Rapier's default (everything).
@@ -50,7 +51,12 @@ const PARTS: readonly PartSpec[] = [
 ];
 
 /** Lying still: every part slower than this (m/s) after at least `after` seconds; or `max` seconds, whatever it's doing. */
-const SETTLED = { speed: 0.12, after: 1.2, max: 6 };
+const SETTLED = { speed: 0.12, after: 1.2, max: 8 };
+/**
+ * The world falls at CONFIG.gravity (24 m/s^2: jumps feel snappy). A dead man falls at the real 9.8 (the user,
+ * 2026-12-20: "dropping too fast... doesn't seem real"), so his knees go before he hits the ground.
+ */
+const RAGDOLL_GRAVITY = 9.8 / CONFIG.gravity;
 
 interface Part {
   bone: THREE.Bone;
@@ -83,6 +89,8 @@ export class Ragdoll {
   private parts: Part[] = [];
   private age = 0;
   private live = true;
+  /** Held by the collar (body-drag.ts): a kinematic handle, joined to his chest at the neck. */
+  private handle: RAPIER.RigidBody | null = null;
 
   private constructor(private readonly world: RAPIER.World) {}
 
@@ -122,6 +130,7 @@ export class Ragdoll {
         RAPIER.RigidBodyDesc.dynamic()
           .setTranslation(from.x, from.y, from.z)
           .setLinvel(velocity.x, 0, velocity.z)
+          .setGravityScale(RAGDOLL_GRAVITY)
           .setLinearDamping(0.35)
           .setAngularDamping(i === 2 ? 4 : 2.2)
           .setCcdEnabled(i < 2),
@@ -208,12 +217,52 @@ export class Ragdoll {
       }
       m.decompose(p.bone.position, p.bone.quaternion, p.bone.scale);
     }
+    if (this.handle) this.age = 0; // held: he never settles
     if ((!moving && this.age > SETTLED.after) || this.age > SETTLED.max) this.release();
     return this.live;
   }
 
+  /** Takes him by the collar: from now the handle goes where `hold` puts it, and his chest with it. */
+  grab(): boolean {
+    if (!this.live || this.handle || this.parts.length < 3) return false;
+    const chest = this.parts[1].body;
+    const neck = this.parts[2].body.translation();
+    const c = chest.translation();
+    const r = chest.rotation();
+    // The neck in the chest's own frame.
+    const local = v.set(neck.x - c.x, neck.y - c.y, neck.z - c.z).applyQuaternion(q.set(r.x, r.y, r.z, r.w).invert());
+    this.handle = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(neck.x, neck.y, neck.z));
+    this.world.createImpulseJoint(RAPIER.JointData.spherical({ x: 0, y: 0, z: 0 }, { x: local.x, y: local.y, z: local.z }), this.handle, chest, true);
+    for (const p of this.parts) p.body.wakeUp();
+    return true;
+  }
+
+  /** Where the hand that holds him is now (world). */
+  hold(x: number, y: number, z: number): void {
+    const h = this.handle;
+    if (!h) return;
+    // Eased toward the hand, never yanked (the first pull lifts him off the ground, it doesn't throw him).
+    const t = h.translation();
+    const k = 0.22;
+    h.setNextKinematicTranslation({ x: t.x + (x - t.x) * k, y: t.y + (y - t.y) * k, z: t.z + (z - t.z) * k });
+  }
+
+  /** Lets go: he settles where he is dropped. */
+  letGo(): void {
+    if (!this.handle) return;
+    this.world.removeRigidBody(this.handle); // its joint goes with it
+    this.handle = null;
+    this.age = 0;
+  }
+
+  /** Being dragged. */
+  get held(): boolean {
+    return this.handle !== null;
+  }
+
   private release(): void {
     if (!this.live) return;
+    this.letGo();
     this.live = false;
     for (const p of this.parts) this.world.removeRigidBody(p.body); // its collider and joints go with it
   }

@@ -13,6 +13,12 @@ const SKELETAL_DEATH_DURATION = 3.2;
 const FADE_TIME = 0.6;
 /** The fastest his body turns, radians a second (half a turn in about 0.45 s): `facing` can jump, he never does. */
 const TURN_RATE = 7;
+/**
+ * Standing, he doesn't spin on the spot (2026-12-19): his head and chest turn to what he watches, up to `lead`; past
+ * that, or held off to one side for `settle` seconds, his feet step him round at `rate` (rad/s), the sidestep clip
+ * playing as he goes, and the twist unwinds as his body comes round. `ease` is how fast the twist follows (1/s).
+ */
+const STAND_TURN = { lead: 0.7, settle: 1.4, settleFrom: 0.3, done: 0.06, rate: 3.6, step: 0.9, maxTwist: 0.9, ease: 9 };
 /** After reeling from a hit he can't be staggered again for this long (so a tommy gun can't hold him helpless). */
 const REEL_REST = 1.1;
 /** A gait is kept at least this long (s), and his measured velocity smoothed at this rate (1/s): no flicker between clips. */
@@ -59,6 +65,10 @@ export class Enemy {
   private flashTimer = 0;
   /** The yaw his body shows, chasing `facing` at TURN_RATE; null until the first frame (so he spawns already facing). */
   private shown: number | null = null;
+  /** Standing (STAND_TURN): stepping his feet round now; how long he has looked off to one side; the twist he shows. */
+  private stepTurn = 0;
+  private offFor = 0;
+  private twist = 0;
   private deathTimer = 0;
 
   constructor(
@@ -190,10 +200,7 @@ export class Enemy {
     else animateLegs(this.model, this.stride, speed > 0.15 ? 1 : 0);
     this.model.root.position.copy(this.position);
     if (this.shown === null) this.shown = this.facing;
-    else {
-      const diff = Math.atan2(Math.sin(this.facing - this.shown), Math.cos(this.facing - this.shown));
-      this.shown += THREE.MathUtils.clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
-    }
+    else this.turnBody(dt);
     this.model.root.rotation.y = this.shown;
   }
 
@@ -208,6 +215,35 @@ export class Enemy {
     this.model.root.rotation.y = facing;
     this.model.fall?.(clip, wait, rate);
     if (this.model.fall) this.position.set(bodyX, this.position.y, bodyZ);
+  }
+
+  /**
+   * His body coming round to `facing` (2026-12-19). Moving, it chases at TURN_RATE as it always did. Standing, his feet
+   * stay put and his head and chest do the looking (STAND_TURN), until it is too far or too long, and then he steps round.
+   */
+  private turnBody(dt: number): void {
+    const S = STAND_TURN;
+    const shown = this.shown ?? this.facing;
+    const diff = Math.atan2(Math.sin(this.facing - shown), Math.cos(this.facing - shown));
+    const standing = this.gait === 'idle' && this.stagger <= 0 && !!this.model.animate;
+    let want = 0;
+    if (!standing) {
+      this.stepTurn = 0;
+      this.offFor = 0;
+      this.shown = shown + THREE.MathUtils.clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
+    } else {
+      this.offFor = Math.abs(diff) > S.settleFrom ? this.offFor + dt : 0;
+      if (!this.stepTurn && (Math.abs(diff) > S.lead || this.offFor > S.settle)) this.stepTurn = Math.sign(diff);
+      if (this.stepTurn) {
+        this.shown = shown + THREE.MathUtils.clamp(diff, -S.rate * dt, S.rate * dt);
+        if (Math.abs(diff) < S.done) {
+          this.stepTurn = 0;
+          this.offFor = 0;
+        }
+      }
+      want = THREE.MathUtils.clamp(Math.atan2(Math.sin(this.facing - this.shown!), Math.cos(this.facing - this.shown!)), -S.maxTwist, S.maxTwist);
+    }
+    this.twist += (want - this.twist) * (1 - Math.exp(-S.ease * dt));
   }
 
   /**
@@ -242,7 +278,9 @@ export class Enemy {
       this.gait = want;
       this.gaitFor = 0;
     }
-    return { state: this.gait, speed, move: { ahead, right } };
+    // Stepping round on the spot (turnBody): a sidestep the way he turns, though he goes nowhere.
+    if (this.gait === 'idle' && this.stepTurn) return { state: 'idle', speed: 0, twist: this.twist, turn: this.stepTurn };
+    return { state: this.gait, speed, move: { ahead, right }, twist: this.twist };
   }
 
   /**
@@ -257,6 +295,23 @@ export class Enemy {
     if (!doll) return;
     this.model.goLimp();
     this.ragdoll = doll;
+  }
+
+  /**
+   * A body that lies still (its capsules gone) or fell by its death clip, made limp again so it can be dragged
+   * (body-drag.ts). False when it can't be (no physics, a skeleton we don't know).
+   */
+  limpAgain(physics: Physics | null): boolean {
+    if (this.alive || !physics) return false;
+    if (this.ragdoll?.falling) return true;
+    this.ragdoll = null;
+    const figure = this.model.figure;
+    if (!figure || !this.model.goLimp) return false;
+    const doll = physics.ragdoll(figure, { x: 0, z: 0 });
+    if (!doll) return false;
+    this.model.goLimp();
+    this.ragdoll = doll;
+    return true;
   }
 
   /** Removes the capsule so the body no longer blocks anyone. */

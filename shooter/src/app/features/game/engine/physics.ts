@@ -140,6 +140,24 @@ export class Physics {
     }
   }
 
+  /**
+   * A wall that can come and go (a dock gate's leaf, shut or open): a fixed box, enabled only while `on`. Everyone's
+   * capsule stops at it, the Eye's men too (the user, 2026-12-20: "the thugs can pass through the gates").
+   */
+  addBarrier(b: Aabb): { set(on: boolean): void } {
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const collider = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2).setTranslation(
+        (b.minX + b.maxX) / 2,
+        (b.minY + b.maxY) / 2,
+        (b.minZ + b.maxZ) / 2,
+      ),
+      body,
+    );
+    collider.setEnabled(false);
+    return { set: (on: boolean) => collider.setEnabled(on) };
+  }
+
   /** Makes a prop's scene group a physics body. Its origin must be at its base, as `PropFactory.build` makes it. */
   addLoose(kind: PropKind, root: THREE.Object3D): boolean {
     const spec = PROP_BODIES[kind];

@@ -44,8 +44,11 @@ def norm(t):
 def match(heard, want):
     h, w = norm(heard), norm(want)
     h = h.replace("musta", "mustve").replace("must have", "mustve").replace("heart", "hart")
-    if w in ("huh", "aagh"):
-        return 1.0 if h else 0.0
+    # Whisper writes numbers and saints its own way (chapter 3's crew lines).
+    h = h.replace("417", "four one seven").replace("st lucan", "saint lucan").replace("what are", "whatre")
+    if w in ("huh", "aagh", "oh", "argh", "agh"):
+        # A cry, not a word: anything short heard will do (nothing heard at all is a silent take).
+        return 1.0 if h and len(h.split()) <= 2 else 0.0
     return difflib.SequenceMatcher(None, h.split(), w.split()).ratio()
 
 
@@ -62,7 +65,9 @@ def trim(x, sr):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--lines", default="", help="only these slugs (comma-separated)")
     a = ap.parse_args()
+    wanted = {x for x in a.lines.split(",") if x}
     from transformers import pipeline
     asr = pipeline("automatic-speech-recognition", model="openai/whisper-small.en", device=0)
     os.makedirs(OLD, exist_ok=True)
@@ -74,7 +79,7 @@ def main():
         slugs = sorted({re.sub(r"_\d+\.wav$", "", os.path.basename(f)) for f in glob.glob(os.path.join(gdir, "*.wav"))})
         for s in slugs:
             want = texts.get(s)
-            if not want:
+            if not want or (wanted and s not in wanted):
                 continue
             takes = []
             for f in sorted(glob.glob(os.path.join(gdir, f"{s}_*.wav"))):

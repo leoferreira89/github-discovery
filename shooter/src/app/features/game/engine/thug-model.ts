@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { footIk } from './foot-ik';
+import { lookTwist } from './look-twist';
 import { hitReact } from './hit-react';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -30,6 +31,10 @@ const DEFAULT_STRIDE: Record<'walk' | 'run', number> = { walk: 1.24, run: 3.0 };
 /** One-shots layered over whatever the body is doing, as rotation deltas from the rest pose. */
 const OVERLAYS = ['punch', 'shoot', 'hit', 'relaxed'];
 /** Mixamo rigs: the overlays leave the legs and hips to the gait underneath (a recoil must not stop his walk). */
+/** The legs below the hips: what steps when he turns on the spot. */
+const TURN_LEGS = /^mixamorig\w*?(UpLeg|Leg|Foot|ToeBase|Toe_End)\.quaternion$/;
+/** How hard the turning steps are laid over his standing legs (1: half and half, so they stay small steps), and how fast they come and go. */
+const TURN_STEP = { weight: 1, fade: 0.18, rate: 1.25 } as const;
 const LOWER_BODY = /^mixamorig\w*?(Hips|UpLeg|Leg|Foot|ToeBase|Toe_End)\./;
 /** Seconds to draw the gun, or put it away. */
 const DRAW_TIME = 0.35;
@@ -65,7 +70,43 @@ export class ThugLibrary {
     ).then(() => {
       draco.dispose();
       ktx2.dispose();
+      this.lendRuns(specs);
     });
+  }
+
+  /**
+   * A gunman's run carries his gun; with it shot out of his hand (spec 0051) he needs a run with empty hands. The
+   * fist-fighters have one, on the same skeleton (Mixamo's), so he borrows it: the same turns of every bone, and the
+   * hips' travel scaled to his own height.
+   */
+  private lendRuns(specs: readonly ThugSpec[]): void {
+    const donor = specs.map((s) => (s.kind === 'grunt' ? this.ready.get(s.name) : undefined)).find((p) => p?.clips.has('run') && !p.clips.has('shoot'));
+    const lent = donor?.clips.get('run');
+    if (!donor || !lent) return;
+    const HIPS = /Hips\.position$/;
+    // How high his hips ride: the largest part of their first key (the rigs stand along their own z, in centimetres).
+    const hipsY = (c: THREE.AnimationClip) => {
+      const v = c.tracks.find((t) => HIPS.test(t.name))?.values;
+      return v ? Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) : 0;
+    };
+    for (const p of this.ready.values()) {
+      const own = p.clips.get('run');
+      if (!own || !p.clips.has('shoot') || p.clips.has('run_unarmed')) continue;
+      const bones = new Set(own.tracks.map((t) => t.name));
+      const a = hipsY(lent);
+      const b = hipsY(own);
+      const scale = a && b ? b / a : 1;
+      const tracks = lent.tracks
+        // Every bone's turn, and the hips' travel; the other bones keep their own lengths.
+        .filter((t) => bones.has(t.name) && (t.name.endsWith('.quaternion') || HIPS.test(t.name)))
+        .map((t) => {
+          const c = t.clone();
+          if (HIPS.test(t.name)) for (let i = 0; i < c.values.length; i++) c.values[i] *= scale;
+          return c;
+        });
+      p.clips.set('run_unarmed', new THREE.AnimationClip('run_unarmed', lent.duration, tracks));
+      p.strides['run_unarmed'] = (donor.strides['run'] ?? donor.stride.run) * scale;
+    }
   }
 
   /** Registers a loaded model (also used by tests). */
@@ -121,6 +162,10 @@ function prepare(gltf: GLTF): Prepared {
       if (c) clips.set(`legs:${g}`, new THREE.AnimationClip(`legs:${g}`, c.duration, c.tracks.filter((t) => LOWER_BODY.test(t.name))));
     }
   }
+  // Stepping round on the spot (Motion.turn): the walk's legs alone (not the hips, which would carry his chest with
+  // them), under whatever the rest of him is doing. The walk, not the sidesteps: those are crouched, and he would dip.
+  const steps = clips.get('walk_relaxed') ?? clips.get('walk');
+  if (steps) clips.set('turn', new THREE.AnimationClip('turn', steps.duration, steps.tracks.filter((t) => TURN_LEGS.test(t.name))));
   let stride = { ...DEFAULT_STRIDE };
   let strides: Record<string, number> = {};
   gltf.scene.traverse((o) => {
@@ -251,8 +296,24 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   let playingAim = false;
   if (aim) h.setAiming = (on: boolean) => (aiming = on);
 
+  // His feet stepping round on the spot, laid over the legs of whatever stance he stands in.
+  const turnSteps = action('turn');
+  let turnWeight = 0;
+  const stepRound = (dt: number, turn: number): void => {
+    if (!turnSteps) return;
+    const was = turnWeight;
+    turnWeight = turn ? Math.min(1, was + dt / TURN_STEP.fade) : Math.max(0, was - dt / TURN_STEP.fade);
+    if (turnWeight > 0 && was <= 0) turnSteps.reset().play();
+    if (turnWeight <= 0 && was > 0) turnSteps.stop();
+    else if (turnWeight > 0) {
+      turnSteps.timeScale = TURN_STEP.rate;
+      turnSteps.setEffectiveWeight(turnWeight * TURN_STEP.weight);
+    }
+  };
+
   const plant = footIk(model);
   const react = hitReact(model);
+  const look = lookTwist(model);
   h.struck = (point, dir, force) => react?.strike(point, dir, force);
   let limp = false;
   h.figure = model;
@@ -272,6 +333,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   const loco = new Map<string, { action: THREE.AnimationAction; weight: number; on: boolean }>();
   const locoTargets: Record<string, number> = { walk: 1, run: 0, strafe_l: 0, strafe_r: 0, walk_back: 0 };
   let locoFade = 0;
+  let runningNow = false;
   let locoPhase = 0;
   let locoLegs = false;
   let inLoco = false;
@@ -297,7 +359,13 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       const r = Math.max(0, right / l);
       const lf = Math.max(0, -right / l);
       const sum = f + b + r + lf || 1;
-      const running = THREE.MathUtils.smoothstep(Math.abs(m.speed), RUN_FROM - 0.4, RUN_FROM + 0.4);
+      // Walk or run, decided with a margin (2026-12-20, "still shaking when running"): the two clips' footfalls don't
+      // line up on the shared phase, so a man held between them (a search at 2.4 m/s sat in the old blend band, and his
+      // speed jitters frame to frame) had his legs pulled two ways. Now he is one or the other; the switch fades.
+      // (The man's own gait decides, with its margin: enemy.ts.)
+      if (m.state === 'run') runningNow = true;
+      else if (m.state === 'walk') runningNow = false;
+      const running = runningNow ? 1 : 0;
       locoTargets['walk'] = (f / sum) * (1 - running);
       locoTargets['run'] = (f / sum) * running;
       locoTargets['walk_back'] = b / sum;
@@ -366,12 +434,16 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     }
     // A sidestep or a back step this build doesn't have (an older file): the plain walk or run.
     if (GAITS.includes(m.state) && !thug.clips.has(m.state)) m = { ...m, state: m.speed > RUN_FROM ? 'run' : 'walk' };
-    const aimNow = aiming && !calm && m.state !== 'death' && !fallClip;
+    // His gun shot away (spec 0051): empty hands, as a calm man's, and a run with his arms pumping.
+    const unarmed = gunGone && thug.clips.has('shoot');
+    const loose = calm || unarmed;
+    const aimNow = aiming && !loose && m.state !== 'death' && !fallClip;
+    stepRound(dt, m.state === 'idle' && !fallClip ? (m.turn ?? 0) : 0);
     if (aim && aimNow !== playingAim) {
       if (aimNow) aim.reset().setEffectiveWeight(1).fadeIn(FADE).play();
       else aim.fadeOut(FADE);
     }
-    const blending = canBlend && !!m.move && !calm && GAITS.includes(m.state);
+    const blending = canBlend && !!m.move && !loose && GAITS.includes(m.state);
     if (blending !== inLoco) {
       inLoco = blending;
       if (blending) {
@@ -382,8 +454,8 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     }
     blendGaits(dt, blending, m, aimNow);
     if (blending) playingAim = aimNow;
-    else if (m.state !== state || calm !== playingCalm || aimNow !== playingAim) {
-      const relaxedClip = calm && m.state !== 'death' ? baseAction(`${m.state}_relaxed` as MotionState) : undefined;
+    else if (m.state !== state || loose !== playingCalm || aimNow !== playingAim) {
+      const relaxedClip = loose && m.state !== 'death' ? baseAction(m.state === 'run' ? 'run_unarmed' : `${m.state}_relaxed`) : undefined;
       const legs = aimNow ? baseAction(`legs:${m.state}`) : undefined;
       const next = relaxedClip ?? legs ?? baseAction(m.state) ?? baseAction('idle');
       if (next && next !== current) {
@@ -396,7 +468,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
         current = next;
       }
       state = m.state;
-      playingCalm = calm;
+      playingCalm = loose;
       playingAim = aimNow;
     }
     if (blending) {
@@ -411,6 +483,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     if (!characterView.animates(model, model.id) && motion.state !== 'death') return;
     mixer.update(pending);
     if (plant && h.floorAt && motion.state !== 'death') plant(pending, h.root.position.y, h.floorAt);
+    if (motion.state !== 'death') look?.apply(motion.twist ?? 0);
     if (motion.state !== 'death') react?.update(pending);
     pending = 0;
   };

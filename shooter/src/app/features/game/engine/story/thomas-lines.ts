@@ -118,6 +118,35 @@ export const THOMAS = {
   dockLast: 'The last crate is aboard. I am out of time, and I am still on the wrong side of the water.',
   outroDock:
     "Twelve crates on a boat called Marigold. A thirteenth, empty and cold. Jack's alive. And he doesn't know which one I am. Neither do I.",
+  // The Whitlock (spec 0055).
+  wlArrive: "Linden Avenue. Lindens, like the leaves on my shoes. A prowl car outside her door, and one cop who'd rather be in bed.",
+  wlCordon: "The front's taped and watched. A house like this always has a back.",
+  wlTheySay: "They're saying.",
+  wlAlley: "The alley. A cop with a flashlight walks it like he's counting the cobbles.",
+  wlLadderUp: "The ladder's pulled up, out of reach. I need something long.",
+  wlBroom: "A broom. They'll miss it less than I'd miss a way up.",
+  wlClatter: "That ladder came down like a dropped tray. Somebody heard it.",
+  wlEscape: "Three floors of iron and other people's windows. Low and slow.",
+  wlWindow: "Her window. Unlatched. Either she trusted the city, or somebody else came in this way.",
+  wlRooms: "Eleanor Graves's rooms. Too tidy. Nobody lives this neat. Somebody cleaned up after her.",
+  wlRugRead: "The rug's been moved and laid back square. Nobody squares a rug unless they lifted it.",
+  wlRug: "The boards under the rug are scrubbed pale. You don't scrub a floor that clean unless something was on it.",
+  wlTossed: "Loud. If anyone's listening downstairs, they heard that. But there it is, under the rug.",
+  wlBoardNeedKnife: "One board's loose. I need something thin to get under it.",
+  wlKnife: "A butter knife, tip bent. It's done this job before.",
+  wlBoard: "Something under the board. Wrapped in oilcloth. She hid it where the people who cleaned up wouldn't look.",
+  wlKey: "A key in the door. Out in the hall. They're coming in.",
+  wlHidden: "Mothballs and fur. Don't breathe.",
+  wlCrewGone: "They came for what's in my pocket, and went home without it. Out the way I came, and up.",
+  wlRoof: "The roofs. The city lays itself out up here, like it's got nothing to hide.",
+  wlChase: "Feet on the iron below. They found the window.",
+  wlView: "Out on the water, Dock Seven's lamps. From up here, you'd never know anything happened there.",
+  wlNotYet: "Not with them on my heels.",
+  wlDecide: "Her notebook. My name's in it, more than once. I could keep it whole. Or I could tear those pages out, and nobody would ever know I was here.",
+  wlKeep: "Whole. Whatever I was to her, it's written down. I won't lie to myself with a torn page.",
+  wlTear: "Torn. Some things you carry better in your head than in your pocket.",
+  outroWhitlock:
+    "Saint Lucan. The Odeon. Four one seven. Three more doors, and behind every one of them, the day crew, cleaning up after a woman who wrote everything down.",
 } as const;
 
 /** What Thomas says reading a clue or looking at a thing (the card shows VESPER's text; this is him saying it). */
@@ -129,6 +158,15 @@ export const THOMAS_READS: Record<string, string> = {
   dockChalkboard: "The foreman's tally. Twelve strokes, and a thirteenth chalked on after. Where the ship is bound has been rubbed out. Where the name goes, somebody drew an eye.",
   dockFrostCrate:
     "Frost. Inside a crate. Rubber tubing, like a hospital, and a wristband. Four one seven. No body. Somebody was kept cold in here, and somebody took them out.",
+  // The Whitlock (spec 0055).
+  whitNotebook:
+    "Her notebook. Four one seven, moved again. Saint Lucan, ward C, nights only. The Odeon, Thursdays, back row. T. And in the margins, over and over, my name.",
+  whitFolders: "Patient folders, a dozen, all empty. Numbers on the tabs. Four one seven has been opened so often the crease has gone soft.",
+  whitDiploma: "Vesper Medical College. Eleanor Graves, Doctor of Medicine. The glass is clean. Everything in here is clean.",
+  whitFrame: "A double frame, face down. Her, laughing at whoever held the camera. And on the other side, nothing. Somebody cut the picture out with a razor.",
+  whitRadio: "Car Nine. Nobody goes up until the day crew has been through. The day crew. Not the coroner. Not the police.",
+  whitTransfer: "No times on the timetable. And a transfer in the bench, punched for Linden Avenue. The twin of the one in my coat.",
+  whitCellar: "New chain, new lock, oiled. Two pairs of rubber soles in the mud, in and out. Somebody has their own way into this house.",
   // The opening (spec 0037). `photo` before the TV bulletin, `photoAfterTv` after it (the user's decision of
   // 2026-12-17). The late edition is at the Delancey newsstand: the TV gave her name and face, so the paper gives the
   // hours (rule 9: Thomas doesn't see what they mean).

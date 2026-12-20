@@ -26,7 +26,7 @@ export const SKILL_INFO: Record<Skill, { name: string; desc: string; perRank: st
   double_jump: { name: 'Double jump', desc: '[Space] again in mid-air', perRank: '+2% both jumps' },
   dive: { name: 'Dive', desc: '[Q] a shootdodge the way he moves', perRank: '+10% long, +20% high' },
   read_room: { name: 'Read the room', desc: 'Detective mode sees further, and hears', perRank: 'heard men, then paths, then guns' },
-  disarm: { name: 'Disarm shot', desc: 'A round on the gun hand knocks the gun away', perRank: '+1 cm to aim at' },
+  disarm: { name: 'Disarm shot', desc: 'A hit may knock the gun from his hand', perRank: '+5% chance' },
 };
 
 export const SKILL_MAX_RANK = 20;
@@ -199,13 +199,13 @@ export class Progression {
               ? 'And the path a man walked'
               : `And guns, and full pockets${r > 2 ? `, +${r - 2} m` : ''}`;
       case 'disarm':
-        return `Within ${Math.round(this.disarmRadius * 100)} cm of the gun`;
+        return `${Math.round(this.disarmChance * 100)}% of hits`;
     }
   }
 
-  /** The disarm shot (spec 0051): how near the gun in his hand a round must pass (m). */
-  get disarmRadius(): number {
-    return 0.16 + 0.01 * this.rank('disarm');
+  /** The disarm shot (spec 0051, the user 2026-12-19): the odds that a hit on an armed man takes his gun. */
+  get disarmChance(): number {
+    return Math.min(1, 0.15 + 0.05 * this.rank('disarm'));
   }
 
   view(): ProgressView {

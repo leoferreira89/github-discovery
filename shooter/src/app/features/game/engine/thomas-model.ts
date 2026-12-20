@@ -64,6 +64,10 @@ const AIM_BACK = { curl: 0.6, arch: 0.04 };
 const AIM_BLEND = 0.12;
 /** Of those, the arm holds: blended in and out by weight. */
 const HOLDS = ['pistol', 'unarmed'];
+/** His hands against the model's (the user: "a bit too big, they could decrease 20%"). */
+const HAND_SCALE = 0.8;
+/** Empty hands: how much of the clips' finger curl is taken off (0 none, 1 dead straight). */
+const OPEN_HAND = 0.6;
 
 /**
  * Swaps the primitive Thomas for the rigged, animated Blender model once it has loaded. The primitive body stays as
@@ -205,6 +209,18 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     wrote: bone.quaternion.clone(),
   }));
   const coat = coatSim(model);
+
+  // His hands (the user, 2026-12-19). A fifth smaller than the model's: the hand bones are scaled, and what he holds
+  // scaled back. And empty, they hang open: the clips curl his fingers in at a right angle (made to hold a grip),
+  // which reads as an L at the end of his arm, so with no gun out most of that curl is taken off.
+  const hands = ['Left', 'Right'].map((s) => model.getObjectByName(`mixamorig${s}Hand`)).filter((b): b is THREE.Object3D => !!b);
+  for (const hand of hands) for (const c of hand.children) if (!(c as THREE.Bone).isBone) c.scale.multiplyScalar(1 / HAND_SCALE);
+  const fingers = ['Left', 'Right']
+    .flatMap((s) => [1, 2, 3].map((i) => model.getObjectByName(`mixamorig${s}HandIndex${i}`)))
+    .filter((b): b is THREE.Object3D => !!b)
+    .map((bone) => ({ bone, clean: bone.quaternion.clone(), wrote: bone.quaternion.clone() }));
+  let openHands = 0;
+  const STRAIGHT = new THREE.Quaternion();
   let aimWeight = 0;
   let armsOn: THREE.AnimationAction | undefined;
   const qChest = new THREE.Quaternion();
@@ -388,6 +404,16 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
         o.quaternion.slerpQuaternions(rest, qParent.invert().multiply(qAhead), gunAhead);
       }
     } else for (const { o, rest } of mounts) o.quaternion.copy(rest);
+    for (const hand of hands) hand.scale.setScalar(HAND_SCALE);
+    // (As the aim above: each finger back to its clip's own value first, so the opening never adds up.)
+    const open = grip === 'none' && !punching && !climbing;
+    openHands = open ? Math.min(1, openHands + dt / GRIP_BLEND) : Math.max(0, openHands - dt / GRIP_BLEND);
+    for (const k of fingers) {
+      if (k.bone.quaternion.equals(k.wrote)) k.bone.quaternion.copy(k.clean);
+      else k.clean.copy(k.bone.quaternion);
+      if (openHands > 0) k.bone.quaternion.slerp(STRAIGHT, OPEN_HAND * openHands);
+      k.wrote.copy(k.bone.quaternion);
+    }
     // Last, on the finished pose: the skirt of his coat (coat-sim.ts).
     coat?.update(dt, h.root.position.y);
   };

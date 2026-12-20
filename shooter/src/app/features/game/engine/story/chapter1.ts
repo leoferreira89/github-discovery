@@ -18,7 +18,9 @@ import { HALL_SPOTS } from '../map/rooms/hall';
 import { HARTS_ROOM_SPOTS } from '../map/rooms/harts-room';
 import { SHAFT_SPOTS } from '../map/rooms/shaft';
 import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH } from '../map/rooms/tunnel';
-import { BACKROOM_GUARDS, BACKROOM_SPOTS } from '../map/rooms/backroom';
+import { BACKROOM_BOUNDS, BACKROOM_GUARDS, BACKROOM_NAV, BACKROOM_ORIGIN, BACKROOM_SPOTS } from '../map/rooms/backroom';
+import { Nav } from './nav';
+import type { Trace } from '../detective';
 import { BAR_SPOTS, BEHIND_BAR } from '../map/rooms/bar';
 import { GUNSMITH_SPOTS } from '../map/rooms/gunsmith';
 import { RANGE_SPOTS } from '../map/rooms/range';
@@ -27,17 +29,18 @@ import { FLAT_SPOTS } from '../map/rooms/flat';
 import { HOTEL_SPOTS } from '../map/rooms/hotel';
 import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
 import { PED_SPOTS, streetVoice } from '../map/pedestrians';
-import { RIVER_GATE_CHAIN, RIVER_GATE_LEAF, riverGateYaw, STORY_SPOTS } from '../map/story-dressing';
+import { RIVER_FERRY, RIVER_GATE_CHAIN, RIVER_GATE_LEAF, riverGateYaw, STORY_SPOTS } from '../map/story-dressing';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
 import { SoundBank, voiceSlug } from '../sound-bank';
 import type { ThugLibrary } from '../thug-model';
 import { XP } from '../progression';
 import type { WeaponId } from '../weapon';
-import { pick, SFX } from '../sfx';
+import { pick, SFX, STREET } from '../sfx';
 import { ROCK } from '../rock-throw';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
 import { subdueOutcome } from './perception';
+import type { WhitlockProps } from './chapter3';
 import type { Chapter, DockSaved } from './chapter';
 import type { Dock } from '../map/dock/dock';
 import { choreographClear, TAKEDOWNS } from './takedowns';
@@ -95,6 +98,10 @@ export interface StoryHost {
   leaveRoom(): void;
   /** The back room's card-table cash is in his pocket: off the table. */
   takeBackroomCash(): void;
+  /** The back room's main switch (spec 0053): its bulbs off, or on again. */
+  backroomPower(on: boolean): void;
+  /** The spare key on its board, the padlock on the floor plate: shown, or gone. */
+  backroomProp(which: 'spareKey' | 'padlock', shown: boolean): void;
   /** The Last Call's jukebox plays `song` (public/audio/music/juke_<song>.ogg). */
   playSong(song: string): void;
   /** A conversation (spec 0017) over the paused street (status 'reading'), or null when it is over. */
@@ -126,6 +133,8 @@ export interface StoryHost {
   loadModel(url: string): Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null>;
   /** Dock Seven's own things (spec 0043): its gates, its boat, where its searchlight falls. */
   readonly dock: Dock;
+  /** The Whitlock's things (spec 0055): its drop ladder, her rug and board, her window. */
+  readonly whitlock: WhitlockProps | null;
   /** The air outdoors: the fog's density (the street's is 0.016) and how much of the dawn is in the sky, 0..1. */
   setAtmosphere(fog: number, dawn: number): void;
   /** His guns are taken off him (bare hands only), or he has them back. */
@@ -504,6 +513,7 @@ const OBJECTIVES = {
   riverside: 'Find out what Hart found at the Riverside.',
   room: 'Find the Eye\'s "room" on Delancey.',
   backroom: "Find where the Eye's crates go from here.",
+  plateKey: 'The floor plate is padlocked. The foreman carries the keys; the bookkeeper keeps a spare.',
   docks: 'Follow Hart to the docks: through Delancey Freight.',
   yard: 'Find what the Eye is moving through the yard.',
   ambush: 'Someone stayed in the back seat. Get to the black car.',
@@ -526,6 +536,7 @@ const ROCK_PILES: readonly { x: number; y: number; z: number }[] = [
   { x: -54.5, y: streetFloorY(-54.5, 9.2), z: 9.2 },
   { x: YARD_X - 7, y: streetFloorY(YARD_X - 7, -9.2), z: -9.2 },
   { x: BACKROOM_SPOTS.arrive.x - 0.5, y: 0, z: BACKROOM_SPOTS.arrive.z + 0.7 },
+  { ...BACKROOM_SPOTS.rocks, y: 0 },
 ];
 /**
  * The apartment's loops, each from its own spot (2026-12-18: they used to be the same in every room): their level close
@@ -584,13 +595,32 @@ const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
  * bookkeeper between his desk and the door; the tinsmith; and the bay man with the Thompson.
  */
 const BACKROOM_MEN: GuardSpec[] = [
-  // Over his shoulder down the west lane every 12 s, for 3 (plus the turn): the lane has its windows; the door's nook
-  // stays just out of his look.
-  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', glance: { facing: Math.PI / 2, every: 12, hold: 3 } },
-  { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI, kind: 'gunner', voice: 4, gun: 'pistol', patrol: BACKROOM_GUARDS.aisle },
-  { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', patrol: BACKROOM_GUARDS.desk },
-  { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol' },
-  { id: 'bay', role: 'room', ...BACKROOM_GUARDS.bay[0], facing: -Math.PI / 2, kind: 'gunner', voice: 3, gun: 'tommy', patrol: BACKROOM_GUARDS.bay },
+  // Six men in a house three times the size (spec 0053), every one of them wary: they notice by degrees.
+  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', wary: true, glance: { facing: 0, every: 14, hold: 3 } },
+  { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.aisle },
+  { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.desk },
+  { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol', wary: true, glance: { facing: 0, every: 16, hold: 3 } },
+  { id: 'bay', role: 'room', ...BACKROOM_GUARDS.bay[0], facing: 0, kind: 'gunner', voice: 3, gun: 'tommy', wary: true, patrol: BACKROOM_GUARDS.bay },
+  { id: 'foreman', role: 'room', ...BACKROOM_GUARDS.foreman[0], facing: 0, kind: 'gunner', voice: 2, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.foreman },
+];
+/** The back room's tools (spec 0053). */
+const BACKROOM_TOOLS = {
+  /** The fuse box: the roamer notices after this long (s), and takes this long at the box (s). */
+  fuseNoticed: 8,
+  fuseMend: 4,
+  /** The wireless: heard this far (m), plays this long (s), and can be turned up again after this (s). */
+  radioHeard: 11,
+  radioPlays: 12,
+  radioAgain: 25,
+  /** Lifting the foreman's keys: this near (m), behind him, crouched. */
+  lift: 1.3,
+} as const;
+const RADIO_SONG = 'audio/music/juke_delancey_shuffle.ogg';
+/** What a detective would notice in there (spec 0052: seen only in detective mode). */
+const BACKROOM_TRACES: readonly Trace[] = [
+  { id: 'brTraceChute', kind: 'board', label: 'Coal dust, and a chute door that swings: it runs under the card room', ...BACKROOM_SPOTS.chuteTop, to: BACKROOM_SPOTS.chuteFoot },
+  { id: 'brTraceKeys', kind: 'smoke', label: "Cigar ash, the same round every time: the foreman's, and the keys are on his belt", x: BACKROOM_ORIGIN.x + 7.2, z: BACKROOM_ORIGIN.z - 2.2, to: BACKROOM_GUARDS.foreman[2], required: true },
+  { id: 'brTraceDrag', kind: 'drag', label: 'Sawdust dragged in one line: the crates end at the floor plate', x: BACKROOM_ORIGIN.x + 6.8, z: BACKROOM_ORIGIN.z + 7.6, to: BACKROOM_SPOTS.trapdoor },
 ];
 /** O1 (spec 0041 §6): the bookkeeper, alerted this many seconds while he lives, has rung the yard. */
 const RING_YARD_AFTER = 5;
@@ -777,6 +807,15 @@ const HART_VO = { car: 'audio/vo/hart/which_one_are_you.ogg', trunk: 'audio/vo/h
 /** Along the river road the rain thins from here to nothing at the quay (spec 0042). */
 const RAIN_STOPS = { from: QUAY_X - 50, to: QUAY_X - 10 };
 const QUAY_LOOK = { x: QUAY_X - 1.6, z: 0 };
+/**
+ * The getaway (2026-12-19, the user: the car backed down to a dead end "and there is nowhere for it to have
+ * escaped"): it backs down the river road and up the ferry's ramp, and she takes it over the river to Dock Seven.
+ * Where the car stops on her deck (world x), where her ramp meets the kerb, and when (s, from the car aboard) her ramp
+ * comes up, her lines go and she sails; how fast she goes, and how far out she is gone in the fog.
+ */
+const FERRY_CAR_X = RIVER_FERRY.x + 9.5;
+const FERRY_KERB = RIVER_FERRY.x - 2;
+const FERRY = { rampUp: 5, linesGo: 7, sails: 8.5, speed: 3.6, accel: 0.3, gone: 170 } as const;
 
 export class Chapter1 implements Chapter {
   readonly guards: GuardSystem;
@@ -792,6 +831,14 @@ export class Chapter1 implements Chapter {
   private takedowns = 0;
   /** Seconds the back room's bookkeeper has been alerted and alive (spec 0041 O1: at RING_YARD_AFTER he rings the yard). */
   private bookkeeperAlert = 0;
+  /** The back room's main switch (spec 0053): seconds the power has been off (null: on), and seconds the roamer has been at the box. */
+  private fuseOut: number | null = null;
+  private fuseMending = 0;
+  /** The wireless: seconds it has left to play, and until it can be turned up again. */
+  private radioFor = 0;
+  private radioWait = 0;
+  /** What a detective notices (spec 0052): the back room's, for now. */
+  readonly traces = BACKROOM_TRACES;
   /** The body whose pockets are open (spec 0016), and a clue taken from them, read once they're put away. */
   private searching: Guard | null = null;
   private takenClue: string | null = null;
@@ -842,6 +889,10 @@ export class Chapter1 implements Chapter {
   private rainStopped = false;
   private looking = false;
   private car: THREE.Object3D | null = null;
+  /** The ferry the car gets away on (map/story-dressing), and seconds since the car was aboard (-1: not yet / gone). */
+  private ferry: THREE.Object3D | null = null;
+  private ferryTime = -1;
+  private ferrySpeed = 0;
   private carLight: THREE.SpotLight | null = null;
   private ended = false;
   private lightsOut = 0;
@@ -877,6 +928,7 @@ export class Chapter1 implements Chapter {
     };
     host.setRain(1); // it rains all night, until the quay (spec 0042)
     this.guards = new GuardSystem(guardHost);
+    this.guards.nav = new Nav(BACKROOM_NAV, () => host.boxes, BACKROOM_BOUNDS);
     for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN, ...HOTEL_MEN]) this.guards.spawn(s);
     this.buildInteractables();
     host.sounds.preload([...GUNSHOTS, ...TOMMY, ...PUNCHES.slice(0, 2), ...THUDS.slice(0, 2), DOORS[0]]);
@@ -940,6 +992,7 @@ export class Chapter1 implements Chapter {
       this.thought('logBurnt');
     }
     this.updateBookkeeper(dt);
+    this.updateBackroomTools(dt);
     // Into 305 for the first time (spec 0026).
     const r305 = HOTEL_FLOOR_SPOTS.eye;
     if (!this.seen.has('in305') && Math.abs(p.x - (r305.x + 1.0)) < 2.7 && p.z > r305.z - 4.2 && p.z < r305.z + 1.0) {
@@ -974,6 +1027,7 @@ export class Chapter1 implements Chapter {
     this.updateBehindBar(dt, p.x, p.z);
     this.updateGunsmith(dt, p.x, p.z);
     this.updateAmbush(dt);
+    this.updateFerry(dt);
   }
 
   /**
@@ -989,6 +1043,46 @@ export class Chapter1 implements Chapter {
     this.seen.add('roomRang');
     this.guards.yardWarned = true;
     this.host.emit({ type: 'note', text: 'SOMEBODY RANG THE YARD' });
+  }
+
+  /** The back room's fuse box and wireless (spec 0053). */
+  private updateBackroomTools(dt: number): void {
+    const T = BACKROOM_TOOLS;
+    if (this.radioWait > 0) this.radioWait -= dt;
+    if (this.radioFor > 0) {
+      this.radioFor -= dt;
+      // Somebody got to it, or it has played long enough: off.
+      const R = BACKROOM_SPOTS.radio;
+      const reached = this.guards.guards.some((g) => g.alive && g.spec.role === 'room' && Math.hypot(g.enemy.position.x - R.x, g.enemy.position.z - R.z) < 1.6);
+      if (reached || this.radioFor <= 0) {
+        this.radioFor = 0;
+        this.host.sounds.stop('radio');
+      }
+    }
+    if (this.fuseOut === null) return;
+    this.fuseOut += dt;
+    const r = this.guards.guards.find((g) => g.spec.id === 'aisle' && g.spec.role === 'room');
+    if (!r?.alive || !r.unaware) return; // nobody to mend it: the dark stays
+    const F = BACKROOM_SPOTS.fuse;
+    const e = r.enemy.position;
+    if (Math.hypot(e.x - F.x, e.z - F.z) < 1.4) {
+      // At the box: he stands there with it a moment, and the bulbs come back.
+      r.pause = Math.max(r.pause, 0.5);
+      this.fuseMending += dt;
+      if (this.fuseMending < T.fuseMend) return;
+      this.fuseOut = null;
+      this.host.backroomPower(true);
+      this.host.sounds.play(pick(SFX.pickup), 0.4);
+      this.guardSays(r, 'Damn fuses.', true);
+      return;
+    }
+    this.fuseMending = 0;
+    // After a while in the dark he goes to it, round the shelving (story/nav.ts).
+    if (this.fuseOut > T.fuseNoticed && r.state !== 'walk') {
+      r.target = { x: F.x, z: F.z + 0.6 };
+      r.setState('walk');
+      this.guardSays(r, 'Fuse again. I got it.', true);
+    }
   }
 
   /** The river gate: chained shut until the river road opens to him, then its leaves swing back (and stay so). */
@@ -1138,6 +1232,16 @@ export class Chapter1 implements Chapter {
     this.guards.dispose();
     if (this.car) this.host.scene.remove(this.car);
     this.car = null;
+    // The ferry back at her stage, as the map has her.
+    const f = this.ferry;
+    if (f) {
+      f.position.x = RIVER_FERRY.x;
+      f.visible = true;
+      const ramp = f.getObjectByName(RIVER_FERRY.ramp);
+      if (ramp && this.rampDown !== null) ramp.rotation.z = this.rampDown;
+      const lines = f.getObjectByName(RIVER_FERRY.lines);
+      if (lines) lines.visible = true;
+    }
     for (const pile of this.rockMeshes) this.host.scene.remove(pile);
     const first = this.rockMeshes[0]?.children[0] as THREE.Mesh | undefined;
     first?.geometry.dispose();
@@ -1360,12 +1464,28 @@ export class Chapter1 implements Chapter {
     sight('ledger', B.ledger, 0.9, 'THE LEDGER');
     sight('shutter', B.shutter, 1.3, 'THE LOADING SHUTTER');
     // The trapdoor under the hoist (spec 0025): first he works out what it is, then he goes down.
-    add('trapdoor', B.trapdoor, 1.1, () => (this.seen.has('trapdoor') ? 'DOWN THE TRAPDOOR' : 'THE FLOOR PLATE'), () => {
+    const plate = () => (!this.seen.has('trapdoor') ? 'THE FLOOR PLATE' : this.seen.has('plateOpen') ? 'DOWN THE TRAPDOOR' : this.seen.has('plateKey') ? 'UNLOCK THE PLATE' : 'THE PADLOCK');
+    add('trapdoor', B.trapdoor, 1.1, plate, () => {
       if (!this.seen.has('trapdoor')) return this.look('trapdoor', SIGHTS['trapdoor']);
+      if (!this.seen.has('plateOpen')) {
+        if (!this.seen.has('plateKey')) {
+          // Locked (spec 0053): the way down is somebody's key.
+          this.host.sounds.play(pick(SFX.hitMetal), 0.25);
+          this.host.emit({ type: 'note', text: 'PADLOCKED' });
+          this.say('THOMAS', 'A padlock the size of my fist. Somebody in here carries the key. A man like the Eye keeps a spare.', null);
+          this.setObjective(OBJECTIVES.plateKey);
+          return;
+        }
+        this.seen.add('plateOpen');
+        this.host.backroomProp('padlock', false);
+        this.host.sounds.play(pick(SFX.pickup), 0.5);
+        this.host.emit({ type: 'note', text: 'THE PLATE IS OPEN' });
+        return;
+      }
       this.host.sounds.play(pick(DOORS), 0.3);
       this.host.enterRoom('tunnel');
       // The room found, and the way its crates go: on down the line.
-      if (this.objective === OBJECTIVES.room || this.objective === OBJECTIVES.backroom) this.setObjective(OBJECTIVES.docks);
+      if (this.objective === OBJECTIVES.room || this.objective === OBJECTIVES.backroom || this.objective === OBJECTIVES.plateKey) this.setObjective(OBJECTIVES.docks);
       if (!this.seen.has('inTunnel')) {
         this.seen.add('inTunnel');
         this.thought('tunnelIn');
@@ -1387,6 +1507,78 @@ export class Chapter1 implements Chapter {
       this.host.emit({ type: 'gain', text: '$40', icon: '/ui/loot/loot_money.png' });
       this.thought('cash');
     });
+    // Spec 0053: the key, two ways; the fuse box; the wireless; three places to hide; the coal chute.
+    const gotKey = (how: string) => {
+      this.seen.add('plateKey');
+      this.host.sounds.play(pick(SFX.pickup), 0.5);
+      this.host.emit({ type: 'gain', text: how, icon: '/ui/loot/loot_money.png' });
+      if (this.objective === OBJECTIVES.plateKey) this.setObjective(OBJECTIVES.backroom);
+    };
+    add('brKeyBoard', B.keyBoard, 1.0, () => (this.seen.has('plateKey') || this.seen.has('spareTaken') ? null : 'TAKE THE SPARE KEY'), () => {
+      this.seen.add('spareTaken');
+      this.host.backroomProp('spareKey', false);
+      gotKey('THE SPARE KEY');
+    });
+    // The foreman's own: lifted off his belt from behind, crouched, while he suspects nothing; or taken once he is down.
+    const foreman = () => this.guards.guards.find((g) => g.spec.id === 'foreman' && g.spec.role === 'room');
+    const host = this.host;
+    const liftable = (): string | null => {
+      const f = foreman();
+      if (!f || this.seen.has('plateKey')) return null;
+      if (!f.enemy.alive) return 'TAKE HIS KEYS';
+      const p = host.player;
+      const dx = p.position.x - f.enemy.position.x;
+      const dz = p.position.z - f.enemy.position.z;
+      const behind = dx * -Math.sin(f.enemy.facing) + dz * -Math.cos(f.enemy.facing) < 0;
+      return f.unaware && f.notice < 0.3 && p.crouching && behind && Math.hypot(dx, dz) < BACKROOM_TOOLS.lift ? 'LIFT HIS KEYS' : null;
+    };
+    this.interactables.push({
+      id: 'brForemanKeys',
+      get x() {
+        return foreman()?.enemy.position.x ?? 0;
+      },
+      get z() {
+        return foreman()?.enemy.position.z ?? 0;
+      },
+      radius: 1.5,
+      prompt: liftable,
+      use: () => {
+        const lifted = foreman()?.enemy.alive === true;
+        gotKey("THE FOREMAN'S KEYS");
+        if (lifted) this.host.addXp(XP.takedownBonus);
+      },
+      meshes: [],
+    });
+    add('brFuse', B.fuse, 1.0, () => (this.fuseOut === null ? 'PULL THE MAIN SWITCH' : null), () => {
+      this.fuseOut = 0;
+      this.fuseMending = 0;
+      this.host.backroomPower(false);
+      this.host.sounds.play(pick(SFX.hitMetal), 0.35);
+      this.host.emit({ type: 'note', text: 'THE LIGHTS GO OUT' });
+    });
+    add('brRadio', B.radio, 1.0, () => (this.radioWait > 0 ? null : 'TURN THE WIRELESS UP'), () => {
+      this.radioFor = BACKROOM_TOOLS.radioPlays;
+      this.radioWait = BACKROOM_TOOLS.radioAgain;
+      this.host.sounds.play(RADIO_SONG, 0.4, 0, 0, 'radio');
+      this.guards.hearNoise(B.radio.x, B.radio.z, BACKROOM_TOOLS.radioHeard, 'punch', { y: 1 });
+      this.host.emit({ type: 'note', text: 'THE WIRELESS BLARES' });
+    });
+    const hide = (id: string, spot: { x: number; z: number }, label: string) =>
+      add(id, spot, 1.0, () => (host.player.hidden ? 'STEP OUT' : this.guards.awareness() === 'combat' ? null : label), () => {
+        host.sounds.play(pick(DOORS), 0.25);
+        host.player.setHidden(!host.player.hidden);
+        if (host.player.hidden) host.emit({ type: 'note', text: 'HIDDEN' });
+      });
+    hide('brLocker', B.locker, 'HIDE IN THE LOCKER');
+    hide('brHideCrate', B.hideCrate, 'HIDE IN THE CRATE');
+    hide('brTarp', B.tarp, 'UNDER THE TARP');
+    const crawl = (id: string, from: { x: number; z: number }, to: Spot, label: string) =>
+      add(id, from, 1.0, () => (this.guards.awareness() === 'combat' ? null : label), () => {
+        host.sounds.play(pick(DOORS), 0.3);
+        host.fade('', 1.1, () => host.enterRoom('backroom', to));
+      });
+    crawl('brChuteTop', B.chuteTop, B.chuteFoot, 'DOWN THE COAL CHUTE');
+    crawl('brChuteFoot', B.chuteFoot, B.chuteTop, 'BACK UP THE CHUTE');
     // The counting room and the tin shop (spec 0041).
     add('brPhone', B.phone, 1.0, () => 'THE FIELD TELEPHONE', () => {
       const id = this.seen.has('roomRang') ? 'brPhoneRang' : 'brPhone';
@@ -2403,7 +2595,7 @@ export class Chapter1 implements Chapter {
     const p = this.host.player.position;
     // Bodies to search (spec 0016): whatever is left in their pockets; the gate guard has Hart's matchbook.
     for (const g of this.guards.guards) {
-      if (g.alive || !g.loot?.length) continue;
+      if (g.enemy.alive || !g.loot?.length) continue;
       const e = g.enemy.position;
       if (Math.hypot(e.x - p.x, e.z - p.z) < 1.9) {
         return {
@@ -2802,7 +2994,7 @@ export class Chapter1 implements Chapter {
       void this.host.loadModel('models/npc_hart.glb').then((hart) => {
         if (!hart || this.car !== car) return;
         hart.scene.position.set(HART_SEAT.x, HART_SEAT.y, HART_SEAT.z);
-        hart.scene.rotation.y = Math.PI; // facing the car's front (-z)
+        hart.scene.rotation.y = 0; // facing the car's front (-z), as his model does (he sat backwards at PI)
         hart.scene.scale.setScalar(HART_SEAT.scale);
         car.add(hart.scene);
         const sit = hart.animations.find((c) => c.name === 'sit_chair');
@@ -2885,17 +3077,62 @@ export class Chapter1 implements Chapter {
       }
       return;
     }
-    // Fled: down the river road, faster than a man runs, and into the fog.
-    if (car) {
+    // Fled: backing down the river road, faster than a man runs, up the ferry's ramp and onto her deck.
+    this.ferry ??= this.host.scene.getObjectByName(RIVER_FERRY.name) ?? null;
+    if (car && this.ferry) {
+      const v = Math.min(15, 1.5 + this.ambushTime * 5, 0.8 + 2.2 * (FERRY_CAR_X - car.position.x));
+      car.position.x = Math.min(FERRY_CAR_X, car.position.x + dt * v);
+      car.position.y = RIVER_FERRY.deckY * THREE.MathUtils.clamp((car.position.x - FERRY_KERB) / 3.5, 0, 1);
+      if (car.position.x < FERRY_CAR_X - 0.01) return;
+      this.ferryTime = 0;
+      this.ferrySpeed = 0;
+    } else if (car) {
+      // (No ferry: into the fog as before.)
       car.position.x += dt * Math.min(15, 1.5 + this.ambushTime * 5);
       if (car.position.x < CAR_START_X) return;
-      this.host.scene.remove(car);
-      this.carLight?.dispose();
-      this.car = null;
-      this.hartMixer = null;
+      this.dropCar();
     }
     this.ambush = 'over';
   }
+
+  private dropCar(): void {
+    if (this.car) this.host.scene.remove(this.car);
+    this.carLight?.dispose();
+    this.car = null;
+    this.hartMixer = null;
+  }
+
+  /** The car aboard: her ramp comes up, her lines are let go, her horn, and she goes out into the fog with it. */
+  private updateFerry(dt: number): void {
+    const f = this.ferry;
+    if (this.ferryTime < 0 || !f) return;
+    const before = this.ferryTime;
+    this.ferryTime += dt;
+    const t = this.ferryTime;
+    this.hartMixer?.update(dt);
+    const ramp = f.getObjectByName(RIVER_FERRY.ramp);
+    const down = this.rampDown ??= ramp?.rotation.z ?? 0;
+    const k = THREE.MathUtils.smoothstep(t, FERRY.rampUp, FERRY.rampUp + 2.5);
+    if (ramp) ramp.rotation.z = down + (1.4 - down) * k;
+    if (before < FERRY.linesGo && t >= FERRY.linesGo) {
+      const lines = f.getObjectByName(RIVER_FERRY.lines);
+      if (lines) lines.visible = false;
+    }
+    if (before < FERRY.sails && t >= FERRY.sails) {
+      this.host.sounds.playAt(STREET.foghorn[0], f.position.x + 10, 0, 0.9, 200, 0, 'amb');
+    }
+    if (t < FERRY.sails) return;
+    this.ferrySpeed = Math.min(FERRY.speed, this.ferrySpeed + dt * FERRY.accel);
+    const step = this.ferrySpeed * dt;
+    f.position.x += step;
+    if (this.car) this.car.position.x += step;
+    if (f.position.x < RIVER_FERRY.x + FERRY.gone) return;
+    this.dropCar();
+    f.visible = false;
+    this.ferryTime = -1;
+  }
+
+  private rampDown: number | null = null;
 
   /** The back door is open: "Which one are you?", and the driver puts his foot down. */
   private carFlees(): void {
@@ -2907,7 +3144,7 @@ export class Chapter1 implements Chapter {
     this.guards.withdraw('ambush', CAR_STOP_X + 6, 0);
     // The slip (spec 0031): on its man if he's down where Thomas can reach him, else left in the road.
     const slipMan = this.guards.guards.find((g) => g.spec.carries === 'slip');
-    const onBody = !!slipMan && !slipMan.alive;
+    const onBody = !!slipMan && !slipMan.enemy.alive;
     if (!this.found.has('slip') && !onBody) {
       if (slipMan?.loot) slipMan.loot = slipMan.loot.filter((it) => it.id !== 'slip');
       this.seen.add('slipDropped');

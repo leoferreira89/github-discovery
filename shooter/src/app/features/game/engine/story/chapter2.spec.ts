@@ -10,10 +10,10 @@ const inside = (b: Aabb, x: number, z: number, r = 0): boolean => x > b.minX - r
 const blocked = (x: number, z: number, r = ROOM): boolean => boxes.some((b) => inside(b, x, z, r));
 
 describe('Dock Seven: the men and the ground they stand on (spec 0043)', () => {
-  it('has fourteen men, in six zones, each with his own name', () => {
+  it('has sixteen men, in six zones, each with his own name', () => {
     expect(DOCK_MEN.length).toBe(DOCK_ZONES.length);
     const all = DOCK_MEN.flat();
-    expect(all.length).toBe(14);
+    expect(all.length).toBe(16);
     expect(new Set(all.map((m) => m.id)).size).toBe(all.length);
   });
 

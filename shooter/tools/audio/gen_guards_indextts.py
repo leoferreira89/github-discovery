@@ -49,6 +49,14 @@ KIND = {
     "hurt": ("shout", E(afraid=0.55, sad=0.3, angry=0.3), 1.0, 0.8),
     # the black car's men: furious orders
     "ambush": ("shout", E(angry=0.9, surprised=0.1), 1.0, 0.85),
+    # his gun shot out of his hand (spec 0051): a small cry, no word
+    "grunt": ("shout", E(surprised=0.6, afraid=0.2, angry=0.2), 1.0, 0.8),
+    # disarmed and running: scared, breathless, quick
+    "flee": ("shout", E(afraid=0.85, surprised=0.15), 1.0, 0.8),
+    # disarmed and going back for it: sore, threatening
+    "fetch": ("shout", E(angry=0.8, disgusted=0.2), 1.0, 0.85),
+    # chapter 3's day crew talking in her rooms while Pierce hides (CREW_TALK): low, conversational, bored, a bit tense
+    "overheard": ("quiet", E(calm=0.6, disgusted=0.15, afraid=0.1), 0.8, 1.0),
 }
 
 # The lines the game plays (guards.ts and chapter1.ts), their kind, and how to spell them for the voice if the game's
@@ -83,6 +91,45 @@ LINES = [
     ("Pawn's closed. Everything's closed.", "warn"),
     ("You're a long way from your desk, Pierce.", "warn", "You're a long way from your desk Pierce."),
     ("Nothing down there but the river.", "warn"),
+    # Disarmed (spec 0051; story/guards.ts DISARM_LINES, 2026-12-19): the cry as the gun goes...
+    ("Oh!", "grunt"),
+    ("Argh!", "grunt"),
+    ("Agh!", "grunt"),
+    # ...running away...
+    ("I don't get paid enough for this!", "flee"),
+    ("Forget this, I'm out of here!", "flee"),
+    ("Shit! I'm out!", "flee"),
+    ("Not worth it. Not worth it!", "flee"),
+    ("Nobody said nothing about this!", "flee"),
+    ("Okay, okay! I'm going!", "flee"),
+    ("Don't shoot! I'm leaving!", "flee"),
+    ("To hell with this!", "flee"),
+    ("You can have the place!", "flee"),
+    ("I got kids, mister!", "flee"),
+    # ...his back to the wall...
+    ("Stay back! Stay back!", "flee"),
+    ("Easy, pal. Easy!", "flee"),
+    # ...or going back for it, and having it again.
+    ("Where's my gun?", "fetch"),
+    ("Argh, you're gonna regret this!", "fetch"),
+    ("Lucky shot, that was!", "fetch"),
+    ("Just let me get my gun and you'll see!", "fetch"),
+    ("That was my good piece!", "fetch"),
+    ("You got lucky, pal!", "fetch"),
+    ("Now you made me mad!", "fetch"),
+    ("Hold that thought!", "fetch"),
+    ("Now where were we?", "fetch"),
+    ("Got it! Now you're dead!", "fetch"),
+    # Chapter 3 (story/chapter3.ts CREW_TALK): the two men in her rooms. Only guard4 (who 0) and guard5 (who 1) say
+    # these: generate with --only guard4 --lines <who 0's slugs>, then --only guard5 --lines <who 1's>.
+    ("Doc's place. Again.", "overheard"),
+    ("What're we looking for this time?", "overheard"),
+    ("A notebook. Black, about so big. He says she wrote everything down.", "overheard"),
+    ("We turned this place over Tuesday.", "overheard"),
+    ("Then we turn it over again. Check the wardrobe.", "overheard"),
+    ("Mothballs and fur coats. I did it Tuesday.", "overheard"),
+    ("And the other one? Four one seven?", "overheard"),
+    ("Saint Lucan's problem now, not ours. Come on. The day crew does the rest.", "overheard"),
 ]
 # Only these men shout these (chapter1's AMBUSH_BARKS, gen_guard_barks.py's casts).
 AMBUSH = [(1, "Alive, he said! Take him alive!"), (4, "Don't kill him, you idiot!")]

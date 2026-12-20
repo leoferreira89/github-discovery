@@ -56,6 +56,10 @@ export interface Motion {
   aim?: THREE.Vector3;
   /** Playback rate of a clip played once (a quicker takedown); 1 if unset. */
   rate?: number;
+  /** Radians he looks round from the hips up (positive: to his left), his feet staying put (look-twist.ts). */
+  twist?: number;
+  /** Standing, stepping his feet round on the spot: 1 to his left, -1 to his right (only his legs do it). */
+  turn?: number;
 }
 
 export interface Humanoid {

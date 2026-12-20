@@ -65,6 +65,8 @@ export const DELANCEY_SHOT: IntroShot = {
 export interface Spot {
   x: number;
   z: number;
+  /** Feet height, where it is not the street's (a fire escape, a top floor: spec 0055). */
+  y?: number;
   /** Camera yaw: which way he looks. */
   yaw: number;
 }

@@ -537,6 +537,46 @@ export function fenceBox(f: FenceDef): Aabb {
 const wall = (minX: number, maxX: number, minZ: number, maxZ: number): Aabb => ({ minX, maxX, minZ, maxZ, minY: 0, maxY: 8 });
 
 /**
+ * The river road's own lamps and clutter (2026-12-19; the user: "the end of the map is incomplete, very raw"): the back
+ * of the docks' warehouses, between the river gate and the quay. Kept by the kerbs, clear of the middle (the black car
+ * comes down it), and clear of the gate end, where the car stands and its men get out (to x 104). Apart from PROPS
+ * and LAMPS, which are the street's own (|x| <= END).
+ */
+export const RIVER_LAMPS: readonly Vec2[] = [
+  { x: 110, z: -3.1 },
+  { x: 128, z: 3.1 },
+  { x: 146, z: -3.1 },
+  { x: 163, z: 3.1 },
+  // On the quay's apron, either side of the ferry stage (beyond the road's end: nobody reaches them).
+  { x: QUAY_X + 1.4, z: -5.6 },
+  { x: QUAY_X + 1.4, z: 5.6 },
+];
+
+export const RIVER_PROPS: readonly PropDef[] = [
+  { kind: 'dumpster', x: 107.5, z: 2.9 },
+  { kind: 'trashBags', x: 109.6, z: 3.0 },
+  { kind: 'crates', x: 117.5, z: -2.9 },
+  { kind: 'drum', x: 119.4, z: -3.05, variant: 1 },
+  { kind: 'drum', x: 120.1, z: -2.6, variant: 2 },
+  { kind: 'hydrant', x: 123.5, z: 3.2 },
+  { kind: 'trashCan', x: 131, z: 3.1 },
+  { kind: 'crate', x: 133.2, z: -3.0 },
+  { kind: 'crate', x: 134.1, z: -2.85 },
+  { kind: 'car', x: 139, z: 2.5, turn: 3, variant: 1 },
+  { kind: 'trashBags', x: 144, z: -3.1 },
+  { kind: 'dumpster', x: 151, z: -2.9 },
+  { kind: 'crates', x: 156.5, z: 2.9 },
+  { kind: 'drum', x: 158.3, z: 3.0, variant: 0 },
+  { kind: 'bench', x: 168, z: -3.15 },
+  { kind: 'trashCan', x: 169.6, z: -3.1 },
+  // On the apron.
+  { kind: 'crates', x: QUAY_X + 0.9, z: -11.5, turn: 1 },
+  { kind: 'bench', x: QUAY_X + 1.3, z: 12.5, turn: 1 },
+  { kind: 'clock', x: QUAY_X + 0.7, z: 4.9 },
+  { kind: 'phoneBooth', x: QUAY_X + 0.2, z: -5.2 },
+];
+
+/**
  * Where Thomas can't go now (spec 0019), though cars do: the open west end onto the avenue, and the side street's mouth
  * at the building line. Bumping into one, he says so.
  */
@@ -570,7 +610,8 @@ export function collisionBoxes(): Aabb[] {
     SUBWAY_BOX,
     TENEMENT_STOOP,
     ...LAMPS.map(lampBox),
-    ...PROPS.filter((p) => !LOOSE_PROPS.has(p.kind))
+    ...RIVER_LAMPS.map(lampBox),
+    ...[...PROPS, ...RIVER_PROPS].filter((p) => !LOOSE_PROPS.has(p.kind))
       .map(propBox)
       .filter((b): b is Aabb => b !== null),
   ];

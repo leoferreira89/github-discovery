@@ -67,6 +67,8 @@ const HIT_FORCE = { bullet: 1, shotgun: 1.6, punch: 1.1, disarm: 1.5 };
 /** A gun shot out of a hand lies there this long (s). */
 const DROPPED_GUN_SECONDS = 40;
 const KILL_IMPULSE = { bullet: 110, head: 90, shotgun: 330, punch: 150 };
+/** Dragging a body (2026-12-20): reach to take it (m, to his hips), where the hand is (behind him, up), when it slips. */
+const DRAG = { reach: 1.5, behind: 0.55, height: 0.7, snap: 2.6 } as const;
 const HEADSHOT = { bullet: 2.5, pellet: 1.4 } as const;
 /** How long a man reels from a hit he lives through, and how fast it shoves him back (m/s, dying away). */
 const REEL = { bullet: { seconds: 0.38, speed: 2 }, head: { seconds: 0.6, speed: 2.2 }, shotgun: { seconds: 0.7, speed: 4 }, disarm: { seconds: 0.8, speed: 1.2 } } as const;
@@ -89,6 +91,7 @@ import { StreetSoundscape } from './street-sound';
 import type { PropKind } from './map/layout';
 import { Chapter1, type StoryHost } from './story/chapter1';
 import { Chapter2 } from './story/chapter2';
+import { Chapter3 } from './story/chapter3';
 import type { Carry, Chapter, DockStart } from './story/chapter';
 import { THOMAS, thomasSays } from './story/thomas-lines';
 import { DetectiveView, detectiveLevel, type Trace } from './detective';
@@ -172,6 +175,10 @@ export class GameEngine {
   private readonly projectileMat = new THREE.MeshBasicMaterial({ color: 0xff5cf2 });
 
   private enemies: Enemy[] = [];
+  /** The dead man he is dragging by the collar, if any. */
+  private dragged: Enemy | null = null;
+  /** He had a gun in his hand when he took the collar: it comes back when he lets go. */
+  private drewAfterDrag = false;
   /** Cars on the avenue (spec 0018). */
   private readonly traffic: Traffic;
   private readonly street: StreetSoundscape;
@@ -223,8 +230,8 @@ export class GameEngine {
   /** 'story': Chapter 1 (spec 0011); 'arena': the waves. */
   private mode: GameMode = 'story';
   private story: Chapter | null = null;
-  /** Which chapter is on (spec 0043): 1 Delancey Street, 2 Dock Seven. */
-  private chapter: 1 | 2 = 1;
+  /** Which chapter is on (spec 0043): 1 Delancey Street, 2 Dock Seven, 3 the Whitlock (spec 0055). */
+  private chapter: 1 | 2 | 3 = 1;
   /** Dock Seven: how it starts, and the checkpoint he goes back to if he dies. */
   private dockStart: DockStart = { from: 'road', zone: 0, restart: false };
   /** What he had on him at the chapter's start, or at its last checkpoint. */
@@ -233,9 +240,9 @@ export class GameEngine {
   private disarmed = false;
   /** How Delancey ended ('THE TRUNK' or 'THE RIVER ROAD'), for the results' CONTINUE. */
   private lastExit = '';
-  /** At Dock Seven: none of Delancey's street life (its traffic, its people, its edges) is run. */
+  /** Past Delancey (Dock Seven, the Whitlock): none of Delancey's street life (its traffic, its people, its edges) is run. */
   private get atDock(): boolean {
-    return this.mode === 'story' && this.chapter === 2;
+    return this.mode === 'story' && this.chapter !== 1;
   }
   /** A clue or room was closed: the next lock goes back to the street, not to the pause menu. */
   private resuming = false;
@@ -461,9 +468,10 @@ export class GameEngine {
    * Dev map select (title screen): a new story game with no prologue, straight into `map` ('street' = Delancey's west
    * end, 'apartment' = the usual opening). Past the apartment he has its things: washed, coat on, the .38.
    */
-  devStart(map: RoomId | 'street' | 'dock'): void {
+  devStart(map: RoomId | 'street' | 'dock' | 'whitlock'): void {
     this.play('story');
     if (map === 'dock') return this.startDock('road', true);
+    if (map === 'whitlock') return this.startWhitlock(true);
     if (map === 'apartment' || !(this.story instanceof Chapter1)) return;
     this.story.devSkipHome();
     if (map === 'street') this.setRoom(null, DELANCEY_WEST);
@@ -490,11 +498,32 @@ export class GameEngine {
     this.reset();
   }
 
-  /** The results' CONTINUE (spec 0043): from Delancey on to Dock Seven, by the way the night went. */
+  /**
+   * Night two (spec 0055): Linden Avenue and the Whitlock, with what he has on him. `dev`: straight from the title
+   * screen, with what he would have by then.
+   */
+  private startWhitlock(dev = false): void {
+    if (dev) {
+      this.arsenal.reset(['pistol', 'silenced'], STORY_RESERVE);
+      this.inventory.rocks = ROCK.max;
+      this.inventory.syringes = 2;
+      this.inventory.medkits = 1;
+      this.unarmed = false;
+    }
+    this.carry = this.snapshotCarry();
+    this.chapter = 3;
+    this.dockStart = { from: 'night', zone: 0, restart: false };
+    this.introPending = false; // the chapter brings its own opening
+    this.setStatus('playing');
+    this.reset();
+  }
+
+  /** The results' CONTINUE (spec 0043): from Delancey on to Dock Seven, by the way the night went; then the Whitlock. */
   nextChapter(): void {
-    if (this.currentStatus !== 'chapter-end' || this.chapter !== 1 || this.mode !== 'story') return;
+    if (this.currentStatus !== 'chapter-end' || this.chapter === 3 || this.mode !== 'story') return;
     this.sounds.stop('thomas'); // the outro, if it is still being read
-    this.startDock(this.lastExit === 'THE TRUNK' ? 'trunk' : 'road');
+    if (this.chapter === 2) this.startWhitlock();
+    else this.startDock(this.lastExit === 'THE TRUNK' ? 'trunk' : 'road');
     this.sounds.resume();
     this.input.requestLock();
   }
@@ -875,7 +904,7 @@ export class GameEngine {
       }
       this.rangeKit = null;
     }
-    this.player.teleport(spot.x, spot.z);
+    this.player.teleport(spot.x, spot.z, spot.y);
     this.tps.yaw = spot.yaw;
     if (was === 'flat' && room === null && !at) {
       // Out of the flat's window: onto the fire escape ladder at the landing, to climb down (or back up and in).
@@ -1074,6 +1103,7 @@ export class GameEngine {
       killXp: (e, takedown) => this.killXp(e, takedown),
       charisma: () => this.player.progress.charisma,
       removeEnemy: (e) => {
+        if (e === this.dragged) this.letGoOfBody();
         this.enemies = this.enemies.filter((o) => o !== e);
         e.releaseCharacter();
         e.dispose(this.scene);
@@ -1103,8 +1133,13 @@ export class GameEngine {
       setElevator: (floor) => this.arena.hotel.setElevatorFloor(floor),
       leaveRoom: () => this.setRoom(null),
       takeBackroomCash: () => (this.arena.backroom.cashPile.visible = false),
+      backroomPower: (on) => {
+        for (const s of this.arena.backroom.shootable) this.arena.lights.power(s.light, on);
+      },
+      backroomProp: (which, shown) => (this.arena.backroom[which].visible = shown),
       playSong: (song) => this.playSong(song),
       dock: this.arena.dock,
+      whitlock: this.arena.whitlock,
       setAtmosphere: (fog, dawn) => this.arena.setAtmosphere(fog, dawn),
       disarm: (on) => {
         this.disarmed = on;
@@ -1124,6 +1159,7 @@ export class GameEngine {
       },
       placeAt: (at) => this.setRoom(null, at),
     };
+    if (this.chapter === 3) return new Chapter3(host, this.dockStart);
     return this.chapter === 2 ? new Chapter2(host, this.dockStart) : new Chapter1(host);
   }
 
@@ -1223,6 +1259,9 @@ export class GameEngine {
     this.clearEntities();
     this.arena.lights.reset();
     this.arena.backroom.cashPile.visible = true;
+    this.arena.backroom.spareKey.visible = true;
+    this.arena.backroom.padlock.visible = true;
+    for (const s of this.arena.backroom.shootable) this.arena.lights.power(s.light, true);
     this.arena.apartment.reset(); // the drawer shut, the keys on the table (spec 0037)
     this.fadeLeft = 0;
     this.fadeDone = null;
@@ -1279,6 +1318,7 @@ export class GameEngine {
 
   private clearEntities(): void {
     this.enemies.forEach((e) => e.dispose(this.scene));
+    this.letGoOfBody();
     this.enemies = [];
     this.projectiles.forEach((p) => this.scene.remove(p.mesh));
     this.projectiles = [];
@@ -1377,7 +1417,7 @@ export class GameEngine {
       else s.songLevel(0);
     }
     s.bed(BEDS.yard, 0.22 * on * out * ramp(p.x, YARD_X - 4, YARD_X + 6));
-    s.bed(BEDS.harbor, (this.atDock ? 0.5 : 0.3) * on * out * ramp(p.x, 74, 92));
+    s.bed(BEDS.harbor, (this.chapter === 3 && this.mode === 'story' ? 0 : this.atDock ? 0.5 : 0.3) * on * out * ramp(p.x, 74, 92));
     if (!on) return;
     // The el: one pass, one rumble, heard as it comes near.
     const t = this.arena.trainCentre();
@@ -1536,7 +1576,14 @@ export class GameEngine {
       return;
     }
     if (this.story) {
-      if (takedown && !this.tending) this.story.takedown();
+      // F: a takedown when one is on; else a body by the collar, or let go of the one he has (body drag, 2026-12-20).
+      const canTakedown = !this.dragged && !!this.story.prompt?.startsWith('[F] TAKE');
+      if (takedown && !this.tending) {
+        if (this.dragged) this.letGoOfBody();
+        else if (canTakedown) this.story.takedown();
+        else this.grabBody();
+      }
+      this.updateDrag();
       this.story.update(dt);
       this.highlight.update(dt, this.story.interactables, this.player.position);
       this.separateEnemies();
@@ -1560,6 +1607,84 @@ export class GameEngine {
       this.setStatus('gameover');
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     }
+  }
+
+  /** The body within reach to take by the collar: a dead man who lies still or falls, kept on the ground. */
+  private bodyInReach(): Enemy | null {
+    if (this.dragged || !this.physics || this.player.climbing || this.player.hidden || this.player.rising || this.player.diving !== null) return null;
+    const p = this.player.position;
+    let best: Enemy | null = null;
+    let bestD: number = DRAG.reach;
+    for (const e of this.enemies) {
+      if (e.alive || !e.keepBody || !e.model.goLimp) continue;
+      if (Math.abs(e.position.y - p.y) > 1) continue;
+      const d = Math.hypot(e.position.x - p.x, e.position.z - p.z);
+      if (d < bestD) {
+        best = e;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private dragPrompt(): string | null {
+    if (this.dragged) return '[F] LET GO OF HIM';
+    const story = this.story?.prompt ?? null;
+    if (story?.startsWith('[F]')) return null;
+    if (!this.bodyInReach()) return null;
+    return story ? `${story}  ·  [F] DRAG HIM` : '[F] DRAG THE BODY';
+  }
+
+  private grabBody(): void {
+    const e = this.bodyInReach();
+    if (!e || !e.limpAgain(this.physics) || !e.ragdoll?.grab()) return;
+    this.dragged = e;
+    this.player.dragging = true;
+    this.player.crouching = false;
+    // Both hands on his collar: the gun goes away, and comes back when he lets go.
+    this.drewAfterDrag = !this.unarmed;
+    if (!this.unarmed) this.holster();
+    this.sounds.play(pick(SFX.bodyFall), 0.25, 0, 0.1, undefined, undefined, 'foley');
+  }
+
+  private letGoOfBody(): void {
+    const e = this.dragged;
+    this.dragged = null;
+    this.player.dragging = false;
+    if (!e) return;
+    e.ragdoll?.letGo();
+    this.sounds.play(pick(SFX.bodyFall), 0.35, 0, 0.1, undefined, undefined, 'foley');
+    if (this.drewAfterDrag && this.unarmed && !this.disarmed && this.player.alive) {
+      this.unarmed = false;
+      this.arsenal.current.draw(false);
+      this.gunAudio.play(DRAW_SOUND, 0.4, 0.1);
+    }
+    this.drewAfterDrag = false;
+  }
+
+  /** The collar in his hand, a step behind him at the height of his hip: the body comes after him, feet trailing. */
+  private updateDrag(): void {
+    const e = this.dragged;
+    if (!e) return;
+    const p = this.player.position;
+    // Let go if he must (a ladder, a fall, a hiding place, a fade), or if the body is caught on something and left.
+    const far = Math.hypot(e.position.x - p.x, e.position.z - p.z) > DRAG.snap;
+    if (!e.ragdoll?.held || this.player.climbing || this.player.hidden || !this.player.alive || far || this.currentStatus !== 'playing') {
+      this.letGoOfBody();
+      return;
+    }
+    // The hand stays a step from him on the body's side, so the body trails whichever way he walks (as on a rope).
+    let bx = e.position.x - p.x;
+    let bz = e.position.z - p.z;
+    const d = Math.hypot(bx, bz);
+    if (d < 0.05) {
+      bx = Math.sin(this.tps.yaw);
+      bz = Math.cos(this.tps.yaw);
+    } else {
+      bx /= d;
+      bz /= d;
+    }
+    e.ragdoll.hold(p.x + bx * DRAG.behind, p.y + DRAG.height, p.z + bz * DRAG.behind);
   }
 
   private currentSpread(): number {
@@ -1591,7 +1716,7 @@ export class GameEngine {
       spread: Math.round(this.currentSpread() * 1000) / 1000,
       aiming: this.input.aiming,
       mode: this.mode,
-      prompt: this.story ? (this.story.prompt ?? (this.indoors || this.atDock ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
+      prompt: this.story ? (this.dragPrompt() ?? this.story.prompt ?? (this.indoors || this.atDock ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
       awareness: this.story?.guards.awareness() ?? 'hidden',
       shadow: !!this.story && !this.indoors && !this.arena.lights.litAt(this.player.position.x, this.player.position.z),
       maxHealth: this.player.maxHealth,
@@ -1614,9 +1739,9 @@ export class GameEngine {
   /** Switching (1–4 guns, 5 bare hands, wheel), reloading and the trigger, for the gun in hand (spec 0008). */
   private updateGun(dt: number): void {
     this.peaceSaid = Math.max(0, this.peaceSaid - dt);
-    if (this.player.climbing || this.player.rising) return; // both hands on the ladder, or in a takedown
-    if (this.tending) {
-      // A needle or a dressing in his hands (spec 0046): the gun waits.
+    if (this.player.climbing || this.player.rising || this.player.hidden) return; // both hands on the ladder, in a takedown, or shut in a locker
+    if (this.tending || this.dragged) {
+      // A needle or a dressing in his hands (spec 0046), or a dead man's collar: the gun waits.
       this.input.consumeWeaponSelect();
       this.input.consumeWeaponCycle();
       this.input.consumeReload();
@@ -1756,25 +1881,6 @@ export class GameEngine {
       out.push({ x: at.x, y: at.y, z: at.z, light: l });
     }
     return out;
-  }
-
-  /** The armed man whose gun a round along (from, dir) passes within `radius` of, no further than `reach`; the nearest. */
-  private gunInTheWay(from: THREE.Vector3, dir: THREE.Vector3, reach: number, radius: number): { enemy: Enemy; gun: THREE.Object3D; point: THREE.Vector3 } | null {
-    let best: { enemy: Enemy; gun: THREE.Object3D; point: THREE.Vector3 } | null = null;
-    let bestT = reach + 0.35; // his hand is out in front of him: a little past what the round would have hit
-    const at = new THREE.Vector3();
-    for (const e of this.enemies) {
-      const gun = e.model.gun;
-      if (!e.alive || e.disarmed || e.kind !== 'gunner' || !gun?.visible) continue;
-      gun.getWorldPosition(at);
-      const t = at.sub(from).dot(dir);
-      if (t < 0.5 || t > bestT) continue;
-      // `at` is now from the muzzle to the gun: how far the gun is off the round's line.
-      if (at.addScaledVector(dir, -t).lengthSq() > radius * radius) continue;
-      bestT = t;
-      best = { enemy: e, gun, point: gun.getWorldPosition(new THREE.Vector3()) };
-    }
-    return best;
   }
 
   /** The gun goes spinning out of his hand; he reels, his arm thrown back, and has nothing left to fight with. */
@@ -1938,6 +2044,7 @@ export class GameEngine {
     }
     const rate = this.darkTarget > this.post.adapt ? DARK_EYES.adapt : DARK_EYES.recover;
     this.post.adapt = THREE.MathUtils.damp(this.post.adapt, this.darkTarget, rate, dt);
+    this.post.blueHour = this.arena.blueHour;
     // The exposure alone can't lift a black that is really black: a faint cold fill comes up with it.
     this.darkFill.intensity = this.post.adapt * DARK_EYES.fill;
   }
@@ -1966,7 +2073,7 @@ export class GameEngine {
   private updateRock(dt: number): void {
     const landed = this.rockThrow.update(dt);
     if (landed) this.rockLands(landed.x, landed.y, landed.z, landed.wall);
-    const can = !!this.story && !this.tending && this.inventory.rocks > 0 && !this.player.rising && !this.player.climbing && this.player.health > 0 && !this.rockThrow.flying;
+    const can = !!this.story && !this.tending && !this.dragged && this.inventory.rocks > 0 && !this.player.rising && !this.player.climbing && this.player.health > 0 && !this.rockThrow.flying;
     const held = can && this.input.has('throw');
     if (held) {
       const p = this.player.position;
@@ -2063,14 +2170,8 @@ export class GameEngine {
       this.raycaster.near = 0;
       this.raycaster.far = shotLen + 0.05;
       const hit = this.raycaster.intersectObjects(targets, false)[0];
-      // The disarm shot (spec 0051): a single round passing by the gun in a man's hand, before anything else, takes it.
-      const taken = spec.pellets === 1 && prog.has('disarm') ? this.gunInTheWay(muzzle, shotDir, hit ? hit.distance : shotLen, prog.disarmRadius) : null;
-      const end = taken ? taken.point : hit ? hit.point : aimPoint;
+      const end = hit ? hit.point : aimPoint;
       this.effects.tracer(muzzle, end);
-      if (taken) {
-        this.disarm(taken.enemy, taken.gun, end, shotDir);
-        continue;
-      }
 
       const enemy = hit?.object.userData['enemy'] as Enemy | undefined;
       if (enemy) {
@@ -2126,6 +2227,11 @@ export class GameEngine {
         const way = shoved.get(enemy);
         const r = spec.pellets > 1 ? REEL.shotgun : heads.has(enemy) ? REEL.head : REEL.bullet;
         if (way) enemy.reel(r.seconds, way.x, way.z, r.speed);
+        // The disarm shot (spec 0051; the user, 2026-12-19): a hit that leaves him standing may take his gun too.
+        const gun = enemy.model.gun;
+        if (way && gun?.visible && !enemy.disarmed && enemy.kind === 'gunner' && prog.has('disarm') && Math.random() < prog.disarmChance) {
+          this.disarm(enemy, gun, gun.getWorldPosition(new THREE.Vector3()), way.dir);
+        }
       }
       if (killed) {
         kill = true;

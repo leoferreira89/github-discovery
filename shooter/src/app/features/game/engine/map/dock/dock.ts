@@ -3,6 +3,7 @@ import { isHighlightTagged } from '../../interact-highlight';
 import type { ResourceBag } from '../kit';
 import { bakeMerged, mergeStatic } from '../static-batch';
 import { buildBoat } from './dock-boat';
+import { dressDock, spool, tyreStack } from './dock-dress';
 import { DockCull } from './dock-cull';
 import { DockKit } from './dock-kit';
 import { DOCK_GATES, DOCK_LAMPS, DOCK_ZONES, DOCK_SOLIDS, dx, SEARCHLIGHT, searchlightAt, type DockLamp, type DockSolid } from './dock-layout';
@@ -56,6 +57,8 @@ export interface Dock {
   setGate(i: number, shut: number): void;
   setBoat(sailed: number): void;
   setDawn(k: number): void;
+  /** 0 .. 1: how dense the fog is (height-fog.ts): the lamps' halos and the mist banks with it. */
+  setFog(k: number): void;
   /** The dock's clock; with the camera, its slabs past the fog are hidden (without, all are shown). */
   update(dt: number, camera?: THREE.Camera | null): void;
 }
@@ -64,6 +67,8 @@ const SODIUM = 0xffb469;
 const INDUSTRIAL = 0xe2ecd0;
 /** The pole lamp that flickers (its own glass material). */
 const FLICKER = 2;
+/** Materials the mist banks share, round robin. */
+const MIST_MATS = 3;
 const EDGES = DOCK_ZONES.slice(1).map((z) => z.x0);
 
 export function buildDock(
@@ -112,6 +117,12 @@ export function buildDock(
       case 'bench':
         bench(kit, group, f);
         break;
+      case 'spool':
+        spool(kit, group, f);
+        break;
+      case 'tyres':
+        tyreStack(kit, group, f);
+        break;
       case 'rack':
         rack(kit, group, f);
         break;
@@ -126,6 +137,7 @@ export function buildDock(
         break;
     }
   }
+  dressDock(kit, group);
   const crane = legs.length ? gantry(kit, group, legs) : null;
   if (crane) keep.push(crane.beacon, crane.hook);
 
@@ -143,6 +155,31 @@ export function buildDock(
   );
   const lamps = DOCK_LAMPS.map((l, i) => buildLamp(kit, group, l, i === FLICKER ? flickerGlass : l.kind === 'pole' ? sodiumGlass : industrialGlass, poolMat));
   for (const l of lamps) keep.push(l.glass, ...(l.pool ? [l.pool] : []));
+
+  // ---------------------------------------------------------------- halos: the fog lit round each lamp
+  // One draw for all of them (points, a soft glow each), each its lamp's colour, black (nothing, added) once it is out.
+  group.updateWorldMatrix(true, true);
+  const haloPos = new Float32Array(lamps.length * 3);
+  const haloCol = new Float32Array(lamps.length * 3);
+  const haloTint = lamps.map((l) => l.light.color.clone());
+  lamps.forEach((l, i) => {
+    const at = l.light.getWorldPosition(new THREE.Vector3());
+    haloPos.set([at.x, at.y + 0.1, at.z], i * 3);
+  });
+  const haloGeo = bag.track(new THREE.BufferGeometry());
+  haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3));
+  const haloColours = new THREE.BufferAttribute(haloCol, 3);
+  haloGeo.setAttribute('color', haloColours);
+  const haloMat = bag.track(
+    new THREE.PointsMaterial({ map: kit.t.glow, size: 4.2, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  const halos = new THREE.Points(haloGeo, haloMat);
+  halos.frustumCulled = false;
+  halos.renderOrder = 1001; // over the sky
+  halos.userData['noBatch'] = true;
+  group.add(halos);
+  keep.push(halos);
+  const haloLit = lamps.map(() => -1);
 
   // ---------------------------------------------------------------- the searchlight: beam, pool, light
   const beamMat = bag.track(beamMaterial());
@@ -176,16 +213,28 @@ export function buildDock(
   keep.push(beam, slPool, ...(mastHead ? [mastHead] : []));
 
   // ---------------------------------------------------------------- mist
-  const mistMat = bag.track(new THREE.SpriteMaterial({ map: kit.t.mist, color: 0x6f7c8c, transparent: true, opacity: 0.13, depthWrite: false }));
+  const mistMat = bag.track(new THREE.SpriteMaterial({ map: kit.t.mist, color: 0x6f7c8c, transparent: true, opacity: 0.2, depthWrite: false }));
   const mist = new THREE.Group();
   const mistBase: { x: number; amp: number; speed: number; phase: number }[] = [];
-  for (let i = 0; i < 12; i++) {
-    const x = dx(-10 + i * 19 + kit.range(-4, 4));
+  const mistMats: THREE.SpriteMaterial[] = [];
+  const mistNear = [Infinity, Infinity, Infinity];
+  let mistOpacity = 0.13;
+  // Eleven banks (one draw each; the halos below took the twelfth's place in the draw budget).
+  for (let i = 0; i < 11; i++) {
+    const x = dx(-10 + i * 20.7 + kit.range(-4, 4));
     const inShed = x > dx(148) && x < dx(182);
     const z = inShed ? kit.range(14, 26) : kit.range(-7, 24);
-    const sp = new THREE.Sprite(mistMat);
-    sp.position.set(x, kit.range(0.5, 1.2), z);
-    sp.scale.set(kit.range(13, 19), kit.range(2.6, 3.8), 1);
+    // Three materials, turned three ways so neighbours never look alike; a material's banks are 60 m apart, so the
+    // eye is only ever in one of them and it can fade as he walks in. On the ground, not sunk into it (no hard line).
+    if (i < MIST_MATS) {
+      const mat = i === 0 ? mistMat : bag.track(mistMat.clone());
+      mat.rotation = [0.12, Math.PI - 0.2, -0.3][i];
+      mistMats.push(mat);
+    }
+    const sp = new THREE.Sprite(mistMats[i % MIST_MATS]);
+    const h = kit.range(2.6, 3.8);
+    sp.position.set(x, h * 0.42, z);
+    sp.scale.set(kit.range(13, 19), h, 1);
     mist.add(sp);
     mistBase.push({ x, amp: kit.range(3, 7), speed: kit.range(0.02, 0.05), phase: kit.range(0, 6) });
   }
@@ -257,13 +306,32 @@ export function buildDock(
     // The water's ripples.
     kit.t.water.offset.x = time * 0.011;
     kit.t.water.offset.y = time * 0.006;
-    // Mist drifting (each bank, being one draw, left out once it is past the fog like a slab).
+    // Each lamp's halo as bright as its light (out when it is shot, dim when it flickers).
+    if (haloMat.opacity > 0) {
+      let dirty = false;
+      for (let i = 0; i < lamps.length; i++) {
+        const k = Math.min(1, lamps[i].light.intensity / (lamps[i].base || 1));
+        if (Math.abs(k - haloLit[i]) < 0.02) continue;
+        haloLit[i] = k;
+        const c = haloTint[i];
+        haloCol[i * 3] = c.r * k;
+        haloCol[i * 3 + 1] = c.g * k;
+        haloCol[i * 3 + 2] = c.b * k;
+        dirty = true;
+      }
+      if (dirty) haloColours.needsUpdate = true;
+    }
+    mistNear.fill(Infinity);
+    // Mist drifting (each bank, being one draw, left out once it is past the fog like a slab); thinning as the eye
+    // walks into it, so it never shows as a card.
     for (let i = 0; i < mistBase.length; i++) {
       const b = mistBase[i];
       const sp = mist.children[i];
       sp.position.x = b.x + Math.sin(time * b.speed + b.phase) * b.amp;
+      if (camera) mistNear[i % MIST_MATS] = Math.min(mistNear[i % MIST_MATS], Math.hypot(sp.position.x - camera.position.x, sp.position.z - camera.position.z));
       if (cull) sp.visible = cull.shows(sp.position, mistHalf.set(sp.scale.x / 2, sp.scale.y / 2, sp.scale.x / 2), sp.visible);
     }
+    if (camera) for (let m = 0; m < MIST_MATS; m++) mistMats[m].opacity = mistOpacity * THREE.MathUtils.smoothstep(mistNear[m], 2, 9);
     // The boat, as a slab of her own that sails: out of the fog's reach past the pier's end, and as she goes.
     if (cull) {
       boatAt.copy(boatCentre).setX(boatCentre.x + boat.group.position.x);
@@ -299,17 +367,28 @@ export function buildDock(
     mist: new THREE.Color(0x6f7c8c),
     far: new THREE.Color(0x030304),
   };
+  // The blue hour: the water holding the sky's cobalt, the mist blue, the far shore a dark blue cut-out.
   const grey = {
-    water: new THREE.Color(0x2a3440),
-    mist: new THREE.Color(0xa6b0ba),
-    far: new THREE.Color(0x12161b),
+    water: new THREE.Color(0x10264c),
+    mist: new THREE.Color(0x7088bc),
+    far: new THREE.Color(0x0a1430),
   };
   const shoreMat = shell.shore.material as THREE.PointsMaterial;
+  let fogK = 0;
+  let dawnT = 0;
+  const setFog = (k: number): void => {
+    fogK = k;
+    mistOpacity = (0.13 + 0.07 * dawnT) * (1 + 0.25 * fogK);
+    haloMat.opacity = 0.34 * k;
+    halos.visible = k > 0;
+  };
   const setDawn = (k: number): void => {
     const t = Math.max(0, Math.min(1, k));
     shell.waterMat.color.lerpColors(night.water, grey.water, t);
     mistMat.color.lerpColors(night.mist, grey.mist, t);
-    mistMat.opacity = 0.13 + 0.07 * t;
+    for (const m of mistMats) if (m !== mistMat) m.color.copy(mistMat.color);
+    dawnT = t;
+    mistOpacity = (0.13 + 0.07 * t) * (1 + 0.25 * fogK);
     kit.m.far.color.lerpColors(night.far, grey.far, t);
     shoreMat.opacity = 1 - 0.65 * t;
     beamMat.uniforms['uOpacity'].value = beamOpacity * (1 - 0.55 * t);
@@ -350,7 +429,7 @@ export function buildDock(
   // The street's batching leaves the slabs be: they are batched already, and hide as a whole.
   keep.push(...cull.groups);
 
-  return { group, lamps, ground: shell.ground, keep, searchlight, setGate, setBoat, setDawn, update };
+  return { group, lamps, ground: shell.ground, keep, searchlight, setGate, setBoat, setDawn, setFog, update };
 }
 
 // ---------------------------------------------------------------- lamps
