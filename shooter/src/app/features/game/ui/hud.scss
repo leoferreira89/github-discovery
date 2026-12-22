@@ -278,6 +278,13 @@
   color: #d5dde6;
 }
 
+/* The diner's bread: its little painted loaf before the count. */
+.label.bread img {
+  height: 1.2em;
+  margin-right: 0.35em;
+  vertical-align: -0.3em;
+}
+
 .value {
   font-size: 1.25rem;
   font-weight: 700;

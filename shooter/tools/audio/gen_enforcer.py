@@ -21,7 +21,11 @@ from gen_voices import trim, score  # noqa: E402
 OUT = os.path.join(SHOOTER, "public", "audio", "vo", "enforcer")
 REF = os.path.join(common.AI, "refs", "thugcand_Winston_Tharp.wav")
 # (file, the words, exaggeration, cfg, temperature): low exaggeration keeps him calm, low cfg lets him take his time.
-LINES = [("go_home_pierce", "Go home, Pierce. It's late.", 0.35, 0.3, 0.7)]
+LINES = [
+    ("go_home_pierce", "Go home, Pierce. It's late.", 0.35, 0.3, 0.7),
+    # From the Marigold's rail as she leaves, when Thomas has put the pier's men down (2026-12-20).
+    ("cost_me_a_crew", "You cost me a crew tonight, Pierce. Go home, while you still have one.", 0.4, 0.3, 0.7),
+]
 TAKES = 10
 
 

@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { dressCharacter } from '../character-look';
 import { Aabb, Vec2 } from '../collision';
 import { voiceSlug } from '../sound-bank';
 import { collisionBoxes, CURB, FRONT, SIDE_STREET, SUBWAY, SUBWAY_BOX, streetFloorY } from './layout';
@@ -386,6 +387,8 @@ export class Pedestrians {
         o.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.5);
       }
     });
+    // Skin, cloth, rain, eyes (spec 0056 C1–C4): every clone shares these, and so the street's wetness.
+    dressCharacter(gltf.scene);
     this.ready.set(key(spec), { gltf, clips, stride });
   }
 

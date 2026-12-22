@@ -28,10 +28,13 @@ const PARS_VERTEX = /* glsl */ `
 #endif
 `;
 
+// The world point back from the view (spec 0056 A0): the view matrix is a rotation and a move, so its inverse is the
+// rotation transposed and the eye's position; no 4×4 inverse in every vertex. Works in every shader three gives fog
+// (meshes, skinned, instanced, batched, points, sprites, lines), as all of them have mvPosition.
 const VERTEX = /* glsl */ `
 #ifdef USE_FOG
 	vFogDepth = - mvPosition.z;
-	vFogWorld = ( inverse( viewMatrix ) * mvPosition ).xyz;
+	vFogWorld = transpose( mat3( viewMatrix ) ) * mvPosition.xyz + cameraPosition;
 #endif
 `;
 

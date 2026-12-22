@@ -43,9 +43,6 @@ export interface MovingCar {
 const ACCEL = 2.6;
 const BRAKE = 6.5;
 const LATERAL = 3;
-/** Car half-size, for shoving Thomas out of the way. */
-const HALF_W = 1.0;
-const HALF_L = 2.5;
 
 /** A route, sampled every STEP metres, with a speed limit at each sample for its corners. */
 export class Path {
@@ -207,6 +204,10 @@ export function outRoute(spot: Pt, north: boolean): Path {
 
 interface Car {
   root: THREE.Group;
+  /** Its model's outline, from its centre: to the nose, to the tail, to either side (the fleet runs 4.4 to 5.3 m long). */
+  front: number;
+  rear: number;
+  halfW: number;
   brake: THREE.SpriteMaterial;
   head: THREE.SpriteMaterial;
   path: Path | null;
@@ -328,7 +329,7 @@ export class Traffic {
     }
     root.visible = false;
     this.group.add(root);
-    return { root, head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, waited: 0, honked: false, leaned: false, hornCd: 0, brakeCd: 0, x: 0, z: 0, heading: 0 };
+    return { root, front: -box.min.z, rear: box.max.z, halfW: Math.max(-box.min.x, box.max.x), head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, waited: 0, honked: false, leaned: false, hornCd: 0, brakeCd: 0, x: 0, z: 0, heading: 0 };
   }
 
   /** Puts a free car on a route; `at` = how far along (0–1). */
@@ -472,7 +473,7 @@ export class Traffic {
     const path = car.path;
     if (!path) return null;
     const look = 3.5 + (car.v * car.v) / (2 * BRAKE);
-    for (let d = 1.5; d <= look + HALF_L; d += 1) {
+    for (let d = 1.5; d <= look + car.front; d += 1) {
       path.at(Math.min(path.length, car.s + d), this.tmp);
       for (const p of people) if (Math.hypot(p.x - this.tmp.x, p.z - this.tmp.z) < 1.7) return 'person';
       // Other cars give way only so long, so two at a junction can't wait on each other for ever.
@@ -497,9 +498,9 @@ export class Traffic {
     const along = dx * fx + dz * fz;
     const side = dx * fz - dz * fx;
     const r = 0.35;
-    if (Math.abs(along) > HALF_L + r || Math.abs(side) > HALF_W + r) return null;
-    const outSide = HALF_W + r - Math.abs(side);
-    const outEnd = HALF_L + r - Math.abs(along);
+    if (along > car.front + r || -along > car.rear + r || Math.abs(side) > car.halfW + r) return null;
+    const outSide = car.halfW + r - Math.abs(side);
+    const outEnd = along < 0 ? car.rear + r + along : car.front + r - along;
     if (outEnd < outSide) {
       const out = outEnd * (along < 0 ? -1 : 1);
       return { push: { x: fx * out, z: fz * out }, speed };

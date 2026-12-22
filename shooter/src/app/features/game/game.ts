@@ -1,5 +1,6 @@
 import { afterNextRender, Component, DestroyRef, effect, ElementRef, inject, viewChild } from '@angular/core';
 import { GameEngine } from './engine/game-engine';
+import { preloadBakedTextures } from './engine/map/baked-textures';
 import { GameStore } from './state/game-store';
 import type { GameMode } from './engine/game-events';
 import { ChapterResultsScreen } from './ui/chapter-results';
@@ -100,8 +101,12 @@ export class Game {
 
   constructor() {
     const destroyRef = inject(DestroyRef);
+    let gone = false;
     afterNextRender(() => {
-      this.engine = new GameEngine(this.canvas().nativeElement, this.store);
+      // The baked canvas textures first (spec 0056 M1): the maps take them instead of painting their own.
+      void preloadBakedTextures().then(() => {
+        if (!gone) this.engine = new GameEngine(this.canvas().nativeElement, this.store);
+      });
     });
     // Ctrl crouches (spec 0024), and Ctrl+W would close the tab mid-game: in fullscreen the keyboard is locked to the
     // game; otherwise the browser asks before leaving while a game is on.
@@ -116,6 +121,7 @@ export class Game {
     window.addEventListener('beforeunload', keepTab);
     document.addEventListener('fullscreenchange', lockKeys);
     destroyRef.onDestroy(() => {
+      gone = true;
       window.removeEventListener('beforeunload', keepTab);
       document.removeEventListener('fullscreenchange', lockKeys);
       this.engine?.dispose();

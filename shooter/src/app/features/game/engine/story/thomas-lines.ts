@@ -116,6 +116,9 @@ export const THOMAS = {
   dockTone: 'The dawn tone. And every man on the pier puts down what he is holding and walks home. Like nothing happened here.',
   dockRain: "And there's the rain. Right on time.",
   dockLast: 'The last crate is aboard. I am out of time, and I am still on the wrong side of the water.',
+  // The pier door, locked, before the thirteenth crate (2026-12-20); the tone when the pier's men are down.
+  dockDoorLocked: "Locked, and the key's not on this side. Twelve crates, and one that isn't with them. That one first.",
+  dockToneQuiet: "The dawn tone. There's nobody left on this pier to hear it but me.",
   outroDock:
     "Twelve crates on a boat called Marigold. A thirteenth, empty and cold. Jack's alive. And he doesn't know which one I am. Neither do I.",
   // The Whitlock (spec 0055).
@@ -145,6 +148,13 @@ export const THOMAS = {
   wlDecide: "Her notebook. My name's in it, more than once. I could keep it whole. Or I could tear those pages out, and nobody would ever know I was here.",
   wlKeep: "Whole. Whatever I was to her, it's written down. I won't lie to myself with a torn page.",
   wlTear: "Torn. Some things you carry better in your head than in your pocket.",
+  // The Linden Diner, across from the Whitlock (2026-12-21): Gus, and what he thinks happened.
+  wlDinerIn: 'The one lit window on the street. A place like this hears everything.',
+  wlGusCalled: "Seven minutes before anybody wakes. Somebody wasn't asleep.",
+  wlGusBook: 'A little black book. She watched people for a living.',
+  wlGusLock: "A lock the super doesn't have a key to. Somebody comes and goes by the cellar.",
+  wlGusLook: 'Then up is the way in.',
+  wlGusTen: 'Somebody was up at ten.',
   outroWhitlock:
     "Saint Lucan. The Odeon. Four one seven. Three more doors, and behind every one of them, the day crew, cleaning up after a woman who wrote everything down.",
 } as const;
@@ -167,6 +177,10 @@ export const THOMAS_READS: Record<string, string> = {
   whitRadio: "Car Nine. Nobody goes up until the day crew has been through. The day crew. Not the coroner. Not the police.",
   whitTransfer: "No times on the timetable. And a transfer in the bench, punched for Linden Avenue. The twin of the one in my coat.",
   whitCellar: "New chain, new lock, oiled. Two pairs of rubber soles in the mud, in and out. Somebody has their own way into this house.",
+  whitBooth: "The booth in my photograph. The same red seat, the same dark window behind it. I've never been in here in my life.",
+  // Gus's two (heard at his counter: the same words as wlGusBook / wlGusLock, the same takes).
+  whitGusBook: 'A little black book. She watched people for a living.',
+  whitGusLock: "A lock the super doesn't have a key to. Somebody comes and goes by the cellar.",
   // The opening (spec 0037). `photo` before the TV bulletin, `photoAfterTv` after it (the user's decision of
   // 2026-12-17). The late edition is at the Delancey newsstand: the TV gave her name and face, so the paper gives the
   // hours (rule 9: Thomas doesn't see what they mean).

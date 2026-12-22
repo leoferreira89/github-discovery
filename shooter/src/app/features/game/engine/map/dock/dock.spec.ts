@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import { mergeStatic } from '../static-batch';
-import { buildDock, type Dock } from './dock';
+import { buildDock, SL_CASTERS, type Dock } from './dock';
 import { HIDE_DEPTH, SHOW_DEPTH } from './dock-cull';
 import { DOCK_GATES, DOCK_LAMPS, DOCK_ZONES, dx } from './dock-layout';
 
@@ -38,7 +38,8 @@ function drawn(dock: Dock, cam: THREE.PerspectiveCamera): { calls: number; tris:
   let calls = 0;
   let tris = 0;
   dock.group.traverse((o) => {
-    if (!isDraw(o) || !shown(o)) return;
+    // As the renderer: what is on no layer of the eye's is not drawn (the searchlight's shadow stand-ins).
+    if (!isDraw(o) || !shown(o) || !o.layers.test(cam.layers)) return;
     const g = (o as THREE.Mesh).geometry;
     if ((o as THREE.Sprite).isSprite) sphere.set(o.getWorldPosition(new THREE.Vector3()), o.scale.x);
     else {
@@ -54,15 +55,21 @@ function drawn(dock: Dock, cam: THREE.PerspectiveCamera): { calls: number; tris:
 }
 
 describe('Dock Seven scenery (spec 0043)', () => {
-  it('builds one lamp per layout lamp, with no shadow-casting light and nothing but point lights', () => {
+  it("builds one lamp per layout lamp: point lights with no shadow, and the searchlight's one shadowed spot", () => {
     const { dock } = build();
     expect(dock.lamps.length).toBe(DOCK_LAMPS.length);
     const lights: THREE.Light[] = [];
     dock.group.traverse((o) => {
       if ((o as THREE.Light).isLight) lights.push(o as THREE.Light);
     });
-    expect(lights.every((l) => l instanceof THREE.PointLight && !l.castShadow)).toBe(true);
-    expect(lights.length).toBe(DOCK_LAMPS.length + 1);
+    const points = lights.filter((l) => l instanceof THREE.PointLight);
+    expect(points.every((l) => !l.castShadow)).toBe(true);
+    expect(points.length).toBe(DOCK_LAMPS.length + 1);
+    const spots = lights.filter((l) => l instanceof THREE.SpotLight);
+    expect(spots).toEqual([dock.searchlight.spot]);
+    expect(dock.searchlight.spot.castShadow).toBe(true);
+    expect(dock.searchlight.spot.shadow.mapSize.x).toBeLessThanOrEqual(1024);
+    expect(lights.length).toBe(points.length + 1);
     dock.lamps.forEach((l, i) => {
       expect(l.light.intensity).toBe(l.base);
       expect(l.hitCentre.x).toBeCloseTo(DOCK_LAMPS[i].x);
@@ -92,9 +99,11 @@ describe('Dock Seven scenery (spec 0043)', () => {
   // apron 144 → 107, warehouse 112 → 82, pier 74 → 52. Triangles 88k → 57k from the road, 73k → 64k in the lanes.
   // Coming back on a slab from nearer (all shown, then culled: the hysteresis keeps what is just past the fog line) it is
   // at most 128, in the lanes.
+  // 2026-12-20: the lorries are models now, each its own draw or two (here, with no models to load, the old procedural
+  // ones, batched one per lorry instead of into the car park's slab): the lanes' budget 112 → 114, coming back 130 → 132.
   it('draws no more than about 110 calls from any zone as he walks east', () => {
     const { dock } = build();
-    const budget: Record<string, number> = { road: 112, park: 100, lanes: 112, apron: 112, warehouse: 88, pier: 56 };
+    const budget: Record<string, number> = { road: 112, park: 100, lanes: 114, apron: 112, warehouse: 88, pier: 56 };
     for (const zone of DOCK_ZONES) {
       const cam = cameraAt(zone, -Math.PI / 2);
       dock.update(0, cam);
@@ -108,7 +117,7 @@ describe('Dock Seven scenery (spec 0043)', () => {
       const all = drawn(dock, cam);
       dock.update(0, cam);
       const culled = drawn(dock, cam);
-      expect(culled.calls, zone.id).toBeLessThanOrEqual(130);
+      expect(culled.calls, zone.id).toBeLessThanOrEqual(132); // 130 before the lorries were models (2026-12-20)
       if (zone.id === 'road') expect(culled.calls).toBeLessThan(all.calls * 0.7);
     }
   });
@@ -175,6 +184,48 @@ describe('Dock Seven scenery (spec 0043)', () => {
     expect(slab.visible).toBe(true);
     dock.update(0, null);
     expect(slab.visible).toBe(true);
+  });
+
+  // The searchlight's shadow (2026-12-20): a pass of its own, drawn only near it. Its frustum is just round the pool,
+  // so it draws what stands in the light (a slab's batches, the lone container, the mast): at most 24 calls.
+  it("draws the searchlight's shadow only near it, and few calls when it does", () => {
+    const { dock } = build();
+    const spot = dock.searchlight.spot;
+    // The props' batches cast none: its shadow camera alone sees their stand-ins, on a layer no eye or other light has.
+    const casters = dock.group.getObjectByName('dock-searchlight-casters');
+    expect(casters?.castShadow).toBe(true);
+    expect(casters?.layers.mask).toBe(1 << SL_CASTERS);
+    expect(spot.shadow.camera.layers.isEnabled(SL_CASTERS)).toBe(true);
+    const far = cameraAt(DOCK_ZONES[1], -Math.PI / 2);
+    spot.shadow.needsUpdate = false;
+    dock.update(1 / 60, far);
+    expect(spot.shadow.needsUpdate).toBe(false);
+    for (let t = 0; t < 36; t += 3) {
+      const cam = cameraAt(DOCK_ZONES[3], -Math.PI / 2);
+      cam.position.set(dock.searchlight.x - 8, 2.4, dock.searchlight.z);
+      cam.updateMatrixWorld();
+      spot.shadow.needsUpdate = false;
+      dock.update(3, cam);
+      expect(spot.shadow.needsUpdate).toBe(true);
+      dock.group.updateMatrixWorld(true);
+      spot.shadow.updateMatrices(spot);
+      const frustum = spot.shadow.camera as THREE.PerspectiveCamera;
+      let calls = 0;
+      const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(frustum.projectionMatrix, frustum.matrixWorldInverse));
+      const sphere = new THREE.Sphere();
+      dock.group.traverse((o) => {
+        if (!(o as THREE.Mesh).isMesh || !o.castShadow || !shown(o) || !o.layers.test(spot.shadow.camera.layers)) return;
+        const g = (o as THREE.Mesh).geometry;
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        sphere.copy(g.boundingSphere ?? new THREE.Sphere()).applyMatrix4(o.matrixWorld);
+        if (f.intersectsSphere(sphere)) calls++;
+      });
+      expect(calls, `at ${t} s`).toBeLessThanOrEqual(24);
+    }
+    // Off, it lights nothing.
+    dock.searchlight.on = false;
+    dock.update(1 / 60, null);
+    expect(spot.intensity).toBe(0);
   });
 
   it('moves the gates, the boat and the searchlight', () => {

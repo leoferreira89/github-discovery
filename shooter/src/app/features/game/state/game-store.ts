@@ -90,6 +90,7 @@ export class GameStore implements GameSink {
   readonly money = signal(0);
   readonly medkits = signal(0);
   readonly syringes = signal(0);
+  readonly bread = signal(0);
   /** A syringe or a medkit in his hands (spec 0046): the crosshair becomes its ring. */
   readonly tending = signal<{ name: string; seconds: number } | null>(null, { equal: (a, b) => a?.name === b?.name });
   /** His pockets, as the case file last opened on them. */
@@ -154,6 +155,7 @@ export class GameStore implements GameSink {
     this.money.set(s.money);
     this.medkits.set(s.medkits);
     this.syringes.set(s.syringes ?? 0);
+    this.bread.set(s.bread ?? 0);
     this.tending.set(s.tending ?? null);
     this.rocks.set(s.rocks ?? 0);
   }

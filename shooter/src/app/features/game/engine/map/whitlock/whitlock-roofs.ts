@@ -3,6 +3,7 @@ import { ladderGeo } from '../dock/dock-yard';
 import { PARAPET, ROOF, ROOF2, ROOF3, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, wx, type WhitlockSolid } from './whitlock-layout';
 import { drainpipe, front } from './whitlock-facades';
 import { Face, P, type WKit } from './whitlock-kit';
+import { RoofKit } from './whitlock-roofkit';
 import { floors } from './whitlock-street';
 
 /**
@@ -18,29 +19,37 @@ const TAR = 0x5a5856;
 const GRAVEL = 0x8a8478;
 const COPE = 0xa49c8c;
 
-export function buildRoofs(w: WKit): void {
+/**
+ * Builds the roofs; returns the roof kit's placements (whitlock-roofkit.ts), which whitlock.ts bakes in once the kit
+ * has loaded. The user, 2026-12-20: "The rooftops also need to be better done. In the future avoid using simple shapes
+ * in places the player walks." So the three he walks are tar paper in laps (or gravel), sagging to their drains, with
+ * coping stones on every parapet, and their things are the Blender kit's: towers, chimney caps and pots, skylights,
+ * vents, hatches, the coop, aerials.
+ */
+export function buildRoofs(w: WKit): RoofKit {
+  const kit = new RoofKit(w);
   surfaces(w);
-  parapets(w);
+  parapets(w, kit);
   flanks(w);
   for (const s of WHITLOCK_SOLIDS) {
     switch (s.kind) {
       case 'tank':
-        waterTower(w, s, w.zones.shell);
+        waterTower(w, kit, s, w.zones.shell);
         break;
       case 'chimney':
-        chimney(w, w.zones.shell, X(s.x0), X(s.x1), s.z0, s.z1, s.y0, s.y1, s.x0 < 50 ? 0x7a4234 : 0x9a8466);
+        chimney(w, kit, w.zones.shell, X(s.x0), X(s.x1), s.z0, s.z1, s.y0, s.y1, s.x0 < 50 ? 0x7a4234 : 0x9a8466);
         break;
       case 'skylight':
-        skylight(w, s);
+        skylight(w, kit, s);
         break;
       case 'stairhead':
-        stairhead(w, s);
+        stairhead(w, kit, s);
         break;
       case 'vent':
-        vent(w, s);
+        vent(w, kit, s);
         break;
       case 'furniture':
-        if (s.tag === 'coop') coop(w, s);
+        if (s.tag === 'coop') coop(w, kit, s);
         break;
       case 'slab':
         if (s.tag === 'planks') planks(w, s);
@@ -49,9 +58,10 @@ export function buildRoofs(w: WKit): void {
         break;
     }
   }
-  roofBits(w);
-  otherRoofs(w);
+  roofBits(w, kit);
+  otherRoofs(w, kit);
   skyline(w);
+  return kit;
 }
 
 // ---------------------------------------------------------------- the roofs he walks
@@ -76,10 +86,56 @@ function surfaces(w: WKit): void {
     [58.2, ROOF2, -15.0, 1.4, 0.9],
   ] as const)
     w.puddle(X(x), y + 0.008, z, l, ww, x);
+  // Tar paper in laps on the Whitlock and the Mercantile: a seam every 0.91 m (a roll's width), the felt's edge a little
+  // darker and proud; patches where it was mended; cast-iron drains at the low spots, their gravel guards.
+  const rnd = w.k.rnd;
+  for (const [x0, x1, y, seam] of [
+    [30.3, 49.7, ROOF, 0x3e3c3a],
+    [64, 79.7, ROOF3, 0x46423e],
+  ] as const) {
+    for (let z = -19.7 + 0.91; z < -6.4; z += 0.91) w.quad(low, w.m.roof, seam, x1 - x0, 0.06, X((x0 + x1) / 2), y + 0.004, z, 0, -Math.PI / 2, 4);
+    for (let k = 0; k < 7; k++) {
+      const px = x0 + 1.5 + rnd() * (x1 - x0 - 3);
+      const pz = -18.5 + rnd() * 11;
+      w.quad(low, w.m.roof, 0x2e2c2a, 0.6 + rnd() * 1.4, 0.4 + rnd() * 0.9, X(px), y + 0.006, pz, rnd() * Math.PI, -Math.PI / 2, 4);
+    }
+  }
+  for (const [x, y, z] of [
+    [41.6, ROOF, -9.6],
+    [48.2, ROOF, -13.6],
+    [71.0, ROOF3, -14.2],
+    [58.6, ROOF2, -15.3],
+  ] as const) {
+    w.add(low, 'metal', 'disc', 0x1a1a18, X(x), y + 0.007, z, 0.5, 0.5, 1, { rx: -Math.PI / 2 });
+    w.add(low, 'metal', 'ball', 0x2a2a28, X(x), y + 0.02, z, 0.24, 0.12, 0.24);
+  }
+  // The Linden Arms's gravel: a board walk across it from the planks over the slot to the coop, for the pigeon man.
+  const board = (k: number): number => (k % 3 ? 0x6a5a46 : 0x5a4a3a);
+  for (let k = 0; k < 14; k++) w.tbox(low, w.m.wood, board(k), 0.28, 0.03, 0.7, 2, X(50.75 + k * 0.31), ROOF2 + 0.015, -13.0 + (k % 2) * 0.03, { ry: (k % 3) * 0.02 });
+  for (let k = 0; k < 10; k++) w.tbox(low, w.m.wood, board(k + 1), 0.7, 0.03, 0.28, 2, X(53.0), ROOF2 + 0.015, -13.5 - k * 0.31, { ry: (k % 3) * 0.02 });
 }
 
-/** The parapets' inner faces, copings where the fronts have none, the open edges' sills. */
-function parapets(w: WKit): void {
+/**
+ * Coping stones along a parapet's top (world x0..x1 or z0..z1, `along` x or z): saddlebacks of 1.2 m or so, end to
+ * end with a joint between, stretched to the wall's thickness and a little over it (the drips stand off the brick),
+ * each a touch off the next in tone (the kit's stone takes the building's tint).
+ */
+function copings(kit: RoofKit, zone: THREE.Group, a0: number, a1: number, c: number, y: number, thick: number, alongX: boolean, tone: number): void {
+  const len = a1 - a0;
+  const n = Math.max(1, Math.round(len / 1.2));
+  const step = len / n;
+  const across = (thick + 0.12) / 0.46;
+  for (let k = 0; k < n; k++) {
+    const a = a0 + step * (k + 0.5);
+    const shade = [1, 0.94, 1.03, 0.97][k % 4];
+    const t = new THREE.Color(tone).multiplyScalar(shade).getHex();
+    if (alongX) kit.place(zone, 'coping', a, y, c, step / 0.98, 1, across, { tint: { stone: t } });
+    else kit.place(zone, 'coping', c, y, a, step / 0.98, 1, across, { ry: Math.PI / 2, tint: { stone: t } });
+  }
+}
+
+/** The parapets' inner faces, the coping stones on every one he walks beside, the open edges' sills. */
+function parapets(w: WKit, kit: RoofKit): void {
   const g = w.zones.roofLow;
   const inner = (colour: number, x0: number, x1: number, z0: number, z1: number, y: number, h: number, dir: '+z' | '-z' | '+x' | '-x'): void => {
     const alongX = dir === '+z' || dir === '-z';
@@ -102,10 +158,16 @@ function parapets(w: WKit): void {
     } else {
       const west = s.x0 < 31;
       inner(colour, s.x0, s.x1, s.z0, s.z1, s.y0, h, west ? '+x' : '-x');
-      // A coping on the side parapets (the fronts' and backs' have their own).
+      // A bed course on the side parapets (the fronts' and backs' have their own, the facades').
       w.tbox(w.zones.shell, w.m.stone, COPE, s.x1 - s.x0 + 0.1, 0.08, s.z1 - s.z0 - 0.04, 2, X((s.x0 + s.x1) / 2), s.y1 + 0.04, (s.z0 + s.z1) / 2);
     }
+    // The coping stones, on the bed course (0.09 up: the facades' copings and the sides' are 8 to 10 cm).
+    const alongX = s.x1 - s.x0 > s.z1 - s.z0;
+    if (alongX) copings(kit, w.zones.shell, X(s.x0), X(s.x1), (s.z0 + s.z1) / 2, s.y1 + 0.09, s.z1 - s.z0, true, COPE);
+    else copings(kit, w.zones.shell, s.z0, s.z1, X((s.x0 + s.x1) / 2), s.y1 + 0.09, s.x1 - s.x0, false, COPE);
   }
+  // Over the open edges too: the Whitlock's east wall where he drops (its parapet's gap), the Mercantile's west.
+  copings(kit, w.zones.shell, -14.4, -11.6, X(49.85), ROOF + 0.06, 0.3, false, COPE);
   // The Whitlock's east side where it is open: the jambs of the gap and the wall's top as a sill he drops from.
   for (const z of [-14.4, -11.6]) w.quad(g, w.m.brick, 0x6a3c30, 0.3, PARAPET, X(49.85), ROOF + PARAPET / 2, z, z < -13 ? 0 : Math.PI, 0, 4);
   w.tbox(g, w.m.stone, COPE, 0.34, 0.06, 2.8, 2, X(49.85), ROOF + 0.03, -13);
@@ -169,89 +231,43 @@ function flanks(w: WKit): void {
   drainpipe(w, me, me.u(-6.4), ROOF3 + 0.6);
 }
 
-/** A water tower on its steel legs: a wooden tank with iron hoops, its conical roof, a ladder, the pipe down. */
-function waterTower(w: WKit, s: WhitlockSolid, g: THREE.Group): void {
+/**
+ * A water tower (the kit's: steel legs braced with rods, the grillage and deck, cedar staves in iron hoops, the cone
+ * roof, the ladder, the outlet) stretched to its solid; the ground under its legs stained where it drips.
+ */
+function waterTower(w: WKit, kit: RoofKit, s: WhitlockSolid, g: THREE.Group): void {
   const cx = X((s.x0 + s.x1) / 2);
   const cz = (s.z0 + s.z1) / 2;
   const D = Math.min(s.x1 - s.x0, s.z1 - s.z0) - 0.1;
   const H = s.y1 - s.y0;
-  const legH = H * 0.42;
-  const tankH = H * 0.42;
-  const y0 = s.y0;
-  // Legs (four, braced), the platform of beams.
-  const r = D / 2 - 0.15;
-  for (const [sx, sz] of [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1],
-  ] as const)
-    w.add(g, 'metal', 'box', P.steel, cx + sx * r, y0 + legH / 2, cz + sz * r, 0.14, legH, 0.14, { shadow: true });
-  for (const [a, b] of [
-    [
-      [-1, -1],
-      [1, -1],
-    ],
-    [
-      [1, -1],
-      [1, 1],
-    ],
-    [
-      [1, 1],
-      [-1, 1],
-    ],
-    [
-      [-1, 1],
-      [-1, -1],
-    ],
-  ] as const) {
-    w.strut(g, 'metal', P.steel, [cx + a[0] * r, y0 + 0.4, cz + a[1] * r], [cx + b[0] * r, y0 + legH - 0.2, cz + b[1] * r], 0.04);
-    w.strut(g, 'metal', P.steel, [cx + a[0] * r, y0 + legH - 0.2, cz + a[1] * r], [cx + b[0] * r, y0 + 0.4, cz + b[1] * r], 0.04);
-  }
-  w.tbox(g, w.m.wood, 0x4a3a2c, D + 0.2, 0.18, D + 0.2, 2, cx, y0 + legH + 0.09, cz, { shadow: true });
-  // The tank: staves (the planks' texture round a cylinder), the hoops, the roof.
-  const tank = w.k.mesh(g, staveGeo(w), w.m.wood, cx, y0 + legH + 0.18 + tankH / 2, cz, D, tankH, D, { shadow: true });
-  tank.castShadow = true;
-  for (let i = 0; i < 4; i++) w.add(g, 'metal', 'hoop', P.iron, cx, y0 + legH + 0.4 + i * (tankH - 0.4) / 3.2, cz, D + 0.04, D + 0.04, 0.12, { rx: Math.PI / 2 });
-  w.add(g, 'paint', 'cone', 0x3a3430, cx, y0 + legH + 0.18 + tankH + (H - legH - tankH - 0.18) / 2, cz, D + 0.2, H - legH - tankH - 0.18, D + 0.2, { shadow: true });
-  w.add(g, 'metal', 'ball', P.iron, cx, y0 + H, cz, 0.16, 0.16, 0.16);
-  w.k.mesh(g, ladderGeo(w.k, tankH + legH, P.iron), w.m.metal, cx, y0, cz + D / 2 + 0.05, 1, 1, 1, { shadow: false });
-  w.add(g, 'metal', 'cyl6', P.steel, cx + 0.4, y0 + legH / 2, cz, 0.16, legH, 0.16);
+  const k = D / 3.04;
+  // Its ladder faces the roof's middle (towards the avenue, +z), as the solids are laid out.
+  kit.place(g, 'tank', cx, s.y0, cz, k, H / 6.42, k);
+  w.quad(g, w.m.roof, 0x2a2826, D * 0.9, D * 0.9, cx, s.y0 + 0.005, cz, 0.3, -Math.PI / 2, 4);
 }
 
-const staves = new WeakMap<WKit, THREE.BufferGeometry>();
-/** A unit cylinder with its UVs along the planks (staves upright), one per kit (its bag disposes it). */
-function staveGeo(w: WKit): THREE.BufferGeometry {
-  const hit = staves.get(w);
-  if (hit) return hit;
-  const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, false);
-  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 1.2, uv.getX(i) * 3);
-  const col = new Float32Array(uv.count * 3);
-  const c = new THREE.Color(0x6a5440);
-  for (let i = 0; i < uv.count; i++) c.toArray(col, i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  staves.set(w, w.bag.track(g));
-  return g;
-}
-
-/** A chimney stack: brick, a stone cap, clay pots, an aerial lashed to the tallest. */
-function chimney(w: WKit, g: THREE.Group, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, brick: number): void {
+/**
+ * A chimney stack: brick (the brick texture, tinted), the kit's corbelled cap with its stone wash, clay pots in a row,
+ * a lead apron where it meets the roof; an aerial lashed to the tallest.
+ */
+function chimney(w: WKit, kit: RoofKit, g: THREE.Group, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, brick: number, pots?: number): void {
   const cx = (x0 + x1) / 2;
   const cz = (z0 + z1) / 2;
   const L = x1 - x0;
   const D = z1 - z0;
   w.tbox(g, w.m.brick, brick, L, y1 - y0, D, 4, cx, (y0 + y1) / 2, cz, { shadow: true });
-  w.tbox(g, w.m.stone, COPE, L + 0.12, 0.1, D + 0.12, 2, cx, y1 + 0.05, cz);
-  const n = Math.max(1, Math.round(L / 0.45));
+  kit.place(g, 'chimney_cap', cx, y1, cz, L, 1, D, { tint: { brick, stone: COPE } });
+  // The apron: a strip of lead round its foot.
+  w.add(g, 'metal', 'box', 0x3a3c3a, cx, y0 + 0.06, cz, L + 0.06, 0.12, D + 0.06);
+  const n = pots ?? Math.max(1, Math.round(L / 0.45));
   for (let i = 0; i < n; i++) {
     const px = x0 + (L * (i + 0.5)) / n;
-    const h = 0.4 + ((i * 7) % 3) * 0.08;
-    w.add(g, 'paint', 'cyl', 0x8a4a32, px, y1 + 0.1 + h / 2, cz, 0.22, h, 0.22);
-    w.add(g, 'paint', 'disc', 0x141210, px, y1 + 0.1 + h + 0.005, cz, 0.17, 0.17, 1, { rx: -Math.PI / 2 });
+    const h = 0.85 + ((i * 7) % 3) * 0.12;
+    kit.place(g, 'pot', px, y1 + 0.25, cz, 1, h, 1, { ry: i * 0.7 });
   }
   if (y1 - y0 > 1.8) {
     w.add(g, 'metal', 'cyl6', 0x2a2a2a, x0 + 0.1, y1 + 1.6, z0 - 0.05, 0.03, 3.2, 0.03);
+    for (const y of [y1 - 0.4, y1 - 1.2]) w.iron(g, x0 + 0.1, y, z0 - 0.03, 0.05, 0.04, 0.06);
     for (const [y, l] of [
       [y1 + 2.6, 1.6],
       [y1 + 2.2, 1.2],
@@ -261,32 +277,22 @@ function chimney(w: WKit, g: THREE.Group, x0: number, x1: number, z0: number, z1
   }
 }
 
-/** A hipped skylight on its curb: the glass (grimy, a glint of the room under it), the iron glazing bars. */
-function skylight(w: WKit, s: WhitlockSolid): void {
+/** A hipped skylight (the kit's) on its solid; a faint light under the Whitlock's (its stairwell below is lit). */
+function skylight(w: WKit, kit: RoofKit, s: WhitlockSolid): void {
   const g = w.zones.roofLow;
   const cx = X((s.x0 + s.x1) / 2);
   const cz = (s.z0 + s.z1) / 2;
   const L = s.x1 - s.x0;
   const D = s.z1 - s.z0;
-  const curb = 0.35;
-  w.tbox(g, w.m.wood, 0x4a4038, L, curb, D, 2, cx, s.y0 + curb / 2, cz);
-  const rise = s.y1 - s.y0 - curb;
-  const slope = Math.atan2(rise, D / 2);
-  const len = Math.hypot(rise, D / 2);
-  for (const sz of [-1, 1]) {
-    w.add(g, 'metal', 'box', 0x1e2a2e, cx, s.y0 + curb + rise / 2, cz + (sz * D) / 4, L - 0.04, 0.015, len, { rx: sz * slope });
-    for (let i = 0; i <= 4; i++) w.iron(g, cx - L / 2 + 0.02 + ((L - 0.04) * i) / 4, s.y0 + curb + rise / 2 + 0.012, cz + (sz * D) / 4, 0.03, 0.03, len, { rx: sz * slope });
-  }
-  w.iron(g, cx, s.y1, cz, L, 0.05, 0.05);
-  for (const sx of [-1, 1]) w.add(g, 'metal', 'box', 0x1e2a2e, cx + (sx * L) / 2, s.y0 + curb + rise / 2, cz, 0.015, rise, D * 0.5);
-  // A faint light under the Whitlock's (the stairwell below is lit): soft, on the glass.
-  if (s.x0 < 50) {
-    w.quad(g, w.m.pool, 0x2a2010, L * 0.9, D * 0.8, cx, s.y0 + curb + 0.02, cz, 0, -Math.PI / 2);
-  }
+  kit.place(g, 'skylight', cx, s.y0, cz, L / 2.48, (s.y1 - s.y0) / 0.82, D / 1.88);
+  if (s.x0 < 50) w.quad(g, w.m.pool, 0x2a2010, L * 0.7, D * 0.5, cx, s.y0 + 0.5, cz, 0, -Math.PI / 2);
 }
 
-/** A stairhead: a brick hut with a flat roof, its door (the Mercantile's is the way down: under its lamp). */
-function stairhead(w: WKit, s: WhitlockSolid): void {
+/**
+ * A stairhead: a brick hut, its door (the Mercantile's is the way down: under its lamp), a tin cornice round its top
+ * (the kit's), its tar-paper roof, a vent stack through it.
+ */
+function stairhead(w: WKit, kit: RoofKit, s: WhitlockSolid): void {
   const g = w.zones.roofLow;
   const merc = s.tag === 'mercantileStair';
   const brick = merc ? 0x7a3e30 : 0x6a3c30;
@@ -306,47 +312,52 @@ function stairhead(w: WKit, s: WhitlockSolid): void {
   const inset = 0.02;
   if (merc) w.tbox(g, w.m.brick, brick, L, H, D - inset, 4, cx, s.y0 + H / 2, cz - inset / 2, { shadow: true });
   else w.tbox(g, w.m.brick, brick, L - inset, H, D, 4, cx - inset / 2, s.y0 + H / 2, cz, { shadow: true });
-  w.tbox(g, w.m.stone, COPE, L + 0.16, 0.1, D + 0.16, 2, cx, s.y1 + 0.05, cz);
-  w.tbox(g, w.m.roof, TAR, L, 0.02, D, 4, cx, s.y1 + 0.11, cz);
-  w.add(g, 'metal', 'cyl', P.steel, cx - L / 4, s.y1 + 0.45, cz - D / 4, 0.25, 0.7, 0.25);
-  w.add(g, 'metal', 'cone', P.steel, cx - L / 4, s.y1 + 0.9, cz - D / 4, 0.42, 0.2, 0.42);
+  // The cornice: a run along each face's top, a hair longer than the face so the corners close.
+  const top = s.y1 - 0.27;
+  const tin = merc ? 0x4a4e4a : 0x5a5450;
+  kit.place(g, 'cornice_run', cx, top, s.z1, L + 0.3, 1, 1, { tint: { metal: tin } });
+  kit.place(g, 'cornice_run', cx, top, s.z0, L + 0.3, 1, 1, { ry: Math.PI, tint: { metal: tin } });
+  kit.place(g, 'cornice_run', X(s.x1), top, cz, D + 0.3, 1, 1, { ry: Math.PI / 2, tint: { metal: tin } });
+  kit.place(g, 'cornice_run', X(s.x0), top, cz, D + 0.3, 1, 1, { ry: -Math.PI / 2, tint: { metal: tin } });
+  w.tbox(g, w.m.roof, TAR, L + 0.26, 0.03, D + 0.26, 4, cx, s.y1 + 0.015, cz);
+  kit.place(g, 'stack', cx - L / 4, s.y1 + 0.03, cz - D / 4, 1.2, 1.1, 1.2);
   if (merc) w.sign(f.g, 'noParking', 0.42, 0.3, f.u(da) + 0.85, s.y0 + 1.5, 0.006, 0, 0, false, 0xb0a890);
 }
 
-/** A mushroom vent: its pipe, its cap; a cowl beside the bigger. */
-function vent(w: WKit, s: WhitlockSolid): void {
+/**
+ * The small things on the roofs, by the layout's vent solids' tags: a mushroom vent (untagged), a roof hatch, a
+ * gooseneck, a soil stack. Each the kit's, stood on a curb of tar.
+ */
+function vent(w: WKit, kit: RoofKit, s: WhitlockSolid): void {
   const g = w.zones.roofLow;
   const cx = X((s.x0 + s.x1) / 2);
   const cz = (s.z0 + s.z1) / 2;
   const D = Math.min(s.x1 - s.x0, s.z1 - s.z0);
   const H = s.y1 - s.y0;
-  w.add(g, 'metal', 'cyl', 0x6a6c6a, cx, s.y0 + (H - 0.2) / 2, cz, D * 0.5, H - 0.2, D * 0.5);
-  w.add(g, 'metal', 'cyl', 0x5a5c5a, cx, s.y0 + H - 0.28, cz, D * 0.7, 0.12, D * 0.7);
-  w.add(g, 'metal', 'cone', 0x6a6c6a, cx, s.y0 + H - 0.1, cz, D * 0.95, 0.2, D * 0.95);
-  w.tbox(g, w.m.wood, 0x3a342e, D + 0.1, 0.1, D + 0.1, 2, cx, s.y0 + 0.05, cz);
+  if (s.tag === 'hatch') kit.place(g, 'hatch', cx, s.y0, cz, D / 1.0, H / 0.38, D / 1.04);
+  else if (s.tag === 'gooseneck') kit.place(g, 'gooseneck', cx - 0.12, s.y0, cz, D / 0.7, H / 1.06, D / 0.7, { ry: 0.6 });
+  else if (s.tag === 'stack') kit.place(g, 'stack', cx, s.y0, cz, D / 0.4, H / 0.81, D / 0.4);
+  else kit.place(g, 'vent', cx, s.y0, cz, D / 0.84, H / 1.1, D / 0.84);
+  w.quad(g, w.m.roof, 0x2a2826, D + 0.3, D + 0.3, cx, s.y0 + 0.006, cz, 0.2, -Math.PI / 2, 4);
 }
 
-/** The pigeon coop on the Linden Arms: a plank hut on legs, its wire front, a lean-to roof, a few birds. */
-function coop(w: WKit, s: WhitlockSolid): void {
+/** The pigeon coop on the Linden Arms (the kit's: on legs, plank walls, a wire front, the landing board), its birds. */
+function coop(w: WKit, kit: RoofKit, s: WhitlockSolid): void {
   const g = w.zones.roofLow;
   const cx = X((s.x0 + s.x1) / 2);
   const cz = (s.z0 + s.z1) / 2;
   const L = s.x1 - s.x0;
   const D = s.z1 - s.z0;
   const H = s.y1 - s.y0;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) w.box(g, 0x3a3026, cx + sx * (L / 2 - 0.08), s.y0 + 0.25, cz + sz * (D / 2 - 0.08), 0.08, 0.5, 0.08);
-  w.tbox(g, w.m.wood, 0x7a6a54, L, H - 0.65, D - 0.1, 2, cx, s.y0 + 0.5 + (H - 0.65) / 2, cz - 0.05, { shadow: true });
-  w.quad(g, w.m.bars, 0xffffff, L - 0.3, H - 0.9, cx, s.y0 + 0.5 + (H - 0.65) / 2, s.z1 + 0.005, 0, 0, 0.6);
-  w.box(g, 0x1a1612, cx, s.y0 + 0.5 + (H - 0.65) / 2, s.z1 - 0.06, L - 0.3, H - 0.9, 0.02);
-  w.box(g, 0x2e2a26, cx, s.y1 - 0.08, cz, L + 0.2, 0.05, D + 0.25, { rx: -0.08 });
-  w.tbox(g, w.m.wood, 0x6a5a44, L - 0.4, 0.04, 0.3, 2, cx, s.y0 + 0.52, s.z1 + 0.15);
-  for (const [dx, y] of [
-    [-0.6, s.y1 - 0.02],
-    [0.3, s.y1 + 0.02],
-    [0.9, s.y0 + 0.6],
+  kit.place(g, 'coop', cx, s.y0, cz, L / 2.9, H / 1.87, D / 2.65);
+  for (const [dx, y, dz] of [
+    [-0.4, s.y1 - 0.42, 0.25],
+    [0.15, s.y1 - 0.42, 0.3],
+    [0.9, s.y0 + 0.02, 0.6],
+    [-0.9, s.y1 + 0.02, -0.3],
   ] as const) {
-    w.add(g, 'paint', 'ball', 0x6a6a70, cx + dx, y + 0.1, s.z1 + (y < s.y1 - 0.5 ? 0.15 : -0.3), 0.14, 0.12, 0.22);
-    w.add(g, 'paint', 'ball', 0x5a5a62, cx + dx, y + 0.19, s.z1 + (y < s.y1 - 0.5 ? 0.24 : -0.21), 0.07, 0.07, 0.07);
+    w.add(g, 'paint', 'ball', 0x6a6a70, cx + dx, y + 0.1, s.z1 + dz, 0.14, 0.12, 0.22);
+    w.add(g, 'paint', 'ball', 0x5a5a62, cx + dx, y + 0.19, s.z1 + dz + 0.09, 0.07, 0.07, 0.07);
   }
 }
 
@@ -366,7 +377,7 @@ function planks(w: WKit, s: WhitlockSolid): void {
 }
 
 /** Washing lines on the Linden Arms (posts, the line, sheets and shirts), aerials, a ladder's bucket of tar, crates. */
-function roofBits(w: WKit): void {
+function roofBits(w: WKit, kit: RoofKit): void {
   const g = w.zones.roofLow;
   const rnd = w.k.rnd;
   const lines: [number, number, number, number][] = [
@@ -411,18 +422,26 @@ function roofBits(w: WKit): void {
     [36, -18.4, ROOF],
     [77.5, -18.6, ROOF3],
   ] as const) {
-    w.add(w.zones.roofHigh, 'metal', 'cyl6', 0x2a2a2a, X(x), y + 2.2, z, 0.035, 4.4, 0.035);
-    for (const [h, l] of [
-      [3.8, 1.8],
-      [3.3, 1.4],
-      [2.8, 1.0],
+    kit.place(w.zones.roofHigh, 'aerial', X(x), y, z, 1, 1, 1, { ry: Math.PI / 2 });
+    // Its guys to three sides, the long wire down to the parapet.
+    for (const [gx, gz] of [
+      [-1.6, 0.9],
+      [1.6, 0.9],
+      [0, -0.9],
     ] as const)
-      w.add(w.zones.roofHigh, 'metal', 'rod', 0x2a2a2a, X(x), y + h, z, 0.015, 0.015, l, { ry: Math.PI / 2 });
-    w.rope(w.zones.roofHigh, [X(x), y + 4.2, z], [X(x) + 2.5, y + 0.9, -19.8], 0.05, 0.004, 0x1a1a1a);
+      w.rope(w.zones.roofHigh, [X(x), y + 3.0, z], [X(x) + gx, y + 0.05, z + gz], 0.02, 0.004, 0x1a1a1a);
+    w.rope(w.zones.roofHigh, [X(x), y + 4.2, z + 0.4], [X(x) + 2.5, y + 0.9, -19.8], 0.05, 0.004, 0x1a1a1a);
   }
-  // Pipes along the roofs; the Mercantile's sign frame (its letters long gone) on the front parapet.
-  w.add(g, 'metal', 'rod', 0x3a3a38, X(40), ROOF + 0.12, -19.45, 0.08, 0.08, 18, { ry: Math.PI / 2 });
-  for (let i = 0; i < 6; i++) w.add(g, 'metal', 'box', 0x2a2a28, X(31.5 + i * 3.4), ROOF + 0.05, -19.45, 0.08, 0.1, 0.16);
+  // Pipes along the roofs on their stands, a bend up into a stack at each end; the Mercantile's sign frame (its letters
+  // long gone) on the front parapet.
+  w.add(g, 'metal', 'rod', 0x3a3a38, X(40), ROOF + 0.16, -19.45, 0.08, 0.08, 18, { ry: Math.PI / 2 });
+  for (let i = 0; i < 6; i++) {
+    w.iron(g, X(31.5 + i * 3.4), ROOF + 0.06, -19.45, 0.05, 0.12, 0.22, {}, 0x2a2a28);
+    w.add(g, 'metal', 'hoop', 0x2a2a28, X(31.5 + i * 3.4), ROOF + 0.16, -19.45, 0.12, 0.12, 0.03, { ry: Math.PI / 2 });
+  }
+  kit.place(g, 'stack', X(49.1), ROOF + 0.02, -19.45, 1.4, 1.2, 1.4);
+  w.add(g, 'metal', 'rod', 0x2a3a3a, X(57.5), ROOF2 + 0.14, -19.45, 0.06, 0.06, 11, { ry: Math.PI / 2 });
+  for (let i = 0; i < 4; i++) w.iron(g, X(53 + i * 3), ROOF2 + 0.05, -19.45, 0.05, 0.1, 0.2, {}, 0x2a2a28);
   const sx = X(72);
   for (const [dx, h] of [
     [-3, 2.2],
@@ -436,7 +455,7 @@ function roofBits(w: WKit): void {
 
 // ---------------------------------------------------------------- the roofs round about
 
-function otherRoofs(w: WKit): void {
+function otherRoofs(w: WKit, kit: RoofKit): void {
   const shell = w.zones.shell;
   const high = w.zones.roofHigh;
   // The corner house, the end house, the back row, the far side: tar, their copings at the fronts are the fronts'.
@@ -493,17 +512,18 @@ function otherRoofs(w: WKit): void {
     [72, 14, 11.45, 1.6, 0x6e5244],
     [84, 11, 11.45, 1.4, 0x946a52],
   ] as const)
-    chimney(w, high, X(x) - 0.6, X(x) + 0.6, z - 0.4, z + 0.4, y, y + h, c);
-  waterTower(w, { kind: 'tank', x0: 10.5, x1: 13.3, z0: -32.5, z1: -29.7, y0: 11.45, y1: 16.6 }, high);
-  waterTower(w, { kind: 'tank', x0: 56, x1: 58.6, z0: 12, z1: 14.6, y0: 13.45, y1: 18.2 }, high);
+    chimney(w, kit, high, X(x) - 0.6, X(x) + 0.6, z - 0.4, z + 0.4, y, y + h, c, 1);
+  waterTower(w, kit, { kind: 'tank', x0: 10.5, x1: 13.3, z0: -32.5, z1: -29.7, y0: 11.45, y1: 16.6 }, high);
+  waterTower(w, kit, { kind: 'tank', x0: 56, x1: 58.6, z0: 12, z1: 14.6, y0: 13.45, y1: 18.2 }, high);
   for (const [x, z, y] of [
     [16, -28, 11.45],
     [48, -35, 11.45],
     [78, -28, 11.45],
     [34, 15, 10.45],
   ] as const) {
-    w.add(high, 'metal', 'box', 0x4a4038, X(x), y + 0.6, z, 0.9, 1.2, 0.9);
-    w.add(high, 'metal', 'box', 0x3a342e, X(x), y + 1.25, z, 1.1, 0.1, 1.1);
+    // A hatch and a soil stack on each (the kit's).
+    kit.place(high, 'hatch', X(x), y, z, 1, 1, 1, { ry: x * 0.3 });
+    kit.place(high, 'stack', X(x) + 2.2, y, z + 1.1, 1.3, 1.3, 1.3);
   }
 }
 

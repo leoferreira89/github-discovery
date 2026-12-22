@@ -9,6 +9,7 @@ ROOT=$(pwd)
 BLENDER="C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"
 HY="$ROOT/tools/blender/images/hunyuan"
 OUT="${PROP_OUT:-$ROOT/public/models/hy/office}"  # PROP_OUT: somewhere else (the bar's jukebox: public/models/hy/bar)
+export PATH="$PATH:/c/Program Files/KTX-Software/bin"  # toktx, for the KTX2 albedo (spec 0056 M1)
 PREV="$ROOT/tools/blender/images/office/preview"
 mkdir -p "$OUT" "$PREV"
 # name: depth width height (metres)
@@ -44,7 +45,7 @@ for n in "${NAMES[@]}"; do
   read -r d w h <<<"${SIZE[$n]}"
   "$BLENDER" -b --factory-startup -P tools/blender/prop_painted.py -- "$p" "$d" "$w" "$h" "$HY/${p}_baked.glb" "$PREV" 2>&1 | grep -E "PROP|projected|Error" || true
   npx gltf-transform resize "$HY/${p}_baked.glb" "$HY/${p}_r.glb" --width 1024 --height 1024 >/dev/null
-  npx gltf-transform jpeg "$HY/${p}_r.glb" "$HY/${p}_j.glb" --formats "*" >/dev/null
+  npx gltf-transform etc1s "$HY/${p}_r.glb" "$HY/${p}_j.glb" --quality 200 >/dev/null  # KTX2, spec 0056 M1
   npx gltf-transform draco "$HY/${p}_j.glb" "$OUT/$p.glb" >/dev/null
   rm -f "$HY/${p}_r.glb" "$HY/${p}_j.glb"
   echo "$p $(du -k "$OUT/$p.glb" | cut -f1) KB"

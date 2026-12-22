@@ -22,7 +22,7 @@ L, W, H = (float(v) for v in ARGS[1:4])
 OUT = os.path.abspath(ARGS[4])
 PREVIEW = os.path.abspath(ARGS[5]) if len(ARGS) > 5 else None
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", "hunyuan", f"{NAME}_painted")
-FACES = 24000
+FACES = int(os.environ.get("CAR_FACES", 24000))  # the 1940s fleet: 12000 (cars40.sh), nobody sees the difference
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -115,9 +115,25 @@ def project_views():
 
     side = sample(side_p, math("DIVIDE", math("ADD", y, L / 2), L))  # nose to the right = car's right side
     back = sample(back_p, math("DIVIDE", math("ADD", x, W / 2), W))  # seen from behind, +X on the right
+    # Lettering (POLICE, a bakery's name) would read backwards on the far side from the mirrored picture: a picture
+    # of that side itself (nose to the left, unmirrored: <name>_proj_other.png) goes there instead, when there is one.
+    other_p = os.path.join(hy, f"{NAME}_proj_other.png")
+    if os.path.exists(other_p):
+        other = sample(other_p, math("DIVIDE", math("SUBTRACT", L / 2, y), L))
+        far = N.new("ShaderNodeMix")
+        far.data_type = "RGBA"
+        lk(math("LESS_THAN", x, 0), far.inputs["Factor"])
+        lk(side.outputs["Color"], far.inputs[6])
+        lk(other.outputs["Color"], far.inputs[7])
+        far_a = math("ADD", math("MULTIPLY", side.outputs["Alpha"], math("GREATER_THAN", x, 0)),
+                     math("MULTIPLY", other.outputs["Alpha"], math("LESS_THAN", x, 0)))
+        side_color, side_alpha = far.outputs[2], far_a
+        print("other side projected")
+    else:
+        side_color, side_alpha = side.outputs["Color"], side.outputs["Alpha"]
     # Outward-facing sides only (not the inside of a pickup bed), the rear only behind the rear axle.
     ws = math("MULTIPLY", math("MULTIPLY", math("SUBTRACT", math("MULTIPLY", nx, math("SIGN", x)), 0.45), 4, True),
-              side.outputs["Alpha"])
+              side_alpha)
     behind = math("MULTIPLY", math("SUBTRACT", math("MULTIPLY", y, -1), L * 0.3), 10, True)
     wb = math("MULTIPLY", math("MULTIPLY", math("MULTIPLY", math("SUBTRACT", math("MULTIPLY", ny, -1), 0.45), 4, True),
                                behind), back.outputs["Alpha"])
@@ -125,7 +141,7 @@ def project_views():
     mix1.data_type = "RGBA"
     lk(ws, mix1.inputs["Factor"])
     lk(t.outputs["Color"], mix1.inputs[6])
-    lk(side.outputs["Color"], mix1.inputs[7])
+    lk(side_color, mix1.inputs[7])
     mix2 = N.new("ShaderNodeMix")
     mix2.data_type = "RGBA"
     lk(wb, mix2.inputs["Factor"])

@@ -4,7 +4,7 @@
  */
 import type { WeaponId } from './weapon';
 
-export type LootKind = 'money' | 'ammo' | 'medkit' | 'syringe' | 'clue' | 'gun' | 'rock';
+export type LootKind = 'money' | 'ammo' | 'medkit' | 'syringe' | 'clue' | 'gun' | 'rock' | 'bread';
 
 export interface LootItem {
   kind: LootKind;
@@ -26,21 +26,26 @@ interface TableSpec {
   syringe: number;
 }
 
-/** VESPER's money_drop, ammo_drop_chance and medkit_drop_chance, per kind of man. */
+/**
+ * VESPER's money_drop, ammo_drop_chance and medkit_drop_chance, per kind of man. A little more to heal with since their
+ * rounds hurt nearly twice as much (2026-12-20; it was 0.07/0.2 and 0.05/0.16).
+ */
 export const LOOT_TABLES: Readonly<Record<LootTable, TableSpec>> = {
-  tommy: { money: [12, 30], ammo: { chance: 0.75, weapon: 'thompson', amount: [20, 40] }, medkit: 0.07, syringe: 0.2 },
-  pistol: { money: [5, 20], ammo: { chance: 0.6, weapon: 'silenced', amount: [6, 8] }, medkit: 0.05, syringe: 0.16 },
-  knife: { money: [8, 25], ammo: { chance: 0.45, weapon: 'shotgun', amount: [3, 5] }, medkit: 0.05, syringe: 0.16 },
+  tommy: { money: [12, 30], ammo: { chance: 0.75, weapon: 'thompson', amount: [20, 40] }, medkit: 0.1, syringe: 0.26 },
+  pistol: { money: [5, 20], ammo: { chance: 0.6, weapon: 'silenced', amount: [6, 8] }, medkit: 0.07, syringe: 0.22 },
+  knife: { money: [8, 25], ammo: { chance: 0.45, weapon: 'shotgun', amount: [3, 5] }, medkit: 0.07, syringe: 0.22 },
 };
 
 /**
  * The two things that heal him (spec 0046; he no longer mends by himself): a syringe is quick and small, a medkit slow
  * and big. `seconds` to use it (he can walk, not run, shoot or dive), `share` of his full health given back at the end.
  */
-export type HealKind = 'syringe' | 'medkit';
+export type HealKind = 'syringe' | 'medkit' | 'bread';
 export const HEALS: Readonly<Record<HealKind, { seconds: number; share: number; name: string }>> = {
   syringe: { seconds: 2, share: 0.2, name: 'SYRINGE' },
   medkit: { seconds: 5.5, share: 0.45, name: 'MEDKIT' },
+  // A roll or a cruller from the Linden Diner (the user, 2026-12-21: "1% health, 3 seconds to eat").
+  bread: { seconds: 3, share: 0.01, name: 'BREAD' },
 };
 /** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
 export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
@@ -97,6 +102,8 @@ export function lootLabel(it: LootItem): string {
       return `HIS GUN  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
     case 'rock':
       return it.amount === 1 ? 'A ROCK' : `${it.amount} ROCKS`;
+    case 'bread':
+      return it.name ?? (it.amount === 1 ? 'A ROLL' : `${it.amount} ROLLS`);
   }
 }
 
@@ -118,6 +125,8 @@ export class Inventory {
   money = 0;
   medkits = 0;
   syringes = 0;
+  /** Rolls and crullers from the Linden Diner. */
+  bread = 0;
   /** Rocks to throw (picked up from the piles, at most ROCK.max). */
   rocks = 0;
   /** Brass knuckles from Morelli's (spec 0023). */
@@ -127,18 +136,20 @@ export class Inventory {
     this.money = 0;
     this.medkits = 0;
     this.syringes = 0;
+    this.bread = 0;
     this.rocks = 0;
     this.knuckles = false;
   }
 
   count(kind: HealKind): number {
-    return kind === 'syringe' ? this.syringes : this.medkits;
+    return kind === 'syringe' ? this.syringes : kind === 'bread' ? this.bread : this.medkits;
   }
 
   /** Takes one out to use, if he has one and is hurt. */
   take(kind: HealKind, health: number, maxHealth: number): boolean {
     if (this.count(kind) <= 0 || health >= maxHealth) return false;
     if (kind === 'syringe') this.syringes--;
+    else if (kind === 'bread') this.bread--;
     else this.medkits--;
     return true;
   }

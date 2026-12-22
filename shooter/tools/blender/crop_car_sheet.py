@@ -23,6 +23,8 @@ H, W, _ = a.shape
 # The backdrop: a soft grey gradient, taken per row from both margins.
 bg = np.median(np.concatenate([a[:, :12], a[:, -12:]], 1), 1, keepdims=True)
 fg = np.abs(a - bg).sum(-1) > 0.09
+# A drawn ground line under the views (rows dark nearly all the way across) is not part of any of them.
+fg[fg.mean(1) > 0.97] = False
 cols = fg.sum(0) > 3
 runs, start = [], None
 for x, c in enumerate(list(cols) + [False]):
@@ -56,6 +58,13 @@ for (x0, x1), view in zip(merged, ("front", "left", "back")):
     alpha = Image.fromarray(((m | (rows_span & cols_span)) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(5))
     cut = crop.copy()
     cut.putalpha(alpha)
+    # OTHER_SIDE=1: a sheet of the car's far side (its side view nose to the left, lettering that reads): only that
+    # cut-out, unmirrored, for car_painted.py to put on that side (<name>_proj_other.png).
+    if os.environ.get("OTHER_SIDE") == "1":
+        if view == "left":
+            cut.save(os.path.join(OUT, f"{name}_proj_other.png"))
+            print("other side", (x0, y0, x1, y1))
+        continue
     if view == "left" and FACING_LEFT:
         cut = ImageOps.mirror(cut)
     cut.save(os.path.join(OUT, f"{name}_proj_{view}.png"))

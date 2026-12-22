@@ -33,6 +33,11 @@ export class Player {
   looking = false;
   /** Dragging a body (body-drag.ts; the user, 2026-12-20): slow, no run, no jump or dive. */
   dragging = false;
+  /**
+   * Where the collar he drags by is (world; the game sets it while `dragging`). He faces it, bent over with both hands on
+   * it, and backs away with it: "he should have an animation/position for that" (the user, 2026-12-20).
+   */
+  readonly dragAt = new THREE.Vector3();
   /** Shut in a locker, a crate, under a tarp (spec 0053): out of sight, and he does not move. */
   hidden = false;
   /**
@@ -51,6 +56,11 @@ export class Player {
   /** A gun in his hands (set by the game): only then does he stay down after a dive to aim and shoot. */
   armed = true;
   private upFor = 0;
+  /** Down again from a get-up to shoot: the gun waits this long (s) for his aim to come back. */
+  private settleFor = 0;
+  /** The highest he has been since he left the ground (a fall is measured from it), and the last fall's drop (m). */
+  private fallFrom = 0;
+  private dropped = 0;
   private readonly upAt = new THREE.Vector2();
   private readonly upNow = new THREE.Vector2();
   private readonly motion: Motion = { state: 'idle', speed: 0 };
@@ -128,6 +138,8 @@ export class Player {
     this.sinceDamage = Infinity;
     this.crouching = false;
     this.diving = null;
+    this.fallFrom = y0;
+    this.dropped = 0;
     this.syncModel();
   }
 
@@ -142,7 +154,9 @@ export class Player {
   }
 
   update(dt: number, input: InputController, yaw: number, faceCamera: boolean, boxes: readonly Aabb[], aiming = false): void {
+    this.settleFor = Math.max(0, this.settleFor - dt);
     if (this.hidden) {
+      this.fallFrom = this.position.y;
       input.consumeDive();
       input.consumeJump();
       input.consumeCrouch();
@@ -216,20 +230,28 @@ export class Player {
         // His own get-up for this dive. The clip stays over the root: he is moved as it travels, so his feet stay put.
         this.diveVel.set(0, 0);
         const length = this.model.clipSeconds?.(this.upClip) ?? 0;
-        this.upFor = Math.min(length, this.upFor + dt * D.getUpRate);
-        if (this.model.rootMotion?.(this.upClip, this.upFor, this.upNow)) {
-          const dr = this.upNow.x - this.upAt.x;
-          const da = this.upNow.y - this.upAt.y;
-          this.position.x += dr * Math.cos(this.facing) - da * Math.sin(this.facing);
-          this.position.z += -dr * Math.sin(this.facing) - da * Math.cos(this.facing);
-          this.upAt.copy(this.upNow);
+        const shooting = faceCamera && this.armed && !wantJump;
+        if (shooting && this.upFor < length * D.dropBackUntil) this.dropBack();
+        else {
+          this.upFor = Math.min(length, this.upFor + dt * D.getUpRate * (shooting ? D.hurryRate : 1));
+          if (this.model.rootMotion?.(this.upClip, this.upFor, this.upNow)) {
+            const dr = this.upNow.x - this.upAt.x;
+            const da = this.upNow.y - this.upAt.y;
+            this.position.x += dr * Math.cos(this.facing) - da * Math.sin(this.facing);
+            this.position.z += -dr * Math.sin(this.facing) - da * Math.cos(this.facing);
+            this.upAt.copy(this.upNow);
+          }
+          this.diveClip = this.upFor;
+          if (this.upFor >= length - 0.12) this.diving = null; // the last of it blends into standing
         }
-        this.diveClip = this.upFor;
-        if (this.upFor >= length - 0.12) this.diving = null; // the last of it blends into standing
       } else {
         this.diveVel.set(0, 0);
-        this.diveClip = Math.max(this.diveClip, C.up) + dt * D.upRate;
-        if (this.diveClip >= C.end) this.diving = null;
+        const shooting = faceCamera && this.armed && !wantJump;
+        if (shooting && this.diveClip < C.up + (C.end - C.up) * D.dropBackUntil) this.dropBack();
+        else {
+          this.diveClip = Math.max(this.diveClip, C.up) + dt * D.upRate * (shooting ? D.hurryRate : 1);
+          if (this.diveClip >= C.end) this.diving = null;
+        }
       }
       const pace = this.divePhase === 'wind' ? D.windUpSpeed : 1;
       this.position.x += this.diveVel.x * dt * pace;
@@ -278,10 +300,15 @@ export class Player {
         // A dead man is heavy: a slow pull, whichever way he goes.
         if (this.dragging) speed = Math.min(speed, DRAG_SPEED);
         // Rotate local input (x right, z back) by yaw.
-        this.position.x += (ix * cos + iz * sin) * speed * dt;
-        this.position.z += (-ix * sin + iz * cos) * speed * dt;
+        const mx = ix * cos + iz * sin;
+        const mz = -ix * sin + iz * cos;
+        this.position.x += mx * speed * dt;
+        this.position.z += mz * speed * dt;
         this.stride += speed * dt * 1.6;
-        if (iz > 0.5) speed = -speed; // backing up: the gait plays in reverse
+        if (this.dragging) {
+          // Facing the body, he backs away with it (or steps up to it): the gait by which way he goes against his facing.
+          if (-Math.sin(this.facing) * mx - Math.cos(this.facing) * mz < 0) speed = -speed;
+        } else if (iz > 0.5) speed = -speed; // backing up: the gait plays in reverse
       }
       if (wantJump && this.grounded) {
         if (this.crouching) {
@@ -325,8 +352,18 @@ export class Player {
         this.grounded = false;
       }
     }
+    this.trackFall();
 
-    if (this.diving === null && (this.moving || faceCamera)) {
+    if (this.dragging && this.diving === null) {
+      // Turned to the body he holds, whichever way the camera looks.
+      const bx = this.dragAt.x - this.position.x;
+      const bz = this.dragAt.z - this.position.z;
+      if (bx * bx + bz * bz > 0.01) {
+        const want = Math.atan2(-bx, -bz);
+        const diff = Math.atan2(Math.sin(want - this.facing), Math.cos(want - this.facing));
+        this.facing = damp(this.facing, this.facing + diff, 6, dt);
+      }
+    } else if (this.diving === null && (this.moving || faceCamera)) {
       // Shortest-angle damp toward camera yaw.
       let diff = yaw - this.facing;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -344,6 +381,7 @@ export class Player {
       this.motion.fade = winding ? 0.32 : undefined; // slower than the wind-up lasts: a half squat, not down on his heels
       this.motion.clipTime = this.diving !== null && !winding ? this.diveClip : undefined;
       this.motion.aim = this.diving !== null && !winding && this.divePhase !== 'up' ? this.aimDir : undefined;
+      this.motion.drag = this.dragging && this.diving === null ? this.dragAt : undefined;
       this.model.animate(dt, this.motion);
     } else {
       animateLegs(this.model, this.stride, this.moving && this.grounded ? 1 : 0);
@@ -359,6 +397,39 @@ export class Player {
     if (this.diving === null || this.divePhase !== 'air' || this.diveDir === 'dive_back') return yaw;
     const off = Math.atan2(Math.sin(yaw - this.facing), Math.cos(yaw - this.facing));
     return Math.abs(off) > P.dive.airReach ? this.facing + Math.sign(off) * P.dive.airReach : yaw;
+  }
+
+  /** Back down flat from getting up, to shoot (config dive.dropBackUntil): his aim settles before the gun goes off. */
+  private dropBack(): void {
+    this.divePhase = 'prone';
+    this.proneFor = P.dive.proneMin;
+    this.diveClip = P.dive.clip.prone;
+    this.upClip = null;
+    this.settleFor = P.dive.settle;
+  }
+
+  /** His hands are his gun's (the game holds the trigger while not): not on the floor getting up, nor settling back down. */
+  get handsOnGun(): boolean {
+    return this.settleFor <= 0 && !(this.diving !== null && this.divePhase === 'up');
+  }
+
+  private trackFall(): void {
+    if (!this.grounded) {
+      this.fallFrom = Math.max(this.fallFrom, this.position.y);
+      return;
+    }
+    const drop = this.fallFrom - this.position.y;
+    if (drop > 0) this.dropped = Math.max(this.dropped, drop);
+    this.fallFrom = this.position.y;
+  }
+
+  /** How far past the highest he can jump (both jumps, as he is now) his last fall took him (m; 0 for none), once. */
+  consumeFall(): number {
+    const v = P.jumpSpeed * this.progress.jumpMult;
+    const safe = (v * v * (1 + P.airJumpRatio * P.airJumpRatio)) / (2 * CONFIG.gravity) + P.fall.margin;
+    const over = this.dropped - safe;
+    this.dropped = 0;
+    return Math.max(0, over);
   }
 
   /** On the ground (not jumping or falling): footsteps and landings (spec 0012). */
@@ -425,6 +496,7 @@ export class Player {
     const v = input.has('forward') ? P.climbSpeed : input.has('back') ? -P.climbSpeed : 0;
     const y = Math.min(l.top, this.position.y + v * dt);
     this.position.set(l.x, Math.max(l.base, y), l.z);
+    this.fallFrom = this.position.y; // a fall off it is measured from where he lets go
     this.character?.teleport(l.x, this.position.y, l.z);
     this.facing = l.facing;
     this.motion.state = 'climb';
@@ -485,7 +557,11 @@ export class Player {
     this.moving = false;
     this.velocityY = 0;
     const from = { x: this.position.x, z: this.position.z, facing: this.facing };
-    this.rise = { state, from, x, y: streetFloorY(x, z), z, facing, wait, seconds, end, t: 0, rate };
+    // On the street, its floor where he lands (a kerb between); up on a roof (Whitlock) the roof he stands on, not the
+    // street far below (the user, 2026-12-21: a roof takedown dropped him through the building).
+    const street = streetFloorY(x, z);
+    const y = Math.abs(this.position.y - street) < 0.5 ? street : this.position.y;
+    this.rise = { state, from, x, y, z, facing, wait, seconds, end, t: 0, rate };
   }
 
   private updateRise(dt: number, input: InputController): void {
@@ -511,6 +587,7 @@ export class Player {
       this.position.set(r.end.x, r.y, r.end.z);
     }
     this.character?.teleport(this.position.x, this.position.y, this.position.z);
+    this.fallFrom = this.position.y;
     this.syncModel();
   }
 
@@ -522,6 +599,8 @@ export class Player {
     this.position.set(x, y, z);
     this.velocityY = 0;
     this.diving = null;
+    this.fallFrom = y;
+    this.dropped = 0;
     this.character?.teleport(x, y, z);
     this.syncModel();
   }
@@ -578,6 +657,8 @@ export class Player {
     if (this.diving !== null) return this.divePhase === 'up' && this.upClip ? (this.upClip as Motion['state']) : this.diveDir;
     // A real jump, or a fall that lasts (not every kerb step).
     if (!this.grounded && (this.velocityY > 0 || this.airTime > 0.15)) return 'jump';
+    // Bent low over a body he drags: the crouch, walked forwards or back (thomas-model.ts bends him to its collar).
+    if (this.dragging) return this.moving ? 'crouch_walk' : 'crouch';
     if (this.crouching) {
       if (!this.moving) return 'crouch';
       return this.sidestep ? (this.sidestep > 0 ? 'crouch_strafe_r' : 'crouch_strafe_l') : 'crouch_walk';

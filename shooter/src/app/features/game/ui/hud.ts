@@ -15,8 +15,8 @@ export class Hud {
   protected readonly guns = WEAPON_ORDER.map((id) => WEAPONS[id]);
   /** Crosshair arm offset in px, derived from weapon spread. */
   /** The keys for the two things that heal him, as they are bound now. */
-  protected keys(): { syringe: string; medkit: string } {
-    return { syringe: codeLabel(bindings().syringe), medkit: codeLabel(bindings().medkit) };
+  protected keys(): { syringe: string; medkit: string; eat: string } {
+    return { syringe: codeLabel(bindings().syringe), medkit: codeLabel(bindings().medkit), eat: codeLabel(bindings().eat) };
   }
   protected readonly crosshairGap = computed(() => Math.round(5 + this.store.spread() * 550));
 }

@@ -5,14 +5,39 @@ import { ResourceBag } from './kit';
 
 /** Built by tools/blender/cars.py (pnpm model cars). */
 export const CARS_MODEL_URL = 'models/cars.glb';
-/** Cars made from ChatGPT three-view sheets: Hunyuan3D shape + paint, then tools/blender/car_painted.py. */
-const HY_CARS = ['car_sedan', 'car_coupe', 'car_wagon', 'car_taxi', 'car_pickup', 'car_hatch'] as const;
+/**
+ * Cars made from ChatGPT three-view sheets: Hunyuan3D shape + paint, then tools/blender/car_painted.py. The ones
+ * ending in 40 are the late-1940s fleet (2026-12-21, tools/blender/cars40.sh): a black sedan, a green coupe, a yellow
+ * cab, the bakery's panel van, a stake-bed truck, a prowl car.
+ */
+const HY_CARS = [
+  'car_sedan',
+  'car_coupe',
+  'car_wagon',
+  'car_taxi',
+  'car_pickup',
+  'car_hatch',
+  'car_sedan40',
+  'car_coupe40',
+  'car_taxi40',
+  'car_van40',
+  'car_truck40',
+  'car_police40',
+] as const;
 const hyCarUrl = (name: string): string => `models/hy/${name}.glb`;
 
-/** Cars that drive: the traffic fleet. */
-export const CAR_MODELS = ['car_sedan', 'car_coupe', 'car_wagon', 'car_taxi', 'car_pickup'] as const;
-/** Parked car prop variant → model (spec 0010); the last one has had its wheels stolen. */
-export const PARKED_CAR_MODELS = [...CAR_MODELS, 'car_hatch'] as const;
+const CARS_90S = ['car_sedan', 'car_coupe', 'car_wagon', 'car_taxi', 'car_pickup'] as const;
+const CARS_40S = ['car_sedan40', 'car_coupe40', 'car_taxi40', 'car_van40', 'car_truck40'] as const;
+/**
+ * Cars that drive: the traffic fleet (the prowl car does not: it would want a siren and a purpose). The two eras
+ * alternate, because traffic puts its first free car on the road and seldom has more than five out.
+ */
+export const CAR_MODELS = CARS_90S.flatMap((c, i) => [c, CARS_40S[i]]);
+/**
+ * Parked car prop variant → model (spec 0010); 5 has had its wheels stolen. The 1940s fleet comes after it, so the
+ * variants the maps already use (0..5) stay the cars they were.
+ */
+export const PARKED_CAR_MODELS = [...CARS_90S, 'car_hatch', ...CARS_40S, 'car_police40'] as const;
 /** Variant of the stripped hatchback, up on blocks. */
 export const WRECK_VARIANT = PARKED_CAR_MODELS.indexOf('car_hatch');
 /** The scripted sedan from cars.glb, kept for the story's black car (its paint, lights and plates are separate). */

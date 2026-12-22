@@ -3,6 +3,7 @@ import { tagWhilePrompted } from '../interact-highlight';
 import { place, ResourceBag } from './kit';
 import { roadPlane } from './road';
 import { waterNormalTexture } from './dock/dock-textures';
+import { markSurface } from './wetness';
 import { BACK, END, FENCE_HEIGHT, FRONT, MACHINE_PARTS, QUAY_X, RIVER_ROAD_HALF, YARD_FENCES, YARD_GATE_HALF, YARD_X } from './layout';
 
 /** Where Chapter 1's things stand on the street (spec 0011). Shared by the dressing and the chapter script. */
@@ -291,15 +292,18 @@ function addQuay(group: THREE.Group, bag: ResourceBag, unit: THREE.BufferGeometr
   const ripples = bag.track(waterNormalTexture());
   ripples.repeat.set(70, 90);
   const waterMat = bag.track(
-    new THREE.MeshStandardMaterial({
-      color: 0x070d15,
-      roughness: 0.12,
-      metalness: 0.88,
-      envMap,
-      envMapIntensity: 1.2,
-      normalMap: ripples,
-      normalScale: new THREE.Vector2(0.4, 0.4),
-    }),
+    markSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x070d15,
+        roughness: 0.12,
+        metalness: 0.88,
+        envMap,
+        envMapIntensity: 1.2,
+        normalMap: ripples,
+        normalScale: new THREE.Vector2(0.4, 0.4),
+      }),
+      { wet: 'water', ripple: 0.4 }, // two flows and the rain's rings (spec 0056 W2, W6)
+    ),
   );
   const water = new THREE.Mesh(bag.track(new THREE.PlaneGeometry(240, 320).rotateX(-Math.PI / 2)), waterMat);
   water.position.set(edge + 120, WATER, -40);

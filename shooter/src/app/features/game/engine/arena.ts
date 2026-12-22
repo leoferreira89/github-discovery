@@ -58,6 +58,9 @@ import { buildDock, type Dock } from './map/dock/dock';
 import { DOCK_LAMPS, DOCK_X, dockBoxes } from './map/dock/dock-layout';
 import { buildWhitlock, type Whitlock } from './map/whitlock/whitlock';
 import { WHITLOCK_LAMPS, whitlockBoxes, WX } from './map/whitlock/whitlock-layout';
+import { fogLift } from './map/whitlock/whitlock-skyline';
+import { herBoxes } from './map/whitlock/whitlock-rooms';
+import { DINER, dinerBoxes } from './map/whitlock/whitlock-diner';
 import { addStreetDogs, type StreetDogs } from './map/street-dogs';
 import { FireLadder } from './map/fire-ladder';
 import { asphaltTexture, chainLinkTexture, sidewalkTexture } from './map/textures';
@@ -66,6 +69,13 @@ import { mergeStatic } from './map/static-batch';
 import type { GraphicsPreset } from './graphics';
 import { MOON, MOON_DIR, snapToTexel } from './map/moon-shadow';
 import { createNightSky, SKY_HORIZON } from './map/night-sky';
+import { GlowLamp, Halos } from './map/halos';
+import { WaterStreaks, WaterRect } from './map/water-streaks';
+import { applySurfaces, markSurface, Wetness } from './map/wetness';
+import { LightCards } from './map/light-cards';
+import { BEAM_UNIFORMS } from './map/beam-mist';
+import { waterNormalTexture } from './map/dock/dock-textures';
+import { setPropRenderer } from './prop-loader';
 
 export interface Arena {
   group: THREE.Group;
@@ -139,6 +149,8 @@ export interface Arena {
 
 /** Street meshes smaller than this (bounding radius, m) cast no shadow; in the rooms, smaller than ROOM_SHADOW_MIN. */
 export const STREET_SHADOW_MIN = 1.5;
+/** Faster than this (m/s: a run, a fall) and the moon's shadow is drawn every frame (spec 0056 L3). */
+const MOON_EVERY_FRAME_SPEED = 4.5;
 /** Merge cell (m): the street's static meshes are merged per material within each cell, so far cells still cull. */
 const STREET_CELL = 60;
 
@@ -147,6 +159,7 @@ const TRAIN = { cars: 4, carLength: 13, gap: 0.8, speed: 16, span: 170 };
 
 /** Builds Delancey Street (spec 0004). */
 export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Arena {
+  setPropRenderer(renderer); // the props' KTX2 textures (spec 0056 M1)
   const bag = new ResourceBag();
   const group = new THREE.Group();
   let disposed = false;
@@ -189,6 +202,13 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const moonTexel = (MOON.half * 2) / MOON.map;
   const moonCentre = new THREE.Vector3();
   const moonAhead = new THREE.Vector3();
+  // Its map is drawn every other frame (spec 0056 L3): the still scenery's part changes only when the box moves a texel,
+  // and a man walking moves under a texel in a frame. Every frame while the box moves, or he runs or falls.
+  moonLight.shadow.autoUpdate = false;
+  const moonStep = moonTexel * Math.round(2 / moonTexel);
+  const moonWas = new THREE.Vector3(NaN, NaN, NaN);
+  const focusWas = new THREE.Vector3();
+  let moonOdd = false;
 
   // The overcast night sky, the moon a smudge behind it where its light comes from (map/night-sky.ts).
   const sky = createNightSky(bag, MOON_DIR, (scene.fog as THREE.FogExp2).color);
@@ -199,6 +219,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // ---------------------------------------------------------------- ground, sidewalks, river
   const asphalt = bag.track(asphaltTexture());
   const groundMat = bag.track(new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.38, metalness: 0.05 }));
+  markSurface(groundMat, { wet: 'ground', pools: 0.6, detail: { tile: 1.2, strength: 0.3 } }); // spec 0056 M5, M3
   const groundDepth = 82;
   // The subway's stairwell goes down through the ground and the north sidewalk (spec 0021).
   const well = [{ x0: SUBWAY.x0, x1: SUBWAY.x1, z0: SUBWAY.z0, z1: SUBWAY.z1 }];
@@ -208,13 +229,13 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   const river = new THREE.Mesh(
     bag.track(new THREE.PlaneGeometry(STREET_LEN + 200, 120).rotateX(-Math.PI / 2)),
-    bag.track(new THREE.MeshStandardMaterial({ color: 0x0b1624, roughness: 0.08, metalness: 0.6 })),
+    bag.track(markSurface(new THREE.MeshStandardMaterial({ color: 0x0b1624, roughness: 0.08, metalness: 0.6 }), { wet: 'water', ripple: 0.3 })),
   );
   river.position.set(0, -0.6, -42 - 60);
   group.add(river);
 
   const slab = bag.track(sidewalkTexture());
-  const walkMat = bag.track(new THREE.MeshStandardMaterial({ map: slab, roughness: 0.85 }));
+  const walkMat = bag.track(markSurface(new THREE.MeshStandardMaterial({ map: slab, roughness: 0.85 }), { wet: 'ground', pools: 0.25, detail: { tile: 1.5, strength: 0.3 } }));
   const unit = bag.track(new THREE.BoxGeometry(1, 1, 1));
   // (SIDEWALK_Y, from the layout: the physics stand people on it.)
   // The south sidewalk breaks for the side street (spec 0019).
@@ -399,7 +420,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     group.add(r.group);
     for (const s of r.shootable) lights.add(s.light);
   }
-  const outdoorBoxes = [...collisionBoxes(), ...dockBoxes(), ...whitlockBoxes()];
+  const outdoorBoxes = [...collisionBoxes(), ...dockBoxes(), ...whitlockBoxes(), ...herBoxes(), ...dinerBoxes()];
   const boxes = [...outdoorBoxes, ...office.boxes, ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
   const proxyMat = bag.track(new THREE.MeshBasicMaterial());
   const streetProxies: THREE.Object3D[] = [];
@@ -407,6 +428,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   for (const b of outdoorBoxes) {
     const proxy = new THREE.Mesh(unit, proxyMat);
     proxy.visible = false; // raycasts still hit invisible meshes
+    if (b.unseen) proxy.userData['unseen'] = true; // nothing drawn there: no blood sticks to it (effects.ts)
     proxy.scale.set(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
     proxy.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
     proxy.updateMatrixWorld();
@@ -417,8 +439,27 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   const rain = new Rain();
   group.add(rain.mesh);
+  const rainSkip = new Set<THREE.Object3D>([sky.mesh]);
+  // No rain inside the Linden Diner (its door is on the street: the rest of the street's rain goes on).
+  rain.dry.push({ x0: WX + DINER.x0, x1: WX + DINER.x1, z0: DINER.z0 - 0.05, z1: DINER.z1 + 2, y1: DINER.ceiling });
 
   scene.add(group);
+
+  // ---------------------------------------------------------------- halos and streaks (spec 0056 A3, W1)
+  // The fog lit round each lamp outdoors (the dock has its own), and each lamp near open water streaked on it.
+  group.updateMatrixWorld(true);
+  const glowOf = (glass: THREE.Object3D, light: THREE.PointLight, base: number): GlowLamp => ({ at: glass.getWorldPosition(new THREE.Vector3()), light, base });
+  const streetGlows = lamps.map((l) => glowOf(l.lantern, l.light, l.baseIntensity));
+  const whitlockGlows = whitlock.lamps.filter((_, i) => WHITLOCK_LAMPS[i]?.kind !== 'table' && WHITLOCK_LAMPS[i]?.kind !== 'hang').map((b) => glowOf(b.glass, b.light, b.base));
+  const halos = new Halos([...streetGlows, ...whitlockGlows]);
+  group.add(halos.points);
+  const waters: WaterRect[] = [river, ...dock.water].map((m) => {
+    const b = new THREE.Box3().setFromObject(m);
+    return { x0: b.min.x, x1: b.max.x, z0: b.min.z, z1: b.max.z, y: b.max.y };
+  });
+  const dockGlows = dock.lamps.map((b) => glowOf(b.glass, b.light, b.base));
+  const streaks = new WaterStreaks([...streetGlows, ...dockGlows], waters);
+  group.add(streaks.mesh);
 
   // Flickering lamp state.
   const flicker = lamps[6];
@@ -437,8 +478,14 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     for (const c of o.children) collectLights(c);
   };
   collectLights(group);
-  const pool = new LightPool(streetLights, 8);
+  // Six real lights on High, three on Low (spec 0056 L6): the lamps past them light their walls with cards.
+  const pool = new LightPool(streetLights, 6);
   group.add(pool.group);
+  const cards = new LightCards(
+    [...streetGlows, ...whitlockGlows, ...dockGlows].map((g) => ({ ...g, real: () => pool.weightOf(g.light) })),
+    outdoorBoxes,
+  );
+  group.add(cards.mesh);
 
   // ---------------------------------------------------------------- static batching (spec 0035 #6)
   // Everything that moves, hides, is swapped or is looked up stays a mesh of its own.
@@ -447,6 +494,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     train,
     fireLadder.group,
     rain.mesh,
+    halos.points,
+    streaks.mesh,
+    cards.mesh,
     parked,
     models,
     pool.group,
@@ -459,6 +509,11 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     ...colliders,
   ]);
   mergeStatic(group, { keep, cell: STREET_CELL, shadowMinRadius: STREET_SHADOW_MIN, bag });
+  // Wet ground, rain rings, moving water, grit close up (spec 0056 M5, W2, W3, W6, M3): put on the marked materials
+  // now they are merged (a patched material isn't batched).
+  const wet = new Wetness();
+  wet.setFlow(bag.track(waterNormalTexture()));
+  applySurfaces(group);
 
   let inRoom: RoomId | null = null;
   const streetColliders: THREE.Object3D[] = [ground, ...dock.ground, ...whitlock.ground, ...lightHitboxes, ...streetProxies];
@@ -542,7 +597,10 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     looseProps,
     spawnPoints: SPAWN_POINTS,
     lights,
-    setRain: (level) => rain.setLevel(level),
+    setRain: (level) => {
+      rain.setLevel(level);
+      wet.setRain(level);
+    },
     dock,
     whitlock,
     get blueHour() {
@@ -561,6 +619,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       // Dense fog (the dock's) lies low and moves: height fog, the sky into it at the horizon, halos round the lamps.
       heavyFog = heightFogFor(fog);
       sky.setFog(heavyFog);
+      halos.setFog(fog);
       dock.setFog(heavyFog);
       if (inRoom === null) FOG_UNIFORMS.fogHeight.value = heavyFog;
       if (inRoom === null) {
@@ -590,6 +649,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       (scene.fog as THREE.FogExp2).color.copy(on ? ROOM_FOG : outdoorColour);
       (scene.background as THREE.Color).copy(on ? ROOM_FOG : outdoorColour);
       sky.mesh.visible = !on;
+      halos.points.visible = !on;
+      streaks.mesh.visible = !on && streaks.count > 0;
+      cards.mesh.visible = !on && cards.count > 0;
       office.setLit(room === 'office');
       for (const [id, r] of Object.entries(rooms)) r.setLit(id === room);
       inRoom = room;
@@ -597,7 +659,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       // Indoors the street's lights are off, and the moon's shadow keeps its last map (its light is at 0): no pass, and
       // no shader change (spec 0035 #3).
       pool.enabled = !on;
-      moonLight.shadow.autoUpdate = !on;
+      // (Its map is drawn only by update, which runs outdoors.)
     },
     get activeColliders() {
       return activeColliders;
@@ -627,6 +689,10 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     setQuality: (preset) => {
       moonLight.castShadow = preset.moonShadow;
       sky.setDetail(preset.skyDrift);
+      rain.setDetail(preset.rainFull);
+      streaks.enabled = preset.groundDetail;
+      wet.setDetail(preset.groundDetail);
+      BEAM_UNIFORMS.beamMist.value = preset.groundDetail ? 1 : 0;
       if (pool.size !== preset.lightPool) pool.resize(preset.lightPool);
       pool.enabled = inRoom === null;
     },
@@ -639,17 +705,33 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
           moonAhead.y = 0;
           if (moonAhead.lengthSq() > 1e-6) moonAhead.normalize().multiplyScalar(MOON.ahead);
         }
-        snapToTexel(moonCentre.copy(focus).add(moonAhead).setY(0), moonTexel, moonLight.target.position);
+        // In 2 m steps (whole texels still), so walking doesn't move the box every frame (spec 0056 L3).
+        snapToTexel(moonCentre.copy(focus).add(moonAhead).setY(0), moonStep, moonLight.target.position);
         moonLight.position.copy(moonLight.target.position).addScaledVector(MOON_DIR, MOON.distance);
         moonLight.target.updateMatrixWorld();
+        const boxMoved = !moonWas.equals(moonLight.target.position);
+        const running = dt > 0 && focus.distanceTo(focusWas) > MOON_EVERY_FRAME_SPEED * dt;
+        moonOdd = !moonOdd;
+        if (boxMoved || running || moonOdd) moonLight.shadow.needsUpdate = true;
+        moonWas.copy(moonLight.target.position);
+        focusWas.copy(focus);
         pool.update(dt, moonCentre.copy(focus).add(moonAhead.multiplyScalar(0.5)).setY(2), frustum ?? null);
       }
       if (!inRoom) sky.update(dt);
       FOG_UNIFORMS.fogTime.value = (FOG_UNIFORMS.fogTime.value + dt) % 2000;
+      BEAM_UNIFORMS.beamTime.value = (BEAM_UNIFORMS.beamTime.value + dt) % 1000; // the mist in the beams (spec 0056 A2)
       if (!inRoom) tickInteriors(dt); // the life in the street's windows
       // The river at the quay ripples only while he is near enough to see it (the east end).
       if (!inRoom && focus.x > 60 && focus.x < DOCK_X - 60) riverFlow((riverClock += dt));
-      rain.update(dt, focus);
+      // The rain stops under what is overhead (spec 0056 P1): its roof map is drawn from the scenery here, not the sky.
+      rain.update(dt, focus, { renderer, scene, root: group, skip: rainSkip });
+      wet.update(dt, rain.roof);
+      if (!inRoom) {
+        const density = (scene.fog as THREE.FogExp2).density;
+        halos.update(density);
+        if (camera) streaks.update(dt, camera.position, density);
+        if (camera) cards.update(camera.position, density);
+      }
       // The dock's own clock (its searchlight, water and mist) runs only while he is there: it is 300 m past the fog.
       // With the camera, it hides what of it is past the fog from here.
       if (!inRoom && focus.x > DOCK_X - 60 && focus.x < DOCK_X + 400) {
@@ -658,7 +740,11 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         pool.move(sl, sl.position.x, sl.position.y, sl.position.z);
       }
       // The Whitlock's clock (the patrol car's lamp, its windows) only while he is there.
-      if (!inRoom && focus.x > WX - 120) whitlock.update(dt, camera);
+      if (!inRoom && focus.x > WX - 120) {
+        whitlock.update(dt, camera);
+        // Over its roofs the street's fog thins, so the city carries to the horizon (whitlock-skyline.ts).
+        if (camera) (scene.fog as THREE.FogExp2).density = outdoorFog * fogLift(camera.position.y);
+      }
       office.update(dt);
       fireLadder.update(dt);
       for (const r of roomList) r.update(dt);
@@ -677,6 +763,10 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       disposed = true;
       scene.remove(group);
       rain.dispose();
+      wet.dispose();
+      halos.dispose();
+      streaks.dispose();
+      cards.dispose();
       pool.dispose();
       bag.dispose();
     },

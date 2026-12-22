@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Trace } from '../detective';
 import { type Conversation, Talk, type TalkLine } from '../dialogue';
-import { type Enemy, hasLineOfSight } from '../enemy';
+import { Enemy, hasLineOfSight } from '../enemy';
+import type { MotionState } from '../humanoid';
 import type { CaseNote, ClueView } from '../game-events';
 import type { Highlightable } from '../interact-highlight';
 import { lootView, rollLoot } from '../loot';
@@ -27,8 +28,10 @@ import { pick, SFX } from '../sfx';
 import { voiceSlug } from '../sound-bank';
 import type { Chapter, DockSaved, DockStart } from './chapter';
 import type { StoryHost } from './chapter1';
-import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
+import { Guard, GuardHost, GuardSpec, GuardSystem, yawTo } from './guards';
 import { choreographClear, TAKEDOWNS } from './takedowns';
+import type { Diner } from '../map/whitlock/whitlock-diner';
+import { DINER_CLUES, LindenDiner } from './linden-diner';
 import { THOMAS, THOMAS_READS } from './thomas-lines';
 
 type ThomasLine = keyof typeof THOMAS;
@@ -73,6 +76,14 @@ const TAKEDOWN_LANDS = 1.2;
 const TAKEDOWN_CLEAR = 0.3;
 const clearFrom = new THREE.Vector3();
 const clearTo = new THREE.Vector3();
+const viewProj = new THREE.Matrix4();
+const view = new THREE.Frustum();
+const eyeAt = new THREE.Vector3();
+const seenAt = new THREE.Vector3();
+const seenSize = new THREE.Vector3();
+const seenTop = new THREE.Vector3();
+const seenBall = new THREE.Sphere();
+const seenBox = new THREE.Box3();
 
 /** The zones (WHITLOCK_ZONES' order). */
 const Z = { avenue: 0, alley: 1, escape: 2, rooms: 3, roofs: 4 } as const;
@@ -92,8 +103,14 @@ export interface WhitlockProps {
   setRug(moved: boolean): void;
   setBoard(up: boolean): void;
   setWindow(open: boolean): void;
+  /** The patrol car there, or gone (off the roofs). */
+  setPolice(on: boolean): void;
+  /** What makes up the patrol car. */
+  readonly policeCar?: readonly THREE.Object3D[];
   notebook: THREE.Object3D;
   broom: THREE.Object3D;
+  /** The Linden Diner's room and door (whitlock-diner.ts). */
+  diner?: Diner;
 }
 
 export const WHITLOCK_CLUES: Record<string, ClueView> = {
@@ -145,6 +162,8 @@ export const WHITLOCK_CLUES: Record<string, ClueView> = {
       'An old door with a new chain and a new padlock, oiled. Fresh scratches round the hasp. In the mud by the step, rubber soles, two men, in and out.',
     isClue: true,
   },
+  // The Linden Diner's (linden-diner.ts, 2026-12-21): optional, what Gus says and the booth.
+  ...DINER_CLUES,
 };
 
 const OBJECTIVES = {
@@ -230,6 +249,8 @@ let CAP: { crown: THREE.CylinderGeometry; peak: THREE.CylinderGeometry; badge: T
  * is in the rig's centimetres (world scale 0.01): the cap is scaled back to metres and sat on the crown of the skull.
  */
 function policeCap(e: Enemy): void {
+  // The patrolman's model has his own cap: this one went through his face.
+  if (e.model.root.getObjectByName('Patrolman')) return;
   const head = e.model.root.getObjectByName('mixamorigHead');
   if (!head) return;
   CAP ??= {
@@ -264,14 +285,36 @@ function policeCap(e: Enemy): void {
 /** Where the cap sits from the head bone (m): up the skull, and a little forward. */
 const CAP_AT = { up: 0.165, fwd: 0.01 } as const;
 
-/** A policeman: no gun out, wary (he makes a man out by degrees), and only the places he should not be count. */
-const police = (id: string, x: number, z: number, facing: number, rest: Partial<GuardSpec> = {}): GuardSpec =>
-  man(id, x, z, 0, facing, { kind: 'grunt', gun: undefined, wary: true, noAlert: true, voice: 2, ...rest });
+/** The police's model (thug-model.ts POLICE): a 1946 patrolman, cap, overcoat and holstered gun all in the mesh. */
+const PATROLMAN = 'patrolman';
 
-/** The men, by zone. Police on the avenue and in the alley; the Eye's men on the roofs (the crew in her rooms are scripted). */
+/**
+ * A policeman: no gun out, wary (he makes a man out by degrees), and only the places he should not be count. In the
+ * patrolman's model (the primitive cap only on an older build without it).
+ */
+const police = (id: string, x: number, z: number, facing: number, rest: Partial<GuardSpec> = {}): GuardSpec =>
+  man(id, x, z, 0, facing, { kind: 'grunt', gun: undefined, wary: true, noAlert: true, voice: 2, model: PATROLMAN, ...rest });
+
+/**
+ * The officer at the tape (the user, 2026-12-20: "I don't want him to be able to be alarmed in any way for now. Just
+ * talk with Pierce."). Not one of the guards: nothing he sees or hears is weighed, no "?" or "!" over him. He stands
+ * looking at the street, now and then up the pavement to the west; turns to face Pierce when he comes up; talks. Only
+ * if Pierce steps over the tape right under his nose does he walk him back to the corner (no alarm: a word, a fade).
+ */
+export const OFFICER = {
+  at: { x: 40, z: -4.7, y: 0.12 },
+  facing: YAW.south,
+  glance: { facing: YAW.west + 0.35, every: 9, hold: 3.5 },
+  /** He turns to Pierce inside this (m), on the pavement. */
+  turnTo: 6.5,
+  /** Over the tape and this near him: walked back. */
+  stops: 9,
+} as const;
+
+/** The men, by zone. Police in the alley; the Eye's men on the roofs (the crew in her rooms are scripted). */
 export const WHITLOCK_MEN: readonly GuardSpec[][] = [
-  // Linden Avenue: the officer at the tape, looking at the street; now and then he looks up the pavement to the west.
-  [police('copTape', 40, -4.7, YAW.south, { y: 0.12, glance: { facing: YAW.west + 0.35, every: 9, hold: 3.5 } })],
+  // Linden Avenue: only the officer at the tape (OFFICER), who is not a guard.
+  [],
   // The alley: Mulligan with his flashlight, end to end.
   [police('copAlley', 58, -22.6, YAW.west, { voice: 3, torch: true, patrol: beat([58, -22.6], [22.5, -22.6]) })],
   // The fire escape: nobody (the neighbours are the danger).
@@ -346,6 +389,9 @@ export class Chapter3 implements Chapter {
   private readonly crewLegs = [0, 0];
   private hideBy = -1;
   private chaserAt = -1;
+  /** On the roofs, the police still to go once he can't see them (policeLeave). */
+  private policeLeaving = false;
+  private carHere = true;
   private talk: Talk | null = null;
   private readonly asked = new Set<string>();
   private cues: { at: number; run: () => void }[] = [];
@@ -356,6 +402,11 @@ export class Chapter3 implements Chapter {
   private ended = false;
   private disposed = false;
   private readonly rockMeshes: THREE.Object3D[] = [];
+  /** The officer at the tape (OFFICER): a figure the chapter keeps, not a guard. Seconds into his glance cycle. */
+  private officerMan: Enemy | null = null;
+  private officerClock = 0;
+  /** The Linden Diner across the avenue: Gus, his bread, his gossip (linden-diner.ts). */
+  private diner: LindenDiner | null = null;
 
   constructor(
     private readonly host: StoryHost,
@@ -408,7 +459,12 @@ export class Chapter3 implements Chapter {
       w.broom.visible = !this.seen.has('broom');
     }
     this.spawnZone(this.zone);
+    if (this.zone < Z.roofs) {
+      this.spawnOfficer();
+      host.whitlock?.setPolice(true); // the map outlives a chapter: back from a later checkpoint, they're there again
+    } else this.policeGone();
     this.buildInteractables();
+    this.openDiner();
     this.rockPiles();
     host.sounds.preload([...SFX.gunshot, ...SFX.tommy, ...SFX.punch.slice(0, 2), ...SFX.thud.slice(0, 2), SFX.door[0], ...SFX.hitMetal.slice(0, 2)]);
     host.emit({ type: 'case-notes', notes: [...this.notes] });
@@ -443,6 +499,9 @@ export class Chapter3 implements Chapter {
     this.time += dt;
     this.sinceSpotted += dt;
     this.guards.update(dt);
+    this.updateOfficer(dt);
+    if (this.policeLeaving) this.policeLeave();
+    this.diner?.update(dt);
     if (this.cues.length) {
       const due = this.cues.filter((c) => c.at <= this.time);
       if (due.length) {
@@ -475,6 +534,119 @@ export class Chapter3 implements Chapter {
     }
     // Fallen off the escape or a roof (he can't be killed by it here): back where the zone began.
     if (p.y < -2) this.host.placeAt(WHITLOCK_ZONES[this.zone].start);
+  }
+
+  // ---------------------------------------------------------------- the officer at the tape
+
+  /**
+   * Up on the roofs the police have gone (the user, 2026-12-21: "after climbing the rooftop, make the policeman disappear
+   * and the police car also"): the officer at the tape, Mulligan and anyone of theirs, and the patrol car.
+   */
+  private policeGone(): void {
+    this.dropOfficer();
+    for (const g of [...this.police]) this.guards.remove(g);
+    this.police.clear();
+    this.host.whitlock?.setPolice(false);
+    this.carHere = false;
+    this.policeLeaving = false;
+  }
+
+  /**
+   * Up on the roofs, each of the police (the officer at the tape, Mulligan, the car) goes the moment he is out of
+   * Pierce's sight: off the screen, or behind a building. Nobody blinks out while he is looking at them.
+   */
+  private policeLeave(): void {
+    const unseen = (at: THREE.Vector3, r: number): boolean => this.outOfSight(at, r);
+    for (const g of [...this.police]) {
+      if (!unseen(seenAt.copy(g.enemy.position).setY(g.enemy.position.y + 1.2), 1)) continue;
+      this.guards.remove(g);
+      this.police.delete(g);
+    }
+    const o = this.officerMan;
+    if (o && unseen(seenAt.copy(o.position).setY(o.position.y + 1.2), 1)) this.dropOfficer();
+    const car = this.host.whitlock?.policeCar ?? [];
+    let carGone = !this.carHere;
+    if (this.carHere) {
+      seenBox.makeEmpty();
+      for (const c of car) seenBox.expandByObject(c);
+      carGone = seenBox.isEmpty() || unseen(seenBox.getCenter(seenAt), seenBox.getSize(seenSize).length() / 2);
+      if (carGone) {
+        this.carHere = false;
+        this.host.whitlock?.setPolice(false);
+      }
+    }
+    if (carGone && !this.officerMan && !this.police.size) this.policeLeaving = false;
+  }
+
+  /** A ball (`at`, radius `r`) the camera can't see: off the screen, or a building between. */
+  private outOfSight(at: THREE.Vector3, r: number): boolean {
+    const cam = this.host.camera;
+    cam.updateMatrixWorld();
+    viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    view.setFromProjectionMatrix(viewProj);
+    if (!view.intersectsSphere(seenBall.set(at, r))) return true;
+    // Its middle and its top: a car beside a man hides his middle, not his head.
+    const eye = cam.getWorldPosition(eyeAt);
+    if (hasLineOfSight(eye, at, this.host.boxes)) return false;
+    return !hasLineOfSight(eye, seenTop.copy(at).setY(at.y + r), this.host.boxes);
+  }
+
+  private dropOfficer(): void {
+    if (!this.officerMan) return;
+    this.officerMan.releaseCharacter();
+    this.officerMan.dispose(this.host.scene);
+    this.officerMan = null;
+  }
+
+  private spawnOfficer(): void {
+    const h = this.host;
+    const o = OFFICER;
+    const e = new Enemy('grunt', h.scene, wx(o.at.x), o.at.z, h.thugs.named(PATROLMAN) ?? h.thugs.pick('grunt', () => 0.74));
+    e.keepBody = true;
+    e.position.y = o.at.y;
+    e.facing = o.facing;
+    e.model.setArmed?.(false);
+    policeCap(e);
+    // Talking to Pierce: the talk clip (keyed over his calm idle) in place of the idle while the conversation is open.
+    const animate = e.model.animate;
+    if (animate) e.model.animate = (dt, m) => animate(dt, this.talk && m.state === 'idle' ? { ...m, state: 'talk' as MotionState } : m);
+    this.officerMan = e;
+  }
+
+  /** He stands, glances west now and then, turns to Pierce when he comes up; over the tape by him, he walks him back. */
+  private updateOfficer(dt: number): void {
+    const e = this.officerMan;
+    if (!e) return;
+    const h = this.host;
+    const physics = h.physics();
+    if (physics && !e.character) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, e.position.y, e.position.z);
+    const p = h.player.position;
+    const dx = p.x - e.position.x;
+    const dz = p.z - e.position.z;
+    const d = Math.hypot(dx, dz);
+    const near = p.y < 1.5 && d < OFFICER.turnTo;
+    this.officerClock = near ? 0 : this.officerClock + dt;
+    const g = OFFICER.glance;
+    const glancing = this.officerClock % g.every > g.every - g.hold;
+    e.facing = near ? yawTo(dx, dz) : glancing ? g.facing : OFFICER.facing;
+    e.model.setArmed?.(false);
+    e.updateVisuals(dt, 0);
+    if (this.zone === Z.avenue && !this.caughtBusy && !this.copSaw && d < OFFICER.stops && this.overTheTape()) {
+      this.copSaw = true;
+      e.facing = yawTo(dx, dz);
+      this.say('THE OFFICER', WALKED_BACK.text, POLICE_VO(WALKED_BACK.text), 1, 0, undefined, e.position);
+      this.later(2.2, () => {
+        this.copSaw = false;
+        this.caught(WALKED_BACK.card, Z.avenue);
+      });
+    }
+  }
+
+  /** Inside the cordon on the Whitlock's steps (the tape runs between the sawhorses, x 33.4..46.6, at z -4.5). */
+  private overTheTape(): boolean {
+    const p = this.host.player.position;
+    const lx = p.x - WX;
+    return p.y < 1.5 && lx > 33.6 && lx < 46.4 && p.z < -4.8 && p.z > -7;
   }
 
   /** Is he somewhere a policeman would stop him: past the tape, in the alley, off the ground? */
@@ -563,6 +735,9 @@ export class Chapter3 implements Chapter {
     if (k <= this.zone) return;
     this.zone = k;
     for (const g of [...this.guards.guards]) {
+      // The police stay on their beat below him until he is up on the roofs (the user, 2026-12-21: Mulligan vanished
+      // as he climbed the alley ladder); then they go as soon as he can't see them go (policeLeave).
+      if (g.alive && this.police.has(g)) continue;
       if (g.state !== 'alert' || !g.alive) {
         this.police.delete(g);
         this.guards.remove(g);
@@ -574,6 +749,7 @@ export class Chapter3 implements Chapter {
     if (k === Z.escape) this.later(1.2, () => this.thought('wlEscape'));
     if (k === Z.rooms) this.later(1.0, () => this.thought('wlRooms'));
     if (k === Z.roofs) {
+      this.policeLeaving = true;
       this.host.disarm(false); // his gun back in his hand: these men will use theirs
       this.later(1.0, () => this.thought('wlRoof'));
       this.chaserAt = this.time + CHASER_AFTER;
@@ -596,6 +772,8 @@ export class Chapter3 implements Chapter {
   }
 
   private spawnZone(k: number): void {
+    // Back from a checkpoint on the escape or in her rooms: Mulligan is still on his beat below.
+    if (k > Z.alley && k < Z.roofs) this.spawnZone(Z.alley);
     if (this.spawned.has(k) || !WHITLOCK_MEN[k]) return;
     this.spawned.add(k);
     for (const spec of WHITLOCK_MEN[k]) {
@@ -686,8 +864,19 @@ export class Chapter3 implements Chapter {
 
   /** One of them saw the window: he comes up the fire escape and over the parapet behind him. */
   private chaserComes(): void {
-    this.chaserAt = -1;
     const at = WHITLOCK_SPOTS.roofLadder;
+    // First he is heard on the iron below, a few seconds before he shows.
+    if (!this.seen.has('wlChaserClimbs')) {
+      this.seen.add('wlChaserClimbs');
+      this.host.sounds.playFrom(pick(SFX.hitMetal), { x: at.x, z: at.z }, 0.55, 40);
+      this.host.emit({ type: 'note', text: 'FEET ON THE FIRE ESCAPE, COMING UP' });
+      this.chaserAt = this.time + 3.5;
+      return;
+    }
+    // He comes over the parapet only while Pierce isn't looking at the ladder's head (the user, 2026-12-21: "an enemy
+    // just spawns out of nowhere"); watched, he waits on the escape below.
+    if (!this.outOfSight(seenAt.set(at.x, ROOF + 1, -18.4), 1.2)) return;
+    this.chaserAt = -1;
     this.host.sounds.playFrom(pick(SFX.hitMetal), { x: at.x, z: at.z }, 0.7, 40);
     this.thought('wlChase');
     const g = this.guards.spawn(man('chaser', at.x - WX, -18.4, ROOF, YAW.north, { voice: 4 }));
@@ -896,6 +1085,9 @@ export class Chapter3 implements Chapter {
     this.disposed = true;
     this.cues = [];
     this.guards.dispose();
+    this.dropOfficer();
+    this.diner?.dispose();
+    this.diner = null;
     for (const pile of this.rockMeshes) this.host.scene.remove(pile);
     const first = this.rockMeshes[0]?.children[0] as THREE.Mesh | undefined;
     first?.geometry.dispose();
@@ -928,8 +1120,7 @@ export class Chapter3 implements Chapter {
 
     // ------------------------------------------------ Linden Avenue
     add('wlOfficer', S.copDoor, 2.4, () => {
-      const cop = [...this.police].find((g) => g.spec.id === 'copTape');
-      if (!here(Z.avenue) || !cop?.alive || cop.state === 'alert' || this.offLimits()) return null;
+      if (!here(Z.avenue) || !this.officerMan || this.copSaw || this.overTheTape()) return null;
       return 'TALK TO THE OFFICER';
     }, () => this.openTalk(this.officer()));
     add('wlRadio', S.radio, 1.6, () => (here(Z.avenue) ? (this.found.has('whitRadio') ? 'LISTEN TO THE RADIO AGAIN' : 'LISTEN AT THE CAR WINDOW') : null), () => this.look('whitRadio'));
@@ -1237,6 +1428,43 @@ export class Chapter3 implements Chapter {
     this.searching = null;
     this.host.showLoot(null);
     this.host.show(null, null);
+  }
+
+  /** The Linden Diner (linden-diner.ts): Gus and his customers, the door, his two things to use. */
+  private openDiner(): void {
+    const h = this.host;
+    const diner = new LindenDiner({
+      scene: h.scene,
+      map: () => h.whitlock?.diner ?? null,
+      loadModel: (url) => h.loadModel(url),
+      cash: () => h.cash(),
+      spend: (n) => h.spend(n),
+      pocket: (it) => h.pocket(it),
+      note: (id) => this.noteClue(id),
+      look: (id) => this.look(id),
+      thought: (key) => this.thought(key),
+      say: (speaker, text, voice, at) => this.say(speaker, text, voice, 1, 0, 'talk', at, 16),
+      emit: (text) => h.emit({ type: 'note', text }),
+      playerAt: () => h.player.position,
+      coins: () => h.sounds.play(pick(SFX.coins), 0.5),
+      bell: () => h.sounds.playFrom(pick(SFX.door), { x: wx(56.95), z: 7.5 }, 0.35, 18),
+    });
+    this.diner = diner;
+    diner.interactables(
+      (id, at, radius, prompt, use) => void this.interactables.push({ id, x: at.x, z: at.z, y: at.y, radius, prompt: () => (this.zone === Z.avenue ? prompt() : null), use }),
+      (c) => this.openTalk(c),
+    );
+  }
+
+  /** A clue heard rather than seen (Gus's): onto the case notes, no card. */
+  private noteClue(id: string): void {
+    const clue = WHITLOCK_CLUES[id];
+    if (!clue || this.found.has(id)) return;
+    this.found.add(id);
+    this.notes.push({ id, title: clue.title, text: clue.text, picture: clue.picture });
+    this.host.emit({ type: 'case-notes', notes: [...this.notes] });
+    this.host.emit({ type: 'note', text: `NEW CLUE: ${clue.title}` });
+    this.host.addXp(XP.clue);
   }
 
   /** Opens a clue and puts it on the case notes; Thomas reads it to himself. */

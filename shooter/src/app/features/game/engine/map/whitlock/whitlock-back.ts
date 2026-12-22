@@ -149,6 +149,8 @@ function backs(w: WKit): void {
       bays: Array.from({ length: 3 }, (_, i) => X(x0 + ((x1 - x0) * (i + 0.5)) / 3)),
       win: [0.95, 1.35],
       plain: true,
+      // The back row is a backdrop: no arches over its windows (the triangles go where he looks closely).
+      lintel: 'none',
       coping: 0.35,
       lit: 0.28,
       stone: 0x8a8478,
@@ -401,56 +403,93 @@ function alleyBits(w: WKit): void {
 // ---------------------------------------------------------------- the fire escape
 
 /**
- * The escape: three slatted landings on brackets, the two flights (each tread on its stringers, a handrail that
- * follows the steps), the railings per the layout's rail solids, the drop ladder in its guides (returned), the fixed
- * ladder from the top landing over the parapet, a flower box on the second landing, light from the lit windows.
+ * The escape, rebuilt as iron (2026-12-20, the user: "the fire escape stairs are not well connected; some don't have
+ * ground"). Every walkable piece of the layout (the three landings, the two pads at the flights' feet, every tread) is
+ * a deck of flat bars on an angle-iron frame, with real gaps between the bars and nothing see-through drawn as a
+ * texture; each landing hangs on knee brackets from the wall; the flights are treads on two channel stringers that run
+ * from pad to landing, with a handrail and balusters both sides (as the layout's rails); every rail solid is a railing
+ * of top rail, bottom rail and square balusters. Then the drop ladder in its guides (returned), the ladder up to the
+ * roof, the neighbours' things and the light from their windows. All iron is one material: it batches to a draw or two.
  */
 function escape(w: WKit): THREE.Object3D {
   const zone = w.zones.alleyE;
-  const x0 = X(ESCAPE.x0);
-  const x1 = X(ESCAPE.x1);
-  const L = x1 - x0;
-  const cx = (x0 + x1) / 2;
-  const zo = ESCAPE.z0;
-  const zi = ESCAPE.z1;
-  const D = zi - zo;
+  const I = P.iron;
+  const WORN = P.ironWorn;
+  const wall = ESCAPE.z1; // the Whitlock's back
+  // ------------------------------------------------ decks: the landings and the pads
+  for (const s of WHITLOCK_SOLIDS) if (s.kind === 'landing') deck(w, zone, s);
+  // Knee brackets under the landings: an arm under the deck, a diagonal from the wall, a plate bolted to the brick.
   for (const y of LANDINGS) {
-    w.quad(zone, w.m.bars, 0xffffff, L, D, cx, y - 0.012, (zo + zi) / 2, 0, -Math.PI / 2, 0.8);
-    for (const z of [zo + 0.03, zi - 0.03]) w.iron(zone, cx, y - 0.05, z, L, 0.08, 0.05);
-    for (let k = 0; k <= 6; k++) w.iron(zone, x0 + 0.03 + ((L - 0.06) * k) / 6, y - 0.05, (zo + zi) / 2, 0.05, 0.08, D);
-    for (const bx of [x0 + 0.3, cx, x1 - 0.3]) w.strut(zone, 'metal', P.iron, [bx, y - 1.0, zi - 0.02], [bx, y - 0.08, zo + 0.08], 0.05, 0.06);
+    const n = 5;
+    for (let k = 0; k < n; k++) {
+      const bx = X(ESCAPE.x0 + 0.25 + ((ESCAPE.x1 - ESCAPE.x0 - 0.5) * k) / (n - 1));
+      w.iron(zone, bx, y - 0.13, (ESCAPE.z0 + wall) / 2, 0.06, 0.08, wall - ESCAPE.z0);
+      w.strut(zone, 'metal', I, [bx, y - 1.05, wall - 0.03], [bx, y - 0.16, ESCAPE.z0 + 0.1], 0.06, 0.05);
+      w.iron(zone, bx, y - 0.55, wall - 0.012, 0.16, 1.1, 0.024, {}, WORN);
+      for (const by of [y - 0.25, y - 0.95]) w.add(zone, 'metal', 'cyl6', WORN, bx, by, wall - 0.03, 0.05, 0.04, 0.05, { rx: Math.PI / 2 });
+    }
   }
-  // The rails, as the layout has them: a top rail, a mid rail, bars between, a post at each end.
+  // The pads' brackets: a hanger from the landing's outer beam and a diagonal back to it.
   for (const s of WHITLOCK_SOLIDS) {
-    if (s.kind !== 'rail' || s.tag?.startsWith('flightRail')) continue;
+    if (s.kind !== 'landing' || !s.tag?.startsWith('pad')) continue;
+    for (const x of [s.x0 + 0.08, s.x1 - 0.08]) {
+      w.iron(zone, X(x), s.y1 - 0.13, (s.z0 + s.z1) / 2, 0.05, 0.07, s.z1 - s.z0);
+      w.strut(zone, 'metal', I, [X(x), s.y1 - 0.9, ESCAPE.z0 + 0.05], [X(x), s.y1 - 0.15, s.z0 + 0.06], 0.05, 0.04);
+    }
+  }
+  // ------------------------------------------------ railings (landings, pads, the flights' heads)
+  for (const s of WHITLOCK_SOLIDS) {
+    if (s.kind !== 'rail' || s.tag?.startsWith('flight')) continue;
     railing(w, zone, s);
   }
-  // The flights: treads (the steps' solids), stringers, a handrail on the outside following the steps, balusters.
+  // ------------------------------------------------ the flights
   for (const f of [0, 1]) {
-    const steps = WHITLOCK_SOLIDS.filter((s) => s.kind === 'step' && s.tag === `flight${f}`);
+    const steps = WHITLOCK_SOLIDS.filter((s) => s.kind === 'step' && s.tag === `flight${f}`).sort((a, b) => a.y1 - b.y1);
     if (!steps.length) continue;
-    for (const s of steps) {
-      const sx = X((s.x0 + s.x1) / 2);
-      w.quad(zone, w.m.bars, 0xffffff, s.x1 - s.x0, s.z1 - s.z0, sx, s.y1 - 0.01, (s.z0 + s.z1) / 2, 0, -Math.PI / 2, 0.5);
-      w.iron(zone, sx, s.y1 - 0.025, s.z0 + 0.02, s.x1 - s.x0, 0.05, 0.03);
-      w.iron(zone, sx, s.y1 - 0.025, s.z1 - 0.02, s.x1 - s.x0, 0.05, 0.03);
-    }
+    const z0 = ESCAPE.stairZ0;
+    const z1 = ESCAPE.stairZ1;
+    for (const s of steps) tread(w, zone, X(s.x0), X(s.x1), z0, z1, s.y1, f === 0 ? -1 : 1);
+    // The stringers: channels from the pad's beam to the landing's, under the treads' ends.
     const first = steps[0];
     const last = steps[steps.length - 1];
-    const fx = X(f === 0 ? first.x1 : first.x0);
-    const lx = X(f === 0 ? last.x0 : last.x1);
+    const dir = f === 0 ? -1 : 1; // which way along x the flight climbs
+    const foot = X(f === 0 ? first.x1 : first.x0) - dir * 0.02;
+    const head = X(f === 0 ? last.x0 : last.x1) + dir * 0.02;
     const yb = LANDINGS[f];
     const yt = LANDINGS[f + 1];
-    for (const z of [ESCAPE.stairZ0 + 0.02, ESCAPE.stairZ1 - 0.02]) w.strut(zone, 'metal', P.iron, [fx, yb - 0.1, z], [lx, yt - 0.1, z], 0.04, 0.16);
-    const hz = ESCAPE.stairZ0 - 0.025;
-    w.strut(zone, 'metal', P.iron, [fx, yb + 0.95, hz], [lx, yt + 0.95, hz], 0.045, 0.045, 'rod');
-    for (const s of WHITLOCK_SOLIDS) {
-      if (s.kind !== 'rail' || s.tag !== `flightRail${f}`) continue;
-      const bx = X(f === 0 ? s.x0 + 0.3 : s.x1 - 0.3);
-      w.iron(zone, bx, (s.y0 + s.y1) / 2, hz, 0.03, s.y1 - s.y0, 0.03);
+    for (const z of [z0 + 0.025, z1 - 0.025]) {
+      w.strut(zone, 'metal', I, [foot, yb - 0.12, z], [head, yt - 0.12, z], 0.012, 0.2);
+      w.strut(zone, 'metal', WORN, [foot, yb - 0.21, z], [head, yt - 0.21, z], 0.05, 0.012);
     }
+    // Handrails: the outer all the way, the inner as far as its rails go (it stops short of the landing above).
+    const railLine = (tag: string, z: number): void => {
+      const rails = WHITLOCK_SOLIDS.filter((s) => s.kind === 'rail' && s.tag === tag);
+      if (!rails.length) return;
+      // The handrail's run: from over the foot to over the last step its rails cover (+0.95 m over the nosings).
+      const lastX = f === 0 ? Math.min(...rails.map((r) => r.x0)) : Math.max(...rails.map((r) => r.x1));
+      const xs = steps.filter((s) => (f === 0 ? s.x0 >= lastX - 0.01 : s.x1 <= lastX + 0.01));
+      const end = xs[xs.length - 1] ?? last;
+      const ex = X(f === 0 ? end.x0 : end.x1);
+      w.strut(zone, 'metal', I, [foot, yb + 0.95, z], [ex, end.y1 + 0.95, z], 0.045, 0.045, 'rod');
+      w.strut(zone, 'metal', I, [foot, yb + 0.12, z], [ex, end.y1 + 0.12, z], 0.035, 0.012);
+      // A baluster on each tread, a newel at each end.
+      for (const s of xs) {
+        const bx = X((s.x0 + s.x1) / 2);
+        w.iron(zone, bx, s.y1 + 0.53, z, 0.018, 0.86, 0.018);
+      }
+      w.iron(zone, foot, yb + 0.5, z, 0.045, 1.0, 0.045);
+      w.iron(zone, ex, end.y1 + 0.5, z, 0.045, 1.0, 0.045);
+    };
+    railLine(`flightRail${f}`, z0 - 0.025);
+    railLine(`flightInner${f}`, z1 - 0.03);
+    // The flight's own brace back to the wall at its middle (fire escapes hang; nothing stands on the alley).
+    const mid = steps[Math.floor(steps.length / 2)];
+    const mx = X((mid.x0 + mid.x1) / 2);
+    w.strut(zone, 'metal', I, [mx, mid.y1 - 0.3, z0 + 0.05], [mx, mid.y1 - 0.25, wall - 0.03], 0.05, 0.05);
+    w.iron(zone, mx, mid.y1 - 0.6, wall - 0.012, 0.16, 0.7, 0.024, {}, WORN);
   }
-  // The drop ladder in its guides on landing 0's edge; its foot pulled up about 3 m (setLadder moves the group).
+  // ------------------------------------------------ the drop ladder, in its guides on landing 0's edge
+  // Its foot pulled up about 3 m (setLadder moves the group).
   const l = WHITLOCK_SPOTS.ladder;
   const ladder = new THREE.Group();
   ladder.name = 'whitlock-drop-ladder';
@@ -465,7 +504,11 @@ function escape(w: WKit): THREE.Object3D {
     for (const s of [-1, 1]) w.iron(zone, l.x + s * 0.3, y, -21.5, 0.06, 0.06, 0.16);
     w.iron(zone, l.x, y, -21.62, 0.66, 0.04, 0.04);
   }
-  // The ladder from the top landing up the wall and over the parapet.
+  // Its counterweight's chain and pulley on the landing's beam.
+  w.add(zone, 'metal', 'ring', WORN, l.x + 0.42, LANDINGS[0] - 0.2, -21.45, 0.16, 0.16, 0.04, { ry: Math.PI / 2 });
+  w.iron(zone, l.x + 0.42, LANDINGS[0] - 0.9, -21.47, 0.012, 1.3, 0.012, {}, WORN);
+  w.add(zone, 'metal', 'cyl6', WORN, l.x + 0.42, LANDINGS[0] - 1.65, -21.47, 0.09, 0.22, 0.09);
+  // ------------------------------------------------ the ladder from the top landing up the wall and over the parapet
   const r = WHITLOCK_SPOTS.roofLadder;
   const rh = ROOF + 0.9 + 0.45 - LANDINGS[2];
   w.k.mesh(zone, ladderGeo(w.k, rh, P.iron), w.m.metal, r.x, LANDINGS[2], -20.14, 1, 1, 1, { shadow: false });
@@ -473,6 +516,7 @@ function escape(w: WKit): THREE.Object3D {
     w.add(zone, 'metal', 'bend', P.iron, r.x + s * 0.22, LANDINGS[2] + rh, -20.14, 0.9, 0.9, 0.9, { ry: -Math.PI / 2 });
     for (const y of [LANDINGS[2] + 1.2, LANDINGS[2] + 2.6]) w.iron(zone, r.x + s * 0.22, y, -20.07, 0.04, 0.04, 0.14);
   }
+  // ------------------------------------------------ the neighbours' things
   // The flower box on the second landing (the rock pile is beside it), dead geraniums in it.
   {
     const bx = X(42.75);
@@ -485,32 +529,75 @@ function escape(w: WKit): THREE.Object3D {
       w.strut(zone, 'paint', 0x4a4030, [px, by + 0.28, -20.26], [px + (rnd() - 0.5) * 0.15, by + 0.5 + rnd() * 0.2, -20.3 + (rnd() - 0.5) * 0.12], 0.012);
     }
   }
-  // Light from the two lit windows, lying on the landings' slats (soft, additive: no real light).
+  // Light from the two lit windows, lying on the landings' bars (soft, additive: no real light).
   for (const [x, y] of [
     [37.0, LANDINGS[0]],
     [37.1, LANDINGS[1]],
   ] as const) {
     w.quad(zone, w.m.pool, 0x7a5a30, 1.6, 1.4, X(x), y + 0.01, -20.75, 0, -Math.PI / 2);
   }
-  // A neighbour's things on the first landing: a milk crate, a dead plant in a tin; a chair on the second.
+  // A neighbour's things on the first landing: a milk crate, a dead plant in a tin; a mop bucket on the top one.
   w.tbox(zone, w.m.wood, 0x6a5a44, 0.4, 0.3, 0.32, 2, X(38.6), LANDINGS[0] + 0.15, -20.25);
   w.add(zone, 'metal', 'cyl', 0x5a5a54, X(39.2), LANDINGS[0] + 0.12, -20.3, 0.22, 0.24, 0.22);
   w.add(zone, 'paint', 'cyl6', 0x3a3020, X(39.2), LANDINGS[0] + 0.35, -20.3, 0.02, 0.3, 0.02);
+  w.add(zone, 'metal', 'cyl', 0x4a4c48, X(41.4), LANDINGS[2] + 0.17, -20.28, 0.3, 0.34, 0.3);
   return ladder;
 }
 
-/** One railing per the layout's rail solid: top rail, mid rail, bars, end posts. */
+/**
+ * A deck over a walkable solid (a landing, a pad): flat bars on edge along its length with gaps a finger wide, a
+ * frame of angle iron round it, cross bearers under it. Its top is the solid's top.
+ */
+function deck(w: WKit, zone: THREE.Object3D, s: WhitlockSolid): void {
+  const x0 = X(s.x0);
+  const x1 = X(s.x1);
+  const L = x1 - x0;
+  const cx = (x0 + x1) / 2;
+  const D = s.z1 - s.z0;
+  const y = s.y1;
+  const pitch = 0.075;
+  const n = Math.max(2, Math.round((D - 0.08) / pitch));
+  for (let k = 0; k < n; k++) {
+    const z = s.z0 + 0.05 + ((D - 0.1) * (k + 0.5)) / n;
+    w.iron(zone, cx, y - 0.02, z, L - 0.06, 0.04, 0.045, {}, k % 4 === 1 ? P.ironWorn : P.iron);
+  }
+  // The frame: angle on edge round the four sides, its top flush with the bars.
+  for (const z of [s.z0 + 0.025, s.z1 - 0.025]) w.iron(zone, cx, y - 0.06, z, L, 0.12, 0.05);
+  for (const x of [x0 + 0.025, x1 - 0.025]) w.iron(zone, x, y - 0.06, (s.z0 + s.z1) / 2, 0.05, 0.12, D);
+  // Bearers under the bars, about every metre.
+  const m = Math.max(1, Math.round(L / 1.05));
+  for (let k = 1; k < m; k++) w.iron(zone, x0 + (L * k) / m, y - 0.07, (s.z0 + s.z1) / 2, 0.05, 0.06, D - 0.06, {}, P.ironWorn);
+}
+
+/** A tread: a frame, four bars along it, a nosing on its front edge (the side the flight descends to: `down`). */
+function tread(w: WKit, zone: THREE.Object3D, x0: number, x1: number, z0: number, z1: number, y: number, down: -1 | 1): void {
+  const zc = (z0 + z1) / 2;
+  const D = z1 - z0 - 0.06;
+  const run = x1 - x0;
+  for (let k = 0; k < 4; k++) w.iron(zone, x0 + 0.03 + ((run - 0.06) * (k + 0.5)) / 4, y - 0.018, zc, 0.045, 0.036, D, {}, k === 2 ? P.ironWorn : P.iron);
+  // The nosing: an angle across the front, a little proud; the back bar.
+  const front = down < 0 ? x0 : x1;
+  w.iron(zone, front - down * 0.02, y - 0.03, zc, 0.04, 0.06, D + 0.02);
+  w.iron(zone, front + down * (run - 0.02), y - 0.04, zc, 0.03, 0.05, D);
+}
+
+/** One railing per the layout's rail solid: a top rail, a bottom rail, square balusters between, a post at each end. */
 function railing(w: WKit, zone: THREE.Object3D, s: WhitlockSolid): void {
   const alongX = s.x1 - s.x0 > s.z1 - s.z0;
   const len = alongX ? s.x1 - s.x0 : s.z1 - s.z0;
   const cx = X((s.x0 + s.x1) / 2);
   const cz = (s.z0 + s.z1) / 2;
   const h = s.y1 - s.y0;
-  const sx = alongX ? len : 0.04;
-  const sz = alongX ? 0.04 : len;
-  w.iron(zone, cx, s.y1 - 0.02, cz, sx, 0.04, sz);
-  w.iron(zone, cx, s.y0 + h * 0.5, cz, sx * (alongX ? 1 : 0.6), 0.025, sz * (alongX ? 0.6 : 1));
-  w.quad(zone, w.m.bars, 0xffffff, len, h - 0.06, cx, s.y0 + (h - 0.06) / 2 + 0.02, cz, alongX ? 0 : Math.PI / 2, 0, 1.6);
+  const sx = alongX ? len : 0.045;
+  const sz = alongX ? 0.045 : len;
+  w.iron(zone, cx, s.y1 - 0.022, cz, sx, 0.045, sz);
+  w.iron(zone, cx, s.y0 + 0.1, cz, sx * (alongX ? 1 : 0.7), 0.012, sz * (alongX ? 0.7 : 1));
+  w.iron(zone, cx, s.y1 - 0.06, cz, sx * (alongX ? 1 : 0.5), 0.012, sz * (alongX ? 0.5 : 1));
+  const n = Math.max(1, Math.round(len / 0.13));
+  for (let k = 1; k < n; k++) {
+    const t = -len / 2 + (len * k) / n;
+    w.iron(zone, alongX ? cx + t : cx, s.y0 + 0.1 + (h - 0.16) / 2, alongX ? cz : cz + t, 0.016, h - 0.16, 0.016);
+  }
   for (const e of [-1, 1]) {
     const px = alongX ? cx + (e * len) / 2 : cx;
     const pz = alongX ? cz : cz + (e * len) / 2;

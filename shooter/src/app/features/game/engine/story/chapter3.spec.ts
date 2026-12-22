@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WHITLOCK_SOLIDS, WHITLOCK_SPOTS, WHITLOCK_ZONES, wx, WX } from '../map/whitlock/whitlock-layout';
-import { WHITLOCK_CLUES, WHITLOCK_MEN } from './chapter3';
+import { OFFICER, WHITLOCK_CLUES, WHITLOCK_MEN } from './chapter3';
 import { THOMAS, THOMAS_READS } from './thomas-lines';
 
 /** Would a man of radius r with his feet at (x, y, z) stand inside a solid (standing on its top is fine)? */
@@ -54,6 +54,21 @@ describe('the Whitlock: its men, its things (spec 0055)', () => {
     const S = WHITLOCK_SPOTS;
     const route = [S.crewIn, S.crewDoor, S.crewHall, S.crewTalk, S.crewBedDoor, S.crewSearch, S.crewWardrobe];
     for (const p of route) expect(blocked(p.x, p.y, p.z, 0.55), `${p.x - WX}, ${p.z}`).toBe(false);
+  });
+
+  // The user, 2026-12-20: the front officer "keeps getting alarmed... just talk with Pierce"; "the alley cop doesn't look
+  // like a cop".
+  it('keeps the officer at the tape out of the guards, and puts every policeman in the patrolman', () => {
+    expect(WHITLOCK_MEN[0]).toEqual([]);
+    expect(WHITLOCK_MEN.flat().some((m) => m.id === 'copTape')).toBe(false);
+    const police = WHITLOCK_MEN.flat().filter((m) => m.id.startsWith('cop'));
+    expect(police.length).toBeGreaterThan(0);
+    for (const m of police) expect(m.model, m.id).toBe('patrolman');
+    // He stands on the pavement, clear, just in front of the tape (z -4.5).
+    const at = { x: wx(OFFICER.at.x), y: OFFICER.at.y, z: OFFICER.at.z };
+    expect(blocked(at.x, at.y, at.z, 0.3)).toBe(false);
+    expect(at.z).toBeLessThan(-4.5);
+    expect(at.z).toBeGreaterThan(-6);
   });
 
   it('has every line Thomas says written, and a reading for every clue', () => {

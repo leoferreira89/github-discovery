@@ -85,3 +85,40 @@ Main-pass draw calls looking east from each zone's start (`dock.spec.ts`), befor
 (`setDawn`), `game-engine.ts` (`chapter`, `startDock`, `nextChapter`, carry and checkpoints), `player.ts`
 (`holdEast`), `sound-bank.ts` (`dawnTone`), `ui/chapter-results.ts` (CONTINUE, the extra row), `ui/story-hud.ts`
 (the tally), `ui/title-screen.ts` (dev map "Dock Seven").
+
+## As built (2026-12-20)
+
+From the user's notes after playing it.
+
+- **The lorries** ("sloppy, do better"): two 1940s long-nose trucks, a canvas tilt over a wooden bed and a stake bed
+  with crates under a tarpaulin, from ChatGPT turnaround sheets (`tools/blender/images/dock/truck_*_sheet.png`)
+  through Hunyuan3D shape and paint and `car_painted.py` (`tools/blender/dock_trucks.sh`), as Draco GLBs in
+  `public/models/hy/dock/truck_{tilt,stake}.glb`. `map/dock/dock-trucks.ts` loads each once and puts a copy in each
+  lorry's slot (its own group in its zone's slab, so the far culling still hides it); a model that cannot load leaves
+  the old procedural lorry. The gate road's flatbed trailer is a stake truck now. The three collision boxes are the
+  trucks' own size (7 × 2.4 m, 3.3 m high), centred where the old ones stood, so there is no invisible wall round them.
+- **The searchlight's shadow**: a SpotLight from the mast's head on the pool (`searchlight.spot`), 512² shadow map,
+  its frustum just round the pool. It is always in the scene (no shader change when it is switched), its 45 m cut-off
+  keeps it off every other pixel; the map is drawn (`shadow.needsUpdate`) only while the light is on and the camera is
+  within 60 m of the pool. The apron's props are merged into batches that cast no shadow (the moon's map stays cheap),
+  so what it throws a shadow of is a stand-in: one merged mesh of the crates', pallets', drums', containers', tyres',
+  spool's and forklift's solids under the sweep, 6 cm inside them, on layer 7 (`SL_CASTERS`), which only its shadow
+  camera has: no eye, ray or other light sees it. Men, the crane's legs and the mast cast as before. The pool's discs
+  (0.45 and 0.12) and the bounce light (6) are fainter, so the shadows read in the pool. `dock.spec.ts`: at most 24
+  calls in its pass; the main pass's count skips what is on no layer of the eye's, as the renderer does.
+- **The steel doors stop bullets, eyes and ears** (the pier's men shot him through the shut pier door): while a door
+  gate is more than half shut, the chapter puts a box of it into the world's boxes (guards' sight, hearing, aim, the
+  engine's sight lines), and the dock slides an invisible collider with each door leaf, plus one over each door, for
+  the player's bullets, tracers, the camera and blood. Chain-link gates still let shots and eyes through.
+- **The locked pier door says what it wants**: within 2.4 m of it before the thirteenth crate, Thomas says "Locked,
+  and the key's not on this side. Twelve crates, and one that isn't with them. That one first." and the note reads
+  LOCKED. NO KEY THIS SIDE: FORCE THE CRATE THAT IS NOT WITH THE TWELVE (again each time he tries it). A body to
+  search no longer hides a nearer prompt (the east door's men fall by that door).
+- **MARIGOLD on her plating**: the bow and stern names are strips laid on the hull's own outline (the same ten runs a
+  curve the extrusion uses), 6 mm off it, so they follow the curve and sail with her.
+- **The ending goes by what he did**: if at least half the men who came out are down (dead or taken down), nobody
+  walks out: as she pulls off, the Enforcer's voice from her rail, "You cost me a crew tonight, Pierce. Go home, while
+  you still have one." Otherwise he walks out onto the pier as before ("Go home, Pierce. It's late."). The tone line
+  is "every man on the pier puts down what he is holding..." only if one of them is alive near him; else "The dawn
+  tone. There's nobody left on this pier to hear it but me."
+- Draw budgets (`dock.spec.ts`): lanes 112 → 114, coming back 130 → 132 (the lorries are draws of their own now).

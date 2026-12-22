@@ -53,9 +53,17 @@ export const MODELS = [
   { name: 'pensioner', out: 'ped_pensioner_umbrella', height: 1.65, prop: 'umbrella', clips: 'idle,walk,run,cower' },
   { name: 'dandy', out: 'ped_dandy_smoker', height: 1.86, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
   { name: 'cook', out: 'ped_cook_smoker', height: 1.78, prop: 'cigarette', clips: 'smoke,idle,run,cower' },
+  // The Linden Diner's owner (2026-12-21): the cook behind his counter, wiping it down and talking.
+  // Gus (the Linden Diner, 2026-12-21). Cut down after it is built (the diner's copies of the bar's gent and singer too):
+  //   npx gltf-transform simplify public/models/ped_cook_diner.glb public/models/ped_cook_diner.glb --ratio 0.25 --error 0.004
+  { name: 'cook', out: 'ped_cook_diner', height: 1.78, clips: 'idle', keyed: 'wipe:idle:wipe,talk:idle:talk,nod:idle:nod' },
   // Jack Hart (2026-12-18): his own Mixamo rig and idle; the walk, run, cower and sit are the gent's. Not in a scene yet
   // (he is missing all through chapter 1).
   { name: 'hart', out: 'npc_hart', height: 1.9, clips: 'idle,walk,run,cower,sit_chair' },
+  // The Whitlock's patrolmen (2026-12-20): no Mixamo upload (nobody signed in that night); the dockrat's rig fitted to
+  // his body and skinned from the dockrat's (patrolman_rig.py writes final/patrolman/idle.fbx; the other clips are the
+  // dockrat's own files). Cap, coat and holstered gun are all in his mesh. `talk` for the man at the tape.
+  { name: 'patrolman', out: 'police_patrolman', height: 1.82, clips: 'idle,walk,run,death,hit,punch,idle_relaxed,walk_relaxed,' + MOVES.slice(0, -1), keyed: 'talk:idle_relaxed:talk' },
 ];
 
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));

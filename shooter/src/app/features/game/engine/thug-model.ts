@@ -7,6 +7,7 @@ import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { characterView, cullSkinned } from './character-lod';
+import { dressCharacter, forgetWet, wetAt } from './character-look';
 import { Humanoid, Motion, MotionState } from './humanoid';
 import { EnemyKind } from './waves';
 
@@ -15,6 +16,8 @@ export interface ThugSpec {
   name: string;
   kind: EnemyKind;
   url: string;
+  /** Rigged facing +z, the wrong way round (the game's front is −z): turned about on load, clips and all. */
+  turned?: boolean;
 }
 
 export const THUGS: readonly ThugSpec[] = [
@@ -23,6 +26,11 @@ export const THUGS: readonly ThugSpec[] = [
   { name: 'torpedo', kind: 'gunner', url: 'models/thug_torpedo.glb' },
   { name: 'undertaker', kind: 'gunner', url: 'models/thug_undertaker.glb' },
 ];
+
+/** The police (2026-12-20): a 1946 patrolman, cap, overcoat and holstered gun all in the mesh, on the dockrat's
+ * Mixamo skeleton (tools/blender/patrolman_rig.py). Not in THUGS: `pick` never puts him among the Eye's men. */
+// His rig faces backwards (his toes point +z, the dockrat's −z), so he walked backwards (the user, 2026-12-21).
+export const POLICE: readonly ThugSpec[] = [{ name: 'patrolman', kind: 'grunt', url: 'models/police_patrolman.glb', turned: true }];
 
 /** Above this ground speed (m/s) a thug runs rather than walks. */
 export const RUN_FROM = 2.2;
@@ -64,7 +72,10 @@ export class ThugLibrary {
       specs.map((s) =>
         loader
           .loadAsync(s.url)
-          .then((gltf) => this.add(s.name, gltf))
+          .then((gltf) => {
+            if (s.turned) gltf.scene.rotation.y += Math.PI;
+            this.add(s.name, gltf);
+          })
           .catch((err: unknown) => console.warn(`Thug model ${s.name} failed to load; that variant stays primitive.`, err)),
       ),
     ).then(() => {
@@ -89,7 +100,9 @@ export class ThugLibrary {
       const v = c.tracks.find((t) => HIPS.test(t.name))?.values;
       return v ? Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) : 0;
     };
-    for (const p of this.ready.values()) {
+    // Only to this load's own men: another set (the police) loading alongside lends nothing to the thugs.
+    for (const p of specs.map((s) => this.ready.get(s.name))) {
+      if (!p) continue;
       const own = p.clips.get('run');
       if (!own || !p.clips.has('shoot') || p.clips.has('run_unarmed')) continue;
       const bones = new Set(own.tracks.map((t) => t.name));
@@ -112,6 +125,11 @@ export class ThugLibrary {
   /** Registers a loaded model (also used by tests). */
   add(name: string, gltf: GLTF): void {
     this.ready.set(name, prepare(gltf));
+  }
+
+  /** One model by its name (a ThugSpec's), once it has loaded. */
+  named(name: string): Prepared | undefined {
+    return this.ready.get(name);
   }
 
   /** A random loaded model for this kind of enemy, if any has loaded. */
@@ -204,6 +222,9 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
       o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
     }
   });
+  // Skin, cloth, rain, eyes (spec 0056 C1–C4), on his own copies of the materials.
+  const wet = wetAt(h.root);
+  dressCharacter(model, wet);
   for (const child of h.root.children) child.visible = false;
   h.root.add(model);
   cullSkinned(model);
@@ -497,6 +518,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
     mixer.stopAllAction();
     mixer.uncacheRoot(model);
     for (const m of materials) m.dispose(); // textures and geometry belong to the library
+    forgetWet(wet);
   };
 }
 

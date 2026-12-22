@@ -13,6 +13,7 @@ import {
   whitlockBoxes,
   WX,
   wx,
+  YAW,
 } from './whitlock-layout';
 
 /** Is a man of radius r standing with his feet at (x, y, z) inside any solid (world x)? */
@@ -65,6 +66,71 @@ describe('the Whitlock layout (spec 0055)', () => {
     expect(railAt((foot1.x0 + foot1.x1) / 2, LANDINGS[1])).toBe(false);
     expect(railAt((top1.x0 + top1.x1) / 2, LANDINGS[2])).toBe(false);
     expect(railAt(37, LANDINGS[1])).toBe(true);
+  });
+
+  // The user, 2026-12-20: "Pierce is climbing every ladder from the wrong side". His climb clip faces the other way from
+  // his other clips (map 1's fire-ladder.ts): his feet 0.42 m out from the rungs, his yaw turned away from them.
+  it('stands him at each ladder 0.42 m out from its rungs, turned the way the climb clip wants', () => {
+    const rungs: [keyof typeof WHITLOCK_SPOTS, { x?: number; z?: number }][] = [
+      ['ladder', { z: -21.6 }],
+      ['roofLadder', { z: -20.14 }],
+      ['mercLadder', { x: wx(63.86) }],
+    ];
+    for (const [id, r] of rungs) {
+      const s = WHITLOCK_SPOTS[id] as { x: number; z: number; yaw: number };
+      const tx = r.x ?? s.x;
+      const tz = r.z ?? s.z;
+      expect(Math.hypot(tx - s.x, tz - s.z), id).toBeCloseTo(0.42, 2);
+      // His forward (-sin yaw, -cos yaw) points away from the rungs.
+      const fwd = -Math.sin(s.yaw) * (tx - s.x) - Math.cos(s.yaw) * (tz - s.z);
+      expect(fwd, id).toBeLessThan(-0.4);
+    }
+    expect(WHITLOCK_SPOTS.ladder.yaw).toBe(YAW.north);
+  });
+
+  // "after climbing the ladder the fire scape stairs are not well connected. some don't have ground": walk it.
+  it('walks the fire escape from the first landing to the top on floor all the way, nothing in his way', () => {
+    const [L0, L1, L2] = LANDINGS;
+    const lane = (ESCAPE.stairZ0 + ESCAPE.stairZ1) / 2;
+    const floor = (x: number, y: number, z: number): boolean =>
+      WHITLOCK_SOLIDS.some((b) => x > wx(b.x0) && x < wx(b.x1) && z > b.z0 && z < b.z1 && Math.abs(b.y1 - y) < 0.03);
+    // What tops out within a step of his feet he steps up on (the autostep test above); anything else stops him.
+    const inWay = (x: number, y: number, z: number): string | null => {
+      for (const b of WHITLOCK_SOLIDS) {
+        if (b.y1 - y <= ESCAPE.rise + 0.01) continue;
+        if (x + 0.3 > wx(b.x0) && x - 0.3 < wx(b.x1) && z + 0.3 > b.z0 && z - 0.3 < b.z1 && y + 1.7 > b.y0 && y < b.y1 - 0.02) return `${b.kind}:${b.tag ?? ''}`;
+      }
+      return null;
+    };
+    const route: [number, number, number][] = [];
+    const walk = (x0: number, z0: number, x1: number, z1: number, y: number): void => {
+      const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.07);
+      for (let k = 0; k <= n; k++) route.push([wx(x0 + ((x1 - x0) * k) / n), y, z0 + ((z1 - z0) * k) / n]);
+    };
+    // Up to the 13th step: the head rail is hard by the 14th, so he steps off onto the landing from the 13th.
+    const climb = (f: number, base: number): void => {
+      for (let i = 1; i <= 13; i++) {
+        const x = f === 0 ? 42.6 - (i - 0.5) * ESCAPE.run : 35.8 + (i - 0.5) * ESCAPE.run;
+        route.push([wx(x), base + i * ESCAPE.rise, lane]);
+      }
+    };
+    walk(41.9, -20.7, 43.03, -20.7, L0); // along the first landing (the drop ladder's), east
+    walk(43.03, -20.7, 43.03, lane, L0); // onto flight 0's pad
+    climb(0, L0);
+    const top = (L: number): number => L - ESCAPE.rise;
+    walk(38.85, lane, 38.85, -21.45, top(L1)); // off its head onto the second landing
+    walk(38.85, -21.35, 38.85, -20.7, L1);
+    walk(38.85, -20.7, 35.43, -20.7, L1); // west along it
+    walk(35.43, -20.7, 35.43, lane, L1); // onto flight 1's pad
+    climb(1, L1);
+    walk(39.55, lane, 39.55, -21.45, top(L2)); // off its head onto the top landing
+    walk(39.55, -21.35, 39.55, -20.7, L2);
+    walk(39.55, -20.7, 42.5, -20.7, L2); // to her window and the roof ladder
+    for (const [x, y, z] of route) {
+      const at = `(${(x - WX).toFixed(2)}, ${y}, ${z.toFixed(2)})`;
+      expect(floor(x, y, z), `no floor at ${at}`).toBe(true);
+      expect(inWay(x, y, z), `in his way at ${at}`).toBeNull();
+    }
   });
 
   it('starts every zone, and puts every spot and rock pile, where a man can stand', () => {

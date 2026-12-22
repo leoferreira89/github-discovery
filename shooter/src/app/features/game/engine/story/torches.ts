@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BEAM_GLSL, BEAM_UNIFORMS } from '../map/beam-mist';
 
 /**
  * The guards' flashlights (2026-12-18). A man standing in the dark has his on: held in the left hand, which on a Tommy
@@ -29,14 +30,19 @@ interface Lamp {
   hand: THREE.Object3D | null | undefined;
 }
 
+// Mist through it and a soft landing on the ground under him (spec 0056 A2): his lens (in his hand) is about 1.05 m over his feet.
 const BeamShader = {
   uniforms: { reach: { value: TORCH.beam as number }, opacity: { value: 0.08 } },
   vertexShader: /* glsl */ `
     varying vec3 vPos;
     varying vec3 vNormalView;
     varying vec3 vViewPos;
+    varying vec3 vBeamWorld;
+    varying float vFloor;
     void main() {
       vPos = position;
+      vBeamWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+      vFloor = modelMatrix[3].y - 1.05;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       vViewPos = mv.xyz;
       vNormalView = normalize(normalMatrix * normal);
@@ -49,6 +55,9 @@ const BeamShader = {
     varying vec3 vPos;
     varying vec3 vNormalView;
     varying vec3 vViewPos;
+    varying vec3 vBeamWorld;
+    varying float vFloor;
+    ${BEAM_GLSL}
     void main() {
       float t = clamp(-vPos.z / reach, 0.0, 1.0);
       // Brightest near the lens, gone at the far end; soft at its silhouette.
@@ -56,7 +65,8 @@ const BeamShader = {
       float face = pow(abs(dot(normalize(vNormalView), normalize(-vViewPos))), 1.4);
       // Gone as the camera comes into it (a wall of glare otherwise).
       float near = smoothstep(0.6, 3.0, length(vViewPos));
-      gl_FragColor = vec4(vec3(1.0, 0.88, 0.66) * opacity * along * face * near, 1.0);
+      float mist = beamMistAt(vBeamWorld * 1.6) * beamLand(vBeamWorld.y, vFloor, 0.7);
+      gl_FragColor = vec4(vec3(1.0, 0.88, 0.66) * opacity * along * face * near * mist, 1.0);
     }
   `,
 };
@@ -78,7 +88,7 @@ export class GuardTorches {
     this.lensGeo = new THREE.SphereGeometry(0.035, 8, 6);
     this.beamMat = new THREE.ShaderMaterial({
       ...BeamShader,
-      uniforms: THREE.UniformsUtils.clone(BeamShader.uniforms),
+      uniforms: { ...THREE.UniformsUtils.clone(BeamShader.uniforms), ...BEAM_UNIFORMS },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,

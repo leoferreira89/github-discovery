@@ -14,11 +14,23 @@ export interface GraphicsPreset {
   lightPool: number;
   /** The night sky's clouds drift, in four octaves of noise (else still, in two). */
   skyDrift: boolean;
+  /** All the rain's streaks (else half: spec 0056 P1). */
+  rainFull: boolean;
+  /**
+   * The solids' contact bands, the lamps' streaks on the water (spec 0056 L1, W1), the rain's rings, the water's second
+   * flow and its swell, and the detail normals close up (M5, W2, M3). Else off: the people's discs and the wet stay.
+   */
+  groundDetail: boolean;
+  /** The faces' pores and the eyes' glints (else off; the skin's wrap, the cloth's sheen and the rain stay: spec 0056 C1–C4). */
+  characterDetail: boolean;
+  /** Edge smoothing after the grade: SMAA, or the cheaper FXAA (spec 0056 X2). */
+  antialias: 'smaa' | 'fxaa';
 }
 
 export const GRAPHICS_PRESETS: Readonly<Record<GraphicsQuality, GraphicsPreset>> = {
-  high: { renderScale: 1, moonShadow: true, lightPool: 8, skyDrift: true },
-  low: { renderScale: 0.75, moonShadow: false, lightPool: 4, skyDrift: false },
+  // The pool 8 → 6 and 4 → 3 (spec 0056 L6): the far lamps light their walls with cards instead.
+  high: { renderScale: 1, moonShadow: true, lightPool: 6, skyDrift: true, rainFull: true, groundDetail: true, characterDetail: true, antialias: 'smaa' },
+  low: { renderScale: 0.75, moonShadow: false, lightPool: 3, skyDrift: false, rainFull: false, groundDetail: false, characterDetail: false, antialias: 'fxaa' },
 };
 
 /** The device pixel ratio is capped here: the grain and the bloom hide the rest (spec 0035 #4). */

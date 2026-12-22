@@ -67,4 +67,32 @@ describe('Physics (spec 0006)', () => {
       expect(boxes.some((b) => p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ && b.maxY < 1.5)).toBe(false);
     }
   });
+
+  it('keeps a walking thug level on the ground on every map: no sinking and popping back (2026-12-20)', () => {
+    // On the street, on the dock (x 600+), at the Whitlock (x 1200+): a thug's capsule walking as the guards move it.
+    for (const x0 of [10, 630, 1230]) {
+      const c = physics.addCharacter(0.5, 1.7, x0, 0, 1.5);
+      const ys: number[] = [];
+      for (let i = 0; i < 240; i++) {
+        ys.push(c.move({ x: 0.027, y: -0.05, z: 0 }).y);
+        physics.step(DT);
+      }
+      const settled = ys.slice(5);
+      expect(Math.max(...settled) - Math.min(...settled)).toBeLessThan(0.01);
+      expect(Math.abs(settled[0])).toBeLessThan(0.005); // feet on the street, not riding the skin
+      c.dispose();
+    }
+  });
+
+  it('holds Thomas in at a map edge: no jump clears it (2026-12-20)', async () => {
+    const p = await Physics.create([{ minX: 3, maxX: 4, minZ: -5, maxZ: 5, minY: 0, maxY: 3, sky: true }]);
+    const c = p.addCharacter(0.28, 1.8, 2, 10, 0); // up at 10 m, past the wall's own 3 m
+    let res = c.move({ x: 0, y: 0, z: 0 });
+    for (let i = 0; i < 60; i++) {
+      res = c.move({ x: 0.1, y: 0, z: 0 });
+      p.step(DT);
+    }
+    expect(res.x).toBeLessThan(3);
+    p.dispose();
+  });
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { baked, paintedAs } from './baked-textures';
 import { FacadeStyle, FLOOR_HEIGHT, mulberry32 } from './layout';
 
 /** Procedural canvas textures for the city (spec 0003). Nothing is loaded from disk. */
@@ -38,7 +39,10 @@ const STYLE: Record<FacadeStyle, { kind: 'brick' | 'stone'; base: [number, numbe
  * Facade colour map + matching emissive map (lit windows only).
  * The tile is 4 × 4 window bays; v = 0 is street level.
  */
-export function facadeTextures(style: FacadeStyle, seed: number): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
+export function facadeTextures(style: FacadeStyle, seed: number): { map: THREE.Texture; emissive: THREE.Texture } {
+  const key = `front:${style}:${seed}`;
+  const [doneMap, doneLit] = [baked(key), baked(`${key}:lit`)]; // spec 0056 M1: drawn offline, if they were
+  if (doneMap && doneLit) return { map: doneMap, emissive: doneLit };
   const size = 1024;
   const [c, ctx] = canvas(size);
   const [ec, ectx] = canvas(size);
@@ -132,7 +136,7 @@ export function facadeTextures(style: FacadeStyle, seed: number): { map: THREE.C
       ctx.fillRect(x, y + wh * 0.45, ww, 4);
     }
   }
-  return { map: toTexture(c), emissive: toTexture(ec) };
+  return { map: paintedAs(key, toTexture(c)), emissive: paintedAs(`${key}:lit`, toTexture(ec)) };
 }
 
 /** Wet asphalt, 8 m tile. */

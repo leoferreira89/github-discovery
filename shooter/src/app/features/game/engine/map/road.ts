@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { baked, paintedAs } from './baked-textures';
 import { CURB, mulberry32 } from './layout';
 import { place, ResourceBag } from './kit';
+import { markSurface } from './wetness';
 
 /**
  * Delancey Street road surface (spec 0009): worn wet asphalt, gutters, repairs, cracks, worn paint,
@@ -126,7 +128,10 @@ function crackPath(ctx: Ctx, rnd: () => number, x: number, y: number, steps: num
 }
 
 /** Colour, roughness and normal maps for one road tile. */
-export function roadTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+export function roadTextures(): { map: THREE.Texture; roughnessMap: THREE.Texture; normalMap: THREE.Texture } {
+  // Spec 0056 M1: drawn offline, if they were (the three biggest canvases in the game).
+  const done = [baked('road:map'), baked('road:rough'), baked('road:normal')];
+  if (done[0] && done[1] && done[2]) return { map: done[0], roughnessMap: done[1], normalMap: done[2] };
   const [cc, col] = makeCanvas(W, H);
   const [rc, rough] = makeCanvas(W, H);
   const [, height] = makeCanvas(W, H);
@@ -258,7 +263,11 @@ export function roadTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.
   col.putImageData(ci, 0, 0);
   rough.putImageData(ri, 0, 0);
 
-  return { map: texture(cc, true), roughnessMap: texture(rc, false), normalMap: texture(normalFromHeight(hi, W, H, 2.2), false) };
+  return {
+    map: paintedAs('road:map', texture(cc, true)),
+    roughnessMap: paintedAs('road:rough', texture(rc, false)),
+    normalMap: paintedAs('road:normal', texture(normalFromHeight(hi, W, H, 2.2), false)),
+  };
 }
 
 /** Draws `mask` (alpha) filled with `style` onto `ctx`. */
@@ -532,6 +541,8 @@ export function createRoad(
       polygonOffsetUnits: -1,
     }),
   );
+  // Wetter or drier with the rain, pools in a downpour, grit close up (spec 0056 M5, M3): patched once merged.
+  markSurface(roadMat, { wet: 'ground', pools: 1, detail: { tile: 1.2, strength: 0.32 } });
   const road = place(group, bag.track(groundPlane(opts.length, ROAD_W, TILE_LEN, ROAD_W)), roadMat, 0, 0.002, 0, { shadow: false });
   road.name = 'road';
 
@@ -539,6 +550,7 @@ export function createRoad(
   const curbTex = bag.track(curbTexture());
   curbTex.repeat.set(opts.length / BLOCK_LEN, 1);
   const curbMat = bag.track(new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.55, envMap, envMapIntensity: 0.5 }));
+  markSurface(curbMat, { wet: 'ground', detail: { tile: 1.1, strength: 0.25 } });
   const curbGeo = bag.track(new THREE.BoxGeometry(1, 1, 1));
   const curbH = opts.sidewalkY + 0.05;
   const half = opts.length / 2;
@@ -558,7 +570,10 @@ export function createRoad(
     const tex = bag.track(curbTex.clone());
     tex.repeat.set((x1 - x0) / BLOCK_LEN, 1);
     tex.needsUpdate = true;
-    const mat = x1 - x0 === opts.length ? curbMat : bag.track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, envMap, envMapIntensity: 0.5 }));
+    const mat =
+      x1 - x0 === opts.length
+        ? curbMat
+        : bag.track(markSurface(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, envMap, envMapIntensity: 0.5 }), curbMat.userData['surface']));
     place(group, curbGeo, mat, (x0 + x1) / 2, curbH / 2, s * (CURB + 0.1), { sx: x1 - x0, sy: curbH, sz: 0.3, shadow: false });
   }
 
@@ -579,6 +594,7 @@ export function createRoad(
       polygonOffsetUnits: -3,
     }),
   );
+  markSurface(puddleMat, { wet: 'puddle' });
   const puddleGeo = bag.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
   const count = 40;
   const puddles = new THREE.InstancedMesh(puddleGeo, puddleMat, count);

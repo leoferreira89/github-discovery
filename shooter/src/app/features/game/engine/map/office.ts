@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { propLoader } from '../prop-loader';
 import { ResourceBag } from './kit';
 import { licenceTexture, photoTexture, planksTexture, plasterTexture } from './office-textures';
 import { OUTLOOKS } from './rooms/outlook';
@@ -504,8 +503,7 @@ export function propPlacer(k: RoomKit, bag: ResourceBag) {
 /** Swaps each stand-in box for its Hunyuan model as the models load (keeps the boxes where one fails). */
 function loadProps(slots: { name: PropName; at: THREE.Group }[], bag: ResourceBag): void {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !('fetch' in window)) return;
-  const draco = new DRACOLoader().setDecoderPath('draco/');
-  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const loader = propLoader();
   const names = [...new Set(slots.map((s) => s.name))];
   for (const name of names) {
     loader

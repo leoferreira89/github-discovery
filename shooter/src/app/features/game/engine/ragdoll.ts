@@ -33,22 +33,40 @@ interface PartSpec {
   hinge?: readonly [number, number];
   /** For a part with no usable end bone (the head): this far along the parent's direction. */
   length?: number;
+  /**
+   * What is left of his strength in that joint as he dies (a hinge's motor): `fade` seconds for it to go, and the way
+   * it gives as it goes (`give` rad on the hinge: the knee folds, the hip bends, the back bows, the chin drops).
+   */
+  tone?: { fade: number; give: number };
 }
 
 /** A Mixamo skeleton (bone names without the `mixamorig` prefix), parents before children. About 75 kg. */
 const PARTS: readonly PartSpec[] = [
   { bone: 'Hips', end: 'Spine1', radius: 0.13, mass: 13, parent: -1 },
-  { bone: 'Spine1', end: 'Neck', radius: 0.14, mass: 22, parent: 0, hinge: [-0.45, 0.9] },
-  { bone: 'Head', end: 'HeadTop_End', radius: 0.1, mass: 5, parent: 1, length: 0.16, hinge: [-0.6, 0.7] },
+  { bone: 'Spine1', end: 'Neck', radius: 0.14, mass: 22, parent: 0, hinge: [-0.45, 0.9], tone: { fade: 0.8, give: 0.7 } },
+  { bone: 'Head', end: 'HeadTop_End', radius: 0.1, mass: 5, parent: 1, length: 0.16, hinge: [-0.6, 0.7], tone: { fade: 0.7, give: 0.6 } },
   { bone: 'LeftArm', end: 'LeftForeArm', radius: 0.05, mass: 2.5, parent: 1 },
   { bone: 'LeftForeArm', end: 'LeftHand', radius: 0.045, mass: 2, parent: 3 },
   { bone: 'RightArm', end: 'RightForeArm', radius: 0.05, mass: 2.5, parent: 1 },
   { bone: 'RightForeArm', end: 'RightHand', radius: 0.045, mass: 2, parent: 5 },
-  { bone: 'LeftUpLeg', end: 'LeftLeg', radius: 0.075, mass: 8, parent: 0, hinge: [-1.7, 0.35] },
-  { bone: 'LeftLeg', end: 'LeftFoot', radius: 0.06, mass: 5, parent: 7, hinge: [-0.05, 2.2] },
-  { bone: 'RightUpLeg', end: 'RightLeg', radius: 0.075, mass: 8, parent: 0, hinge: [-1.7, 0.35] },
-  { bone: 'RightLeg', end: 'RightFoot', radius: 0.06, mass: 5, parent: 9, hinge: [-0.05, 2.2] },
+  { bone: 'LeftUpLeg', end: 'LeftLeg', radius: 0.075, mass: 8, parent: 0, hinge: [-1.7, 0.35], tone: { fade: 0.85, give: -0.95 } },
+  { bone: 'LeftLeg', end: 'LeftFoot', radius: 0.06, mass: 5, parent: 7, hinge: [-0.05, 2.2], tone: { fade: 0.8, give: 1.5 } },
+  { bone: 'RightUpLeg', end: 'RightLeg', radius: 0.075, mass: 8, parent: 0, hinge: [-1.7, 0.35], tone: { fade: 0.85, give: -0.95 } },
+  { bone: 'RightLeg', end: 'RightFoot', radius: 0.06, mass: 5, parent: 9, hinge: [-0.05, 2.2], tone: { fade: 0.8, give: 1.5 } },
 ];
+
+/**
+ * A man shot dead doesn't drop like a sack (the user, 2026-12-20: "bodies still drop too fast"): his legs go first, at
+ * the knees, and he folds over in about a second. Each hinge starts holding the pose he died in, with `stiffness`
+ * (acceleration-based: the same for any mass) and `damping`, and lets go over its tone's `fade`, giving as it goes; after
+ * that he is limp. A body made limp again (to drag it) has no tone.
+ */
+const TONE = { stiffness: 120, damping: 18 };
+/**
+ * And what still holds him up as his legs go: at first `share` of his weight is borne (on his chest and hips, as if he
+ * were still trying to stand), none after `fade` seconds. So he sinks, at the knees, rather than topples like a plank.
+ */
+const SUPPORT = { share: 0.85, fade: 1.0, chest: 0.6 };
 
 /** Lying still: every part slower than this (m/s) after at least `after` seconds; or `max` seconds, whatever it's doing. */
 const SETTLED = { speed: 0.12, after: 1.2, max: 8 };
@@ -87,6 +105,10 @@ const v = new THREE.Vector3();
  */
 export class Ragdoll {
   private parts: Part[] = [];
+  /** The hinges with some strength left in them as he dies (TONE). */
+  private toned: { joint: RAPIER.RevoluteImpulseJoint; fade: number; give: number }[] = [];
+  /** All of him (kg). */
+  private readonly mass = PARTS.reduce((m, p) => m + p.mass, 0);
   private age = 0;
   private live = true;
   /** Held by the collar (body-drag.ts): a kinematic handle, joined to his chest at the neck. */
@@ -98,7 +120,7 @@ export class Ragdoll {
    * Makes `model` (a skinned Mixamo figure, in the pose it is in now) limp. `velocity` is how he was moving (m/s).
    * Null when the skeleton isn't one we know.
    */
-  static create(world: RAPIER.World, model: THREE.Object3D, velocity: { x: number; z: number }, blow?: Blow): Ragdoll | null {
+  static create(world: RAPIER.World, model: THREE.Object3D, velocity: { x: number; z: number }, blow?: Blow, toned = true): Ragdoll | null {
     model.updateWorldMatrix(true, true);
     const bones = PARTS.map((s) => findBone(model, s.bone));
     if (bones.some((b) => !b)) return null;
@@ -162,7 +184,13 @@ export class Ragdoll {
           data.limitsEnabled = true;
           data.limits = [spec.hinge[0], spec.hinge[1]];
         }
-        world.createImpulseJoint(data, doll.parts[spec.parent].body, body, true);
+        const joint = world.createImpulseJoint(data, doll.parts[spec.parent].body, body, true);
+        if (spec.hinge && spec.tone && toned) {
+          const j = joint as RAPIER.RevoluteImpulseJoint;
+          j.configureMotorModel(RAPIER.MotorModel.AccelerationBased);
+          j.configureMotorPosition(0, TONE.stiffness, TONE.damping);
+          doll.toned.push({ joint: j, fade: spec.tone.fade, give: spec.tone.give });
+        }
       }
     });
 
@@ -201,6 +229,7 @@ export class Ragdoll {
   sync(dt: number): boolean {
     if (!this.live) return false;
     this.age += dt;
+    this.slacken(dt);
     let moving = false;
     for (const p of this.parts) {
       const t = p.body.translation();
@@ -220,6 +249,28 @@ export class Ragdoll {
     if (this.handle) this.age = 0; // held: he never settles
     if ((!moving && this.age > SETTLED.after) || this.age > SETTLED.max) this.release();
     return this.live;
+  }
+
+  /** The strength going out of him (TONE): each hinge holds less and gives more, until it holds nothing. */
+  private slacken(dt: number): void {
+    if (!this.toned.length) return;
+    const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+    const borne = SUPPORT.share * (1 - smooth(this.age / SUPPORT.fade));
+    if (borne > 0 && this.parts.length > 1 && !this.handle) {
+      const up = this.mass * 9.8 * borne * dt;
+      this.parts[1].body.applyImpulse({ x: 0, y: up * SUPPORT.chest, z: 0 }, true);
+      this.parts[0].body.applyImpulse({ x: 0, y: up * (1 - SUPPORT.chest), z: 0 }, true);
+    }
+    let left = false;
+    for (const t of this.toned) {
+      const k = smooth(this.age / t.fade);
+      const hold = 1 - k;
+      if (hold > 0) left = true;
+      t.joint.configureMotorPosition(t.give * smooth(this.age / (t.fade * 0.75)), TONE.stiffness * hold, TONE.damping * Math.max(hold, 0.15));
+    }
+    if (left) return;
+    for (const t of this.toned) t.joint.configureMotorPosition(0, 0, 0);
+    this.toned = [];
   }
 
   /** Takes him by the collar: from now the handle goes where `hold` puts it, and his chest with it. */
@@ -245,6 +296,14 @@ export class Ragdoll {
     const t = h.translation();
     const k = 0.22;
     h.setNextKinematicTranslation({ x: t.x + (x - t.x) * k, y: t.y + (y - t.y) * k, z: t.z + (z - t.z) * k });
+  }
+
+  /** Where he is held (world): the collar, where the hands that drag him go (thomas-model.ts). False if nobody holds him. */
+  collar(out: THREE.Vector3): boolean {
+    if (!this.handle) return false;
+    const t = this.handle.translation();
+    out.set(t.x, t.y, t.z);
+    return true;
   }
 
   /** Lets go: he settles where he is dropped. */

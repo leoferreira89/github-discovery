@@ -22,6 +22,11 @@ import { ResourceBag } from './kit';
  * move, drawn in the same shader from one shared clock (no textures, no extra draws). Which ones is fixed by where
  * the window is (windowLife): somebody crossing behind the curtains, somebody crossing a lit room, or a television
  * flickering blue in a dim one. The kind and the window's own phase travel in aWin.z (kind + phase, phase < 1).
+ *
+ * More of it for the Whitlock (2026-12-20; the user: "use maybe some gifs to give windows more life, do more than simple
+ * shapes"): a couple having it out, a man by his radio, a lamp on the blink, a cat on the sill, a man smoking at his
+ * window, the curtains blowing. Those are never picked by windowLife (Delancey's windows stay as they were): a builder
+ * asks for one with the quad's `life` extra (whitlock-windows.ts does).
  */
 
 /** The windows' clock (seconds): one uniform shared by every interior material. */
@@ -32,8 +37,13 @@ export function tickInteriors(dt: number): void {
   LIFE.value = (LIFE.value + dt) % 3600;
 }
 
-/** What moves in a window: 0 nothing, 1 a television, 2 somebody behind the curtains, 3 somebody in the room. */
-export type WindowLife = 0 | 1 | 2 | 3;
+/**
+ * What moves in a window: 0 nothing, 1 a television, 2 somebody behind the curtains, 3 somebody in the room; asked for
+ * by name only: 4 a couple arguing (in the room, or their shadows on the curtains), 5 a man listening to his radio, 6 a
+ * lamp flickering, 7 a cat on the sill, 8 a man at the window with a cigarette, 9 the curtains blowing.
+ */
+export type WindowLife = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export const LIFE_KIND = { telly: 1, curtainWalker: 2, walker: 3, couple: 4, radio: 5, lamp: 6, cat: 7, smoker: 8, blowing: 9 } as const;
 
 /**
  * Which life a window gets: `pick` and `phase` are 0..1, fixed for that window. Curtained windows that already had a
@@ -108,6 +118,118 @@ float telly(float ph) {
   return 0.3 + 0.7 * mix(a, b, smoothstep(0.7, 1.0, fract(t)));
 }
 
+float sdSeg(vec2 p, vec2 a, vec2 b, float r) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+
+/** Two people having it out: he closes in and backs off, jabbing a finger in bursts; she throws up her hands. */
+float couple(vec2 m, float ph) {
+  float t = uLife + ph * 40.0;
+  float w = vSize.x;
+  float ax = w * 0.28 + 0.04 * sin(t * 0.7);
+  float bx = w * 0.72 - 0.1 * (0.5 + 0.5 * sin(t * 0.45));
+  float a = figure(m, ax, 0.015 * sin(t * 3.1));
+  float b = figure(m, bx, 0.012 * abs(sin(t * 2.3)));
+  float burst = smoothstep(0.2, 0.6, sin(t * 0.9));
+  float jab = burst * (0.5 + 0.5 * sin(t * 9.0));
+  vec2 sh = vec2(bx - 0.13, 0.9);
+  float arm = 1.0 - smoothstep(-0.015, 0.015, sdSeg(m, sh, sh + vec2(-0.16 - 0.12 * jab, -0.06 - 0.12 * burst), 0.032));
+  float up2 = smoothstep(0.4, 0.8, sin(t * 0.9 + 2.4));
+  vec2 sh2 = vec2(ax + 0.13, 0.9);
+  float arm2 = 1.0 - smoothstep(-0.015, 0.015, sdSeg(m, sh2, sh2 + vec2(0.1, 0.05 - 0.32 * up2), 0.03));
+  return max(max(a, b), max(arm, arm2 * up2));
+}
+
+/** A man in his chair by the radio cabinet, leaning in to it, nodding along; the dial's warm light on him. */
+vec3 radio(vec3 room, vec2 m, float ph) {
+  float t = uLife + ph * 30.0;
+  float w = vSize.x;
+  float H = vSize.y;
+  vec2 rc = vec2(w * 0.8, H - 0.3);
+  float cab = 1.0 - smoothstep(-0.01, 0.01, max(abs(m.x - rc.x) - 0.15, abs(m.y - rc.y) - 0.3));
+  vec2 dc = vec2(rc.x, H - 0.47);
+  float dial = 1.0 - smoothstep(0.0, 0.015, max(abs(m.x - dc.x) - 0.075, abs(m.y - dc.y) - 0.022));
+  float lean = 0.03 * sin(t * 0.3);
+  float nod = 0.012 * sin(t * 2.2) * step(0.0, sin(t * 0.17));
+  float hx = w * 0.42 + lean;
+  float head = length(m - vec2(hx + 0.05, H - 0.8 + nod)) - 0.1;
+  float body = (length((m - vec2(hx, H - 0.42) ) / vec2(0.25, 0.34)) - 1.0) * 0.25;
+  float chair = max(abs(m.x - (hx - 0.14)) - 0.2, abs(m.y - (H - 0.46)) - 0.44);
+  float fig = 1.0 - smoothstep(-0.03, 0.03, min(head, body));
+  room *= 1.0 - 0.6 * (1.0 - smoothstep(-0.02, 0.02, chair));
+  room *= 1.0 - 0.88 * max(fig, cab);
+  room += vec3(1.0, 0.62, 0.25) * dial * (0.85 + 0.15 * sin(t * 1.3));
+  room += vec3(0.35, 0.2, 0.07) * fig * smoothstep(0.25, 0.0, abs(m.x - (hx + 0.22))) * 0.25;
+  return room;
+}
+
+/** A lamp on the blink: steady with a buzz, it dips now and then, and some minutes are worse than others. */
+float lampFlicker(float ph) {
+  float k = floor(uLife * 11.0 + ph * 70.0);
+  float n = fract(sin(k * 78.233 + ph * 31.4) * 43758.5453);
+  float spell = step(0.6, fract(sin(floor(uLife * 0.15 + ph * 9.0) * 12.9898) * 43758.5453));
+  float dip = step(0.84 - 0.2 * spell, n) * (0.35 + 0.45 * fract(n * 13.0));
+  return 1.0 - dip + 0.03 * sin(uLife * 120.0);
+}
+
+/** A cat sitting on the inside sill, side on: its head turns to the street now and then (eyes catching the light), the tail swishes. */
+vec3 cat(vec3 room, vec2 m, float ph) {
+  float t = uLife + ph * 50.0;
+  float H = vSize.y;
+  float cx = vSize.x * (0.25 + 0.5 * ph);
+  float b = H - 0.02;
+  float haunch = length((m - vec2(cx, b - 0.1)) / vec2(0.12, 0.1)) - 1.0;
+  float chest = length((m - vec2(cx + 0.08, b - 0.16)) / vec2(0.065, 0.15)) - 1.0;
+  float look = smoothstep(0.5, 0.9, sin(t * 0.21));
+  vec2 hc = vec2(cx + 0.095 - 0.012 * look, b - 0.32);
+  vec2 e = m - hc;
+  float head = length(e / vec2(0.062, 0.052)) - 1.0;
+  float ears = min(length((e - vec2(-0.032, -0.05)) / vec2(0.017, 0.034)) - 1.0, length((e - vec2(0.03, -0.05)) / vec2(0.017, 0.034)) - 1.0);
+  float body = min(min(haunch, chest), min(head, ears));
+  float sw = sin(t * 1.6) * 0.5 + sin(t * 0.7) * 0.5;
+  vec2 t0 = vec2(cx - 0.1, b - 0.03);
+  vec2 t1 = t0 + vec2(-0.08, -0.06 - 0.03 * sw);
+  vec2 t2 = t1 + vec2(-0.02 + 0.05 * sw, -0.09);
+  float tail = min(sdSeg(m, t0, t1, 0.016), sdSeg(m, t1, t2, 0.014));
+  float mask = max(1.0 - smoothstep(-0.12, 0.12, body), 1.0 - smoothstep(-0.006, 0.006, tail));
+  room *= 1.0 - 0.94 * mask;
+  float eye = exp(-pow(length(e - vec2(0.022, 0.0)) / 0.009, 2.0)) + exp(-pow(length(e - vec2(-0.012, 0.0)) / 0.009, 2.0));
+  room += vec3(0.55, 0.65, 0.15) * eye * look * 0.6;
+  return room;
+}
+
+/** A man leaning on his sill in his hat, smoking: the ember to his lips and away, brightening as he draws, the smoke after. */
+vec3 smoker(vec3 room, vec2 m, float ph, float bright) {
+  float t = uLife + ph * 60.0;
+  float w = vSize.x;
+  float H = vSize.y;
+  float cx = w * 0.48 + 0.04 * sin(t * 0.13);
+  vec2 hc = vec2(cx, H - 0.5 + 0.02 * sin(t * 0.4));
+  float head = length(m - hc) - 0.1;
+  float shoulders = (length((m - vec2(cx, H - 0.1)) / vec2(0.34, 0.24)) - 1.0) * 0.25;
+  float brim = max(abs(m.x - cx) - 0.15, abs(m.y - (hc.y - 0.07)) - 0.014);
+  float crown = max(abs(m.x - cx) - 0.085, abs(m.y - (hc.y - 0.13)) - 0.055);
+  float fig = 1.0 - smoothstep(-0.012, 0.012, min(min(head, shoulders), min(brim, crown)));
+  room *= 1.0 - 0.9 * fig;
+  float cyc = fract(t / 7.0);
+  float atLips = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.25, 0.35, cyc));
+  vec2 ember = mix(vec2(cx + 0.22, H - 0.17), vec2(cx + 0.08, hc.y + 0.05), atLips);
+  float drawK = atLips * smoothstep(0.08, 0.2, cyc);
+  float e = exp(-pow(length(m - ember) / (0.012 + 0.008 * drawK), 2.0));
+  room += vec3(1.0, 0.35, 0.08) * e * (0.7 + 2.3 * drawK);
+  room += vec3(1.0, 0.4, 0.1) * 0.1 * drawK * fig * exp(-pow(length(m - ember) / 0.14, 2.0));
+  float exhale = smoothstep(0.33, 0.42, cyc) * (1.0 - smoothstep(0.5, 0.9, cyc));
+  float yy = ember.y - m.y;
+  float wisp = exp(-pow((m.x - ember.x - 0.03 * sin(yy * 18.0 + t * 2.0)) / (0.006 + max(yy, 0.0) * 0.05), 2.0)) * step(0.0, yy) * exp(-yy * 2.5) * (1.0 - atLips);
+  float k = max(cyc - 0.33, 0.0);
+  float puff = exhale * exp(-pow(length(m - vec2(cx + 0.14 + 0.5 * k, hc.y + 0.06 - 0.6 * k)) / (0.06 + 0.4 * k), 2.0));
+  room += vec3(0.25, 0.25, 0.28) * (wisp * 0.25 + puff * 0.2) * max(bright, 0.4);
+  return room;
+}
+
 /** Venetian blinds, slats tilted half open: thin bright slats with the room glimpsed between them. */
 vec3 blinds(vec2 uv, vec3 room, float bright) {
   float s = fract(uv.y * vSize.y / 0.065);
@@ -136,14 +258,19 @@ vec3 closedBlinds(vec2 uv, float bright) {
 vec3 curtains(vec2 uv, float bright) {
   // uv.y runs top-down (glTF); work in metres from the window's top-left corner.
   vec2 m = uv * vSize;
-  float folds = 0.72 + 0.28 * sin(m.x * 42.0 + sin(m.y * 3.0) * 0.6);
-  float glow = exp(-(pow(uv.x - 0.5, 2.0) * 5.0 + pow(uv.y - 0.6, 2.0) * 3.5));
-  vec3 col = vCurtain.rgb * folds * bright * (0.12 + 0.6 * glow);
   float kind = floor(vWin.z + 0.01);
   float ph = fract(vWin.z);
-  if (kind > 1.5) {
+  // Blowing (9): gusts through the open sash belly the drapes into the room and part them at the foot.
+  float gust = kind > 8.5 ? (0.5 + 0.5 * sin(uLife * 0.6 + ph * 20.0)) * (0.6 + 0.4 * sin(uLife * 1.7 + ph * 7.0)) : 0.0;
+  float wave = gust * sin(m.y * 4.0 - uLife * 3.0 + ph * 9.0) * (m.y / vSize.y);
+  float folds = 0.72 + 0.28 * sin(m.x * 42.0 + sin(m.y * 3.0) * 0.6 + wave * 6.0);
+  float glow = exp(-(pow(uv.x - 0.5, 2.0) * 5.0 + pow(uv.y - 0.6, 2.0) * 3.5));
+  vec3 col = vCurtain.rgb * folds * bright * (0.12 + 0.6 * glow) * (1.0 + 0.25 * wave);
+  if (kind > 1.5 && kind < 2.5) {
     vec2 w = walker(ph);
     col *= 1.0 - 0.6 * figure(m, w.x, w.y);
+  } else if (kind > 3.5 && kind < 4.5) {
+    col *= 1.0 - 0.6 * couple(m, ph);
   } else if (vWin.w >= 0.0) {
     col *= 1.0 - 0.6 * figure(m, vWin.w * vSize.x, 0.0);
   }
@@ -152,8 +279,10 @@ vec3 curtains(vec2 uv, float bright) {
     float low = exp(-(pow(uv.x - 0.35, 2.0) * 4.0 + pow(uv.y - 0.75, 2.0) * 4.0));
     col = col * 0.25 + (vCurtain.rgb * 0.5 + 0.5) * vec3(0.3, 0.48, 0.85) * folds * max(bright, 0.6) * telly(ph) * (0.08 + 0.5 * low);
   }
-  float seam = 1.0 - smoothstep(0.003, 0.012, abs(m.x - vSize.x * 0.5));
-  return col + vec3(1.0, 0.7, 0.4) * seam * bright * 0.35;
+  float open = gust * smoothstep(vSize.y * 0.3, vSize.y, m.y) * 0.16;
+  float seam = 1.0 - smoothstep(0.003 + open, 0.012 + open * 1.4, abs(m.x - vSize.x * 0.5 - wave * 0.04));
+  if (kind > 5.5 && kind < 6.5) col *= lampFlicker(ph);
+  return col + vec3(1.0, 0.7, 0.4) * seam * bright * (0.35 + 1.2 * open);
 }
 `;
 
@@ -169,13 +298,22 @@ const FRAGMENT_MAP = /* glsl */ `
   vec2 photo = clamp(hitPos / (vSize * ${OVERSCAN.toFixed(2)}) + 0.5, 0.002, 0.998);
   photo = vRect.xy + photo * (vRect.zw - vRect.xy);
   vec3 room = texture2D(map, photo).rgb * bright;
+  float kind = floor(vWin.z + 0.01);
+  float ph = fract(vWin.z);
+  vec2 mm = vMapUv * vSize;
   if (vCurtain.a < 0.5) {
-    float kind = floor(vWin.z + 0.01);
-    float ph = fract(vWin.z);
-    if (kind > 2.5) {
+    if (kind > 7.5 && kind < 8.5) {
+      room = smoker(room, mm, ph, bright);
+    } else if (kind > 5.5 && kind < 6.5) {
+      room *= lampFlicker(ph);
+    } else if (kind > 4.5 && kind < 5.5) {
+      room = radio(room, mm, ph);
+    } else if (kind > 3.5 && kind < 4.5) {
+      room *= 1.0 - 0.85 * couple(mm, ph);
+    } else if (kind > 2.5 && kind < 3.5) {
       vec2 w = walker(ph);
-      room *= 1.0 - 0.85 * figure(vMapUv * vSize, w.x, w.y);
-    } else if (kind > 0.5) {
+      room *= 1.0 - 0.85 * figure(mm, w.x, w.y);
+    } else if (kind > 0.5 && kind < 1.5) {
       float low = exp(-(pow(vMapUv.x - 0.3, 2.0) * 4.0 + pow(vMapUv.y - 0.75, 2.0) * 5.0));
       room = room * 0.3 + vec3(0.3, 0.48, 0.85) * max(bright, 0.6) * telly(ph) * (0.1 + 0.55 * low);
     }
@@ -183,6 +321,8 @@ const FRAGMENT_MAP = /* glsl */ `
   if (vCurtain.a > 2.5) room = closedBlinds(vMapUv, bright);
   else if (vCurtain.a > 1.5) room = blinds(vMapUv, room, bright);
   else if (vCurtain.a > 0.5) room = curtains(vMapUv, bright);
+  // The cat sits in front of whatever is behind it.
+  if (kind > 6.5 && kind < 7.5) room = cat(room, mm, ph);
 
   // Glass: darker and more reflective at grazing angles, faint sky reflection towards the top.
   float fresnel = pow(1.0 - clamp(abs(d.z), 0.0, 1.0), 3.0);
@@ -216,7 +356,8 @@ function windowGeometry(mesh: THREE.Mesh, toRoot: THREE.Matrix4, place: number):
   };
   const brightness = Number(u['brightness'] ?? 1);
   const silhouette = Number(u['silhouette'] ?? -1);
-  const life = windowLife(mode, brightness, silhouette, hash(place));
+  const asked = u['life'];
+  const life = asked !== undefined ? (Number(asked) as WindowLife) : windowLife(mode, brightness, silhouette, hash(place));
   g.setAttribute('aWin', fill([brightness, Number(u['depth'] ?? 1.5), life ? life + Math.min(0.99, hash(place + 7.3)) : 0, silhouette]));
   g.setAttribute('aCurtain', fill(curtainColor ? [curtainColor.r, curtainColor.g, curtainColor.b, mode] : [0, 0, 0, mode]));
   return g;

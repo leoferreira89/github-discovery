@@ -160,13 +160,29 @@ function flights(): WhitlockSolid[] {
       // Flight 0 climbs west from its foot pad (x 42.6, to x 38.4); flight 1 east from its pad (x 35.8, to x 40).
       const xa = f === 0 ? 42.6 - i * ESCAPE.run : 35.8 + (i - 1) * ESCAPE.run;
       out.push(s('step', xa, xa + ESCAPE.run, ESCAPE.stairZ0, ESCAPE.stairZ1, top - 0.06, top, `flight${f}`));
-      // Its outer rail, in short lengths that follow the steps (every third).
-      if (i % 3 === 1) out.push(s('rail', xa - (f === 0 ? 0.6 : 0), xa + ESCAPE.run + (f === 0 ? 0 : 0.6), ESCAPE.stairZ0 - 0.05, ESCAPE.stairZ0, top, top + 0.95, `flightRail${f}`));
+      // Its rails, in short lengths that follow the steps (every third): the outer one all the way; the inner one (on the
+      // landings' side, 2026-12-20: he could step off the flight onto the landing below) short of the top three steps,
+      // where he steps off onto the landing above.
+      const rx0 = xa - (f === 0 ? 0.6 : 0);
+      const rx1 = xa + ESCAPE.run + (f === 0 ? 0 : 0.6);
+      if (i % 3 === 1) out.push(s('rail', rx0, rx1, ESCAPE.stairZ0 - 0.05, ESCAPE.stairZ0, top, top + 0.95, `flightRail${f}`));
+      if (i % 3 === 1 && i <= 10) out.push(s('rail', rx0, rx1, ESCAPE.stairZ1 - 0.05, ESCAPE.stairZ1 - 0.01, top, top + 0.95, `flightInner${f}`));
     }
   }
-  // Flight 0's foot: a pad out from the first landing's east end.
-  out.push(s('landing', 42.6, ESCAPE.x1, ESCAPE.stairZ0, ESCAPE.stairZ1, LANDINGS[0] - 0.08, LANDINGS[0], 'pad0'));
-  out.push(s('landing', ESCAPE.x0, 35.8, ESCAPE.stairZ0, ESCAPE.stairZ1, LANDINGS[1] - 0.08, LANDINGS[1], 'pad1'));
+  // Each flight's foot: a pad out from its landing's end (flight 0's at the first landing's east end, flight 1's at the
+  // second's west end), railed on its two open sides.
+  const Z0 = ESCAPE.stairZ0;
+  const Z1 = ESCAPE.stairZ1;
+  const [L0, L1, L2] = LANDINGS;
+  out.push(s('landing', 42.6, ESCAPE.x1, Z0, Z1, L0 - 0.08, L0, 'pad0'));
+  out.push(s('rail', 42.6, ESCAPE.x1 + 0.05, Z0 - 0.05, Z0, L0, L0 + 1.0, 'padRail0'));
+  out.push(s('rail', ESCAPE.x1, ESCAPE.x1 + 0.05, Z0, Z1, L0, L0 + 1.0, 'padRail0'));
+  out.push(s('landing', ESCAPE.x0, 35.8, Z0, Z1, L1 - 0.08, L1, 'pad1'));
+  out.push(s('rail', ESCAPE.x0 - 0.05, 35.8, Z0 - 0.05, Z0, L1, L1 + 1.0, 'padRail1'));
+  out.push(s('rail', ESCAPE.x0 - 0.05, ESCAPE.x0, Z0, Z1, L1, L1 + 1.0, 'padRail1'));
+  // Each flight's head: a rail across the lane past its top step (beyond it is the air over the flight below).
+  out.push(s('rail', 38.35, 38.4, Z0, Z1 - 0.05, L1, L1 + 0.95, 'headRail0'));
+  out.push(s('rail', 40.0, 40.05, Z0, Z1 - 0.05, L2, L2 + 1.0, 'headRail1'));
   return out;
 }
 
@@ -179,7 +195,11 @@ export const WHITLOCK_SOLIDS: readonly WhitlockSolid[] = [
   // The far side: a row of fronts, lit here and there (backdrop, solid to stop him).
   s('backdrop', -1, 22, 6, 18, 0, 13, 'farRowA'),
   s('backdrop', 22, 44, 6, 18, 0, 11, 'farRowB'),
-  s('backdrop', 44, 66, 6, 18, 0, 14, 'farRowC'),
+  s('backdrop', 44, 55, 6, 18, 0, 14, 'farRowC'),
+  // The Linden Diner's house (2026-12-21): he goes in, so it is solid over the diner's ceiling and behind its kitchen
+  // (its own walls and furniture: whitlock-diner.ts's dinerBoxes).
+  s('backdrop', 55, 66, 6, 18, 3.25, 14, 'farRowC'),
+  s('backdrop', 55, 66, 14.6, 18, 0, 3.25, 'farRowC'),
   s('backdrop', 66, 89, 6, 18, 0, 12, 'farRowD'),
   // The north side: the corner house, the alley's mouth, the Whitlock, two more.
   s('facade', -1, 26, -20, -6, 0, 13, 'corner'),
@@ -194,16 +214,26 @@ export const WHITLOCK_SOLIDS: readonly WhitlockSolid[] = [
   // ------------------------------------------------ the avenue
   ...[8, 18, 34, 56, 72, 84].map((x) => s('tree', x - 0.2, x + 0.2, -5.2, -4.8, 0, 3.2)),
   ...[13, 28, 46, 62, 78].map((x) => s('tree', x - 0.2, x + 0.2, 4.8, 5.2, 0, 3.2)),
-  s('car', 9.5, 14.2, 2.4, 4.2, 0, 1.5, 'sedan'),
-  s('car', 52, 56.7, 2.4, 4.2, 0, 1.5, 'coupe'),
-  s('car', 66, 70.7, -4.2, -2.4, 0, 1.5, 'sedan'),
-  s('policeCar', 35.2, 40, -4.0, -2.2, 0, 1.55),
+  // The cars are the 1940s fleet's (whitlock-cars.ts: LINDEN_SIZE), each solid its model's footprint, its height to the roof.
+  s('car', 9.25, 14.45, 2.03, 3.96, 0, 1.75, 'sedan'),
+  s('car', 51.8, 56.9, 2.02, 3.96, 0, 1.72, 'coupe'),
+  s('car', 65.7, 71.0, -3.97, -2.0, 0, 1.91, 'van'),
+  s('policeCar', 35.0, 40.2, -3.96, -1.99, 0, 1.82),
   s('busStop', 21, 23.6, 5.0, 5.6, 0, 2.6),
   s('hydrant', 31.6, 31.9, -5.3, -5.0, 0, 0.75),
   s('bench', 58.5, 60.5, 5.1, 5.6, 0, 0.9),
   // The cordon: sawhorses either side of the Whitlock's steps (the tape runs between them).
   s('fence', 33.2, 33.6, -5.9, -4.4, 0, 1.0, 'sawhorse'),
   s('fence', 46.4, 46.8, -5.9, -4.4, 0, 1.0, 'sawhorse'),
+  // And across the avenue's two ends (2026-12-21): the police have closed it to traffic. They are the stop he sees where
+  // the invisible walls are (the edges, just past them); the cross streets run on beyond.
+  ...[-0.6, 88.2].flatMap((x) => [
+    s('fence', x, x + 0.4, -5.95, -4.45, 0, 1.0, 'sawhorse'),
+    s('fence', x, x + 0.4, -4.05, -1.65, 0, 1.0, 'sawhorse'),
+    s('fence', x, x + 0.4, -1.2, 1.2, 0, 1.0, 'sawhorse'),
+    s('fence', x, x + 0.4, 1.65, 4.05, 0, 1.0, 'sawhorse'),
+    s('fence', x, x + 0.4, 4.45, 5.95, 0, 1.0, 'sawhorse'),
+  ]),
 
   // ------------------------------------------------ the alley (z -25..-20, x 20..66)
   s('back', -1, 89, -38, -25, 0, 12, 'backRow'),
@@ -222,9 +252,10 @@ export const WHITLOCK_SOLIDS: readonly WhitlockSolid[] = [
   // Open where the drop ladder comes up (x 36.2).
   s('rail', ESCAPE.x0, 35.6, -21.45, -21.4, LANDINGS[0], LANDINGS[0] + 1.0),
   s('rail', 36.8, 42.4, -21.45, -21.4, LANDINGS[0], LANDINGS[0] + 1.0),
+  // Each flight's head gap a metre wide from its head rail (2026-12-20: the top one was 0.5 m, under his 0.56 m).
   s('rail', 36, 38.3, -21.45, -21.4, LANDINGS[1], LANDINGS[1] + 1.0),
-  s('rail', 39.1, ESCAPE.x1, -21.45, -21.4, LANDINGS[1], LANDINGS[1] + 1.0),
-  s('rail', ESCAPE.x0, 39.5, -21.45, -21.4, LANDINGS[2], LANDINGS[2] + 1.0),
+  s('rail', 39.4, ESCAPE.x1, -21.45, -21.4, LANDINGS[1], LANDINGS[1] + 1.0),
+  s('rail', ESCAPE.x0, 39.0, -21.45, -21.4, LANDINGS[2], LANDINGS[2] + 1.0),
   s('rail', 40.2, ESCAPE.x1, -21.45, -21.4, LANDINGS[2], LANDINGS[2] + 1.0),
   ...LANDINGS.flatMap((y) => [
     s('rail', ESCAPE.x0 - 0.05, ESCAPE.x0, -21.45, -20, y, y + 1.0),
@@ -289,11 +320,29 @@ export const WHITLOCK_SOLIDS: readonly WhitlockSolid[] = [
   s('skylight', 67, 69.4, -11, -9.4, ROOF3, ROOF3 + 0.7),
   s('skylight', 76, 78.4, -16.6, -15, ROOF3, ROOF3 + 0.7),
   s('vent', 70.4, 71.2, -7.8, -7, ROOF3, ROOF3 + 1.2),
+  // The small things on the three roofs (2026-12-20): a hatch on each, goosenecks and soil stacks (whitlock-roofkit).
+  s('vent', 38.2, 39.1, -17.0, -16.1, ROOF, ROOF + 0.38, 'hatch'),
+  s('vent', 47.9, 48.5, -8.4, -7.8, ROOF, ROOF + 1.06, 'gooseneck'),
+  s('vent', 59.6, 60.5, -8.9, -8.0, ROOF2, ROOF2 + 0.38, 'hatch'),
+  s('vent', 63.0, 63.4, -18.7, -18.3, ROOF2, ROOF2 + 0.81, 'stack'),
+  s('vent', 76.6, 77.5, -8.3, -7.4, ROOF3, ROOF3 + 0.38, 'hatch'),
+  s('vent', 78.2, 78.8, -18.9, -18.3, ROOF3, ROOF3 + 1.06, 'gooseneck'),
+  s('vent', 65.7, 66.1, -8.2, -7.8, ROOF3, ROOF3 + 0.81, 'stack'),
 ];
 
 /** The collision boxes (world coordinates), for movement, bullets and sight. */
 export function whitlockBoxes(): Aabb[] {
-  return WHITLOCK_SOLIDS.map((b) => ({ minX: wx(b.x0), maxX: wx(b.x1), minZ: b.z0, maxZ: b.z1, minY: b.y0, maxY: b.y1 }));
+  // The invisible walls, and the alley's two ends, go up out of his reach (2026-12-20: map-bounds.ts has the rest).
+  return WHITLOCK_SOLIDS.map((b) => ({
+    minX: wx(b.x0),
+    maxX: wx(b.x1),
+    minZ: b.z0,
+    maxZ: b.z1,
+    minY: b.y0,
+    maxY: b.y1,
+    ...(b.kind === 'edge' ? { unseen: true, sky: true } : {}),
+    ...(b.kind === 'fence' && (b.tag === 'boards' || b.tag === 'brick') ? { sky: true } : {}),
+  }));
 }
 
 // ---------------------------------------------------------------- lamps
@@ -359,7 +408,10 @@ export const WHITLOCK_SPOTS = {
   leaves: at(36.5, -5.2, PAVE),
   /** The broom in the alley's bins; the drop ladder's foot (pulled up); the cellar door, chained. */
   broom: at(32.3, -23.7),
-  ladder: { ...at(36.2, -21.75), yaw: YAW.south },
+  // The climbs (this one, the roof's, the Mercantile's): his feet 0.42 m out from the rungs, and a yaw that faces him
+  // AWAY from them, which is how he faces them: the climb clip faces the other way from his other clips (map 1's
+  // fire-ladder.ts). The user, 2026-12-20: "Pierce is climbing every ladder from the wrong side".
+  ladder: { ...at(36.2, -22.02), yaw: YAW.north },
   cellar: at(48.6, -20.35),
   /** The hiding places in the alley: behind the two dumpsters. */
   hideA: at(46.1, -23.1),
@@ -368,7 +420,7 @@ export const WHITLOCK_SPOTS = {
   windowOut: at(39.4, -20.7, HER_FLOOR),
   windowIn: at(39.4, -18.9, HER_FLOOR),
   /** The ladder from the top landing to the roof (its foot, facing the wall). */
-  roofLadder: { ...at(42.9, -20.55, HER_FLOOR), yaw: YAW.south },
+  roofLadder: { ...at(42.9, -20.56, HER_FLOOR), yaw: YAW.north },
   /** Her things. */
   rug: at(40.5, -10.5, HER_FLOOR),
   knife: at(43.2, -18.6, HER_FLOOR),
@@ -387,7 +439,7 @@ export const WHITLOCK_SPOTS = {
   crewSearch: at(39.6, -16.2, HER_FLOOR),
   /** The roofs: the drop to the Linden Arms, the ladder up the Mercantile's wall, the far stairhead's door. */
   drop: at(50.4, -13, ROOF),
-  mercLadder: { ...at(63.5, -13.2, ROOF2), yaw: YAW.east },
+  mercLadder: { ...at(63.44, -13.2, ROOF2), yaw: YAW.west },
   stairDoor: at(73.7, -8.6, ROOF3),
 } as const;
 

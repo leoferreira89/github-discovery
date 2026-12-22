@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../layout';
+import { baked, paintedAs } from '../baked-textures';
 import { canvas } from '../office-textures';
 
 /**
@@ -14,6 +15,8 @@ type Rnd = () => number;
 
 /** Draws a texture; `srgb` false for data (roughness, normals, alpha masks). */
 function draw(w: number, h: number, seed: number, fn: (g: Ctx, rnd: Rnd) => void, srgb = true, repeat = true): THREE.Texture {
+  const done = baked(`dock:${seed}`); // spec 0056 M1: drawn offline, if it was
+  if (done) return done;
   const cg = canvas(w, h);
   if (!cg) return new THREE.Texture();
   fn(cg[1], mulberry32(seed));
@@ -21,7 +24,7 @@ function draw(w: number, h: number, seed: number, fn: (g: Ctx, rnd: Rnd) => void
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.anisotropy = 4;
-  return t;
+  return paintedAs(`dock:${seed}`, t);
 }
 
 const rgba = (r: number, g: number, b: number, a = 1): string => `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`;

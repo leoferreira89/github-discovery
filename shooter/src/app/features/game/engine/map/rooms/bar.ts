@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { propLoader } from '../../prop-loader';
 import { ResourceBag } from '../kit';
 import { BarDressing } from './bar-dressing';
 import { hyProps } from './hy-props';
@@ -682,7 +681,7 @@ export interface Bar extends Room {
 /** The jukebox's model: public/models/hy/bar/prop_jukebox.glb (Draco). Keeps the boxes if it cannot load. */
 function loadJukebox(bag: ResourceBag, done: (model: THREE.Object3D) => void): void {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !('fetch' in window)) return;
-  const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('draco/'));
+  const loader = propLoader();
   loader
     .loadAsync('models/hy/bar/prop_jukebox.glb')
     .then((gltf) => {

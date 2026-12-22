@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Aabb } from './collision';
 import { CONFIG } from './config';
 import { PropKind, SIDEWALK_SLABS } from './map/layout';
+import { edgeWalls, SKY } from './map/map-bounds';
 import { Blow, CHARACTER_GROUPS, Ragdoll } from './ragdoll';
 
 /** Collision shape and mass of each loose prop (origin at its base). */
@@ -11,6 +12,42 @@ export const PROP_BODIES: Partial<Record<PropKind, { shape: 'cyl'; r: number; h:
   drum: { shape: 'cyl', r: 0.31, h: 0.92, mass: 20 },
   crate: { shape: 'box', hx: 0.4, hy: 0.4, hz: 0.4, mass: 10 },
 };
+
+/**
+ * No static box longer than this (m) on the ground plane: Rapier's character controller loses a very long one under a
+ * capsule (the ground was one 3 km slab, and a walking man sank 5 to 9 cm into it every other frame and was put back:
+ * the thugs "shaking when walking", 2026-12-20). Longer boxes are cut into pieces of at most this.
+ */
+const TILE = 50;
+/** Where the ground is (world x/z): Delancey with its rooms off the street, Dock Seven, the Whitlock's block. */
+const GROUND: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[] = [
+  { minX: -250, maxX: 450, minZ: -1000, maxZ: 100 },
+  { minX: 550, maxX: 850, minZ: -50, maxZ: 50 },
+  { minX: 1150, maxX: 1350, minZ: -100, maxZ: 100 },
+];
+
+/** `b` cut into pieces no longer than TILE along x and z (itself when it is short enough). */
+function tiles(b: Aabb): Aabb[] {
+  const nx = Math.max(1, Math.ceil((b.maxX - b.minX) / TILE - 1e-6));
+  const nz = Math.max(1, Math.ceil((b.maxZ - b.minZ) / TILE - 1e-6));
+  if (nx === 1 && nz === 1) return [b];
+  const out: Aabb[] = [];
+  const sx = (b.maxX - b.minX) / nx;
+  const sz = (b.maxZ - b.minZ) / nz;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      out.push({ ...b, minX: b.minX + i * sx, maxX: b.minX + (i + 1) * sx, minZ: b.minZ + j * sz, maxZ: b.minZ + (j + 1) * sz });
+    }
+  }
+  return out;
+}
+
+const box = (b: Aabb): RAPIER.ColliderDesc =>
+  RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2).setTranslation(
+    (b.minX + b.maxX) / 2,
+    (b.minY + b.maxY) / 2,
+    (b.minZ + b.maxZ) / 2,
+  );
 
 /** Straight down, for floorUnder; and the groups that see only the scenery (not capsules, not the limp dead). */
 let floorRay: RAPIER.Ray | null = null;
@@ -24,6 +61,9 @@ export interface CharacterMove {
   grounded: boolean;
 }
 
+/** The gap Rapier's character controller keeps between a capsule and what it touches (m). */
+const SKIN = 0.02;
+
 /** A capsule moved by Rapier's kinematic character controller. Positions are at the feet. */
 export class Character {
   private readonly controller: RAPIER.KinematicCharacterController;
@@ -36,7 +76,7 @@ export class Character {
     private readonly lift: number,
   ) {
     const P = CONFIG.physics;
-    this.controller = world.createCharacterController(0.02);
+    this.controller = world.createCharacterController(SKIN);
     this.controller.setUp({ x: 0, y: 1, z: 0 });
     this.controller.enableAutostep(P.stepHeight, 0.2, false);
     this.controller.enableSnapToGround(P.snapToGround);
@@ -51,8 +91,8 @@ export class Character {
     // downward part (gravity, every frame) is refused whole, and he stands frozen though nothing is in the way. Nothing
     // lies below the street, so a capsule under it is always sunk: lift it back out first.
     const t0 = this.collider.translation();
-    if (t0.y < this.lift - 0.001) {
-      this.body.setTranslation({ x: t0.x, y: this.lift, z: t0.z }, true);
+    if (t0.y < this.lift + SKIN * 0.5) {
+      this.body.setTranslation({ x: t0.x, y: this.lift + SKIN, z: t0.z }, true);
       this.world.propagateModifiedBodyPositionsToColliders();
     }
     const flags = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
@@ -71,7 +111,8 @@ export class Character {
     // The body (and its collider) reach this on the next world step, which runs once per frame after all moves.
     this.body.setNextKinematicTranslation({ x, y, z });
     this.out.x = x;
-    this.out.y = y - this.lift;
+    // His feet, not the capsule's foot: it rides the skin above what it stands on, and the model would too.
+    this.out.y = y - this.lift - SKIN;
     this.out.z = z;
     this.out.grounded = this.controller.computedGrounded();
     return this.out;
@@ -87,7 +128,7 @@ export class Character {
 
   /** Jumps straight to a feet position (spawn, reset). */
   teleport(x: number, y: number, z: number): void {
-    const p = { x, y: y + this.lift, z };
+    const p = { x, y: y + this.lift + SKIN, z };
     this.body.setTranslation(p, true);
     this.body.setNextKinematicTranslation(p);
     this.world.propagateModifiedBodyPositionsToColliders();
@@ -120,23 +161,33 @@ export class Physics {
     await RAPIER.init();
     const physics = new Physics(new RAPIER.World({ x: 0, y: -CONFIG.gravity, z: 0 }));
     // The sidewalks too (their top is 10 cm up): only Rapier needs them, so bullets and sight lines don't see them.
-    physics.addStatic([...boxes, ...SIDEWALK_SLABS]);
+    // And each map's edge, up out of reach (map-bounds.ts).
+    physics.addStatic([...boxes, ...SIDEWALK_SLABS, ...edgeWalls()]);
     // A zero-length step fills the query structures, so characters see the scenery before the first real step.
     physics.world.timestep = 0;
     physics.world.step();
     return physics;
   }
 
+  /** The scenery's top under (x, y, z), down to `reach` below it; null if there is none (spec 0056 L1: contact shadows). */
+  floorBelow(x: number, y: number, z: number, reach: number): number | null {
+    const ray = (floorRay ??= new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }));
+    ray.origin = { x, y, z };
+    const toi = this.world.castRay(ray, reach, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SCENERY_ONLY);
+    return toi ? y - toi.timeOfImpact : null;
+  }
+
   private addStatic(boxes: readonly Aabb[]): void {
     const w = this.world;
     const fixed = w.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    // The ground: wide enough for the rooms built far off the street (the hotel's third floor is at z = -540).
-    w.createCollider(RAPIER.ColliderDesc.cuboid(1500, 0.5, 1500).setTranslation(0, -0.5, 0).setFriction(0.9), fixed);
+    // The ground, in tiles where the maps are (the street and its rooms, far off it down to z -860; the dock; the
+    // Whitlock), and under all of it a net a metre down that nothing should ever reach.
+    for (const g of GROUND) for (const t of tiles({ ...g, minY: -1, maxY: 0 })) w.createCollider(box(t).setFriction(0.9), fixed);
+    w.createCollider(RAPIER.ColliderDesc.cuboid(1500, 0.5, 1500).setTranslation(0, -1.5, 0).setFriction(0.9), fixed);
     for (const b of boxes) {
-      const desc = RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2)
-        .setTranslation((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2)
-        .setFriction(0.7);
-      w.createCollider(desc, fixed);
+      // A map's edge (sky): as tall as the sky for the capsules; bullets and sight still see it at its own height.
+      const top = b.sky ? Math.max(b.maxY, SKY) : b.maxY;
+      for (const t of tiles({ ...b, maxY: top })) w.createCollider(box(t).setFriction(0.7), fixed);
     }
   }
 
@@ -146,10 +197,12 @@ export class Physics {
    */
   addBarrier(b: Aabb): { set(on: boolean): void } {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    // Shut, it goes up out of reach as the map's edges do: no crate and double jump over a gate shut behind him.
+    const top = Math.max(b.maxY, SKY);
     const collider = this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (b.maxY - b.minY) / 2, (b.maxZ - b.minZ) / 2).setTranslation(
+      RAPIER.ColliderDesc.cuboid((b.maxX - b.minX) / 2, (top - b.minY) / 2, (b.maxZ - b.minZ) / 2).setTranslation(
         (b.minX + b.maxX) / 2,
-        (b.minY + b.maxY) / 2,
+        (b.minY + top) / 2,
         (b.minZ + b.maxZ) / 2,
       ),
       body,
@@ -189,14 +242,14 @@ export class Physics {
   addCharacter(radius: number, height: number, x: number, y: number, z: number): Character {
     const half = Math.max(0.05, height / 2 - radius);
     const lift = half + radius;
-    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + lift, z));
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y + lift + SKIN, z));
     const collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(half, radius).setCollisionGroups(CHARACTER_GROUPS), body);
     return new Character(this.world, body, collider, lift);
   }
 
   /** A dead man's skinned model goes limp where he stands (ragdoll.ts); null if its skeleton isn't a Mixamo one. */
-  ragdoll(model: THREE.Object3D, velocity: { x: number; z: number }, blow?: Blow): Ragdoll | null {
-    const doll = Ragdoll.create(this.world, model, velocity, blow);
+  ragdoll(model: THREE.Object3D, velocity: { x: number; z: number }, blow?: Blow, toned = true): Ragdoll | null {
+    const doll = Ragdoll.create(this.world, model, velocity, blow, toned);
     if (doll) this.ragdolls.push(doll);
     return doll;
   }

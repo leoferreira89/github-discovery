@@ -46,7 +46,7 @@ export class RoomPeople {
 
   constructor(
     private readonly scene: THREE.Scene,
-    peds: Pedestrians,
+    peds: Pick<Pedestrians, 'figure'>,
     people: readonly RoomPerson[],
     private readonly sound?: (cue: BarCue, x: number, z: number) => void,
   ) {

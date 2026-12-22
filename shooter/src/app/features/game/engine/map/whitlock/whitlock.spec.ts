@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import { mergeStatic } from '../static-batch';
 import { buildWhitlock, type Whitlock } from './whitlock';
+import { ZONE_IDS } from './whitlock-kit';
 import { HER_FLOOR, LANDINGS, ROOF, ROOF2, ROOF3, WHITLOCK_LAMPS, WHITLOCK_SPOTS, WHITLOCK_ZONES, wx, YAW } from './whitlock-layout';
 
 /** Builds the Whitlock's scene graph (no renderer: the canvases come back empty here). */
-function build(): { bag: ResourceBag; map: Whitlock } {
+function build(kit: false | 'boxes' = false): { bag: ResourceBag; map: Whitlock } {
   const bag = new ResourceBag();
-  const map = buildWhitlock(bag, { envMap: null, chainLink: new THREE.Texture(), wetMat: new THREE.MeshStandardMaterial(), shadowMinRadius: 1.5 });
+  const map = buildWhitlock(bag, { envMap: null, chainLink: new THREE.Texture(), wetMat: new THREE.MeshStandardMaterial(), shadowMinRadius: 1.5, kit });
   return { bag, map };
 }
 
@@ -30,7 +31,7 @@ function shown(o: THREE.Object3D): boolean {
 }
 
 /** What the camera's frustum lets through of what is shown: draw calls and triangles (the main pass, no shadows). */
-function drawn(map: Whitlock, cam: THREE.PerspectiveCamera): { calls: number; tris: number } {
+function drawn(map: Whitlock, cam: THREE.PerspectiveCamera, kit = true): { calls: number; tris: number } {
   map.group.updateMatrixWorld(true);
   const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   const sphere = new THREE.Sphere();
@@ -40,6 +41,21 @@ function drawn(map: Whitlock, cam: THREE.PerspectiveCamera): { calls: number; tr
     if (!isDraw(o) || !shown(o)) return;
     const m = o as THREE.Mesh;
     const g = m.geometry;
+    const bm = m as unknown as THREE.BatchedMesh;
+    if (bm.isBatchedMesh) {
+      // A batch (the city's streets, 2026-12-21): one draw, and the triangles of its instances in view, as the
+      // renderer culls them (its geometry is only the room reserved for them all).
+      calls++;
+      const mtx = new THREE.Matrix4();
+      for (let i = 0; i < bm.instanceCount; i++) {
+        if (!bm.getVisibleAt(i)) continue;
+        const gi = bm.getGeometryIdAt(i);
+        bm.getBoundingSphereAt(gi, sphere);
+        if (!frustum.intersectsSphere(sphere.applyMatrix4(bm.getMatrixAt(i, mtx)).applyMatrix4(o.matrixWorld))) continue;
+        tris += bm.getGeometryRangeAt(gi).count / 3;
+      }
+      return;
+    }
     if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) {
       const im = m as unknown as THREE.InstancedMesh;
       if (!im.boundingSphere) im.computeBoundingSphere();
@@ -53,6 +69,9 @@ function drawn(map: Whitlock, cam: THREE.PerspectiveCamera): { calls: number; tr
     const n = (g.index ? g.index.count : g.getAttribute('position').count) / 3;
     tris += (m as unknown as THREE.InstancedMesh).isInstancedMesh ? n * (m as unknown as THREE.InstancedMesh).count : n;
   });
+  // The facade kit is baked into the zones' batches once it loads (no draws of its own): its triangles, every piece
+  // of every zone that is shown (as if all of it were in view).
+  if (kit) for (const id of ZONE_IDS) if ((map.group.getObjectByName(`whitlock-${id}`) as THREE.Object3D).visible) tris += map.kitTris(id);
   return { calls, tris };
 }
 
@@ -64,6 +83,11 @@ const VIEWS: { name: string; at: { x: number; y: number; z: number }; yaw: numbe
   { name: 'avenue, at the cordon, north', at: { x: wx(40), y: 0, z: 2.5 }, yaw: YAW.north },
   { name: 'avenue, east end, west along the map', at: { x: wx(84), y: 0.12, z: -5 }, yaw: YAW.west },
   { name: 'avenue, far pavement, the north row', at: { x: wx(56), y: 0.12, z: 5 }, yaw: YAW.north - 0.5 },
+  // Down the cross streets from the avenue's ends (2026-12-21: the city's streets, its traffic and blocks, run on there).
+  { name: 'avenue west end, north up the cross street', at: { x: wx(0.2), y: 0.06, z: -2.5 }, yaw: YAW.north + 0.3 },
+  { name: 'avenue west end, south down the cross street', at: { x: wx(0.2), y: 0.06, z: 2.5 }, yaw: YAW.south - 0.3 },
+  { name: 'avenue east end, north up the cross street', at: { x: wx(87.8), y: 0.06, z: -2.5 }, yaw: YAW.north - 0.3 },
+  { name: 'avenue east end, south down the cross street', at: { x: wx(87.8), y: 0.06, z: 2.5 }, yaw: YAW.south + 0.3 },
   { name: 'alley start (the mouth), north', at: zone('alley').start, yaw: YAW.north },
   { name: 'alley, east along it', at: { x: wx(26), y: 0, z: -22.5 }, yaw: YAW.east },
   { name: 'alley, west along it', at: { x: wx(62), y: 0, z: -22.5 }, yaw: YAW.west },
@@ -123,14 +147,20 @@ describe('The Whitlock scenery (map 3)', () => {
   // As built (main pass, frustum only): the avenue 67 calls / 43k triangles looking along it; the alley 50 / 22k; the
   // first landing 57 / 37k; the top landing 73 / 63k (her rooms and the avenue through them); inside her rooms 62-86 /
   // 48-64k; the roofs 49-101 / 44-62k (the most: the Mercantile's, looking back along the whole map).
-  it('holds every view to 70k triangles and about 110 draw calls', () => {
+  // The facade kit (2026-12-20, spec 0055 "As built: the fronts") traded triangles for relief, consciously: about 40k
+  // more in a view of the avenue (cornices, sills, lintels, columns, awnings, street furniture), baked into the batches
+  // there were, so not one draw more. The limit went from 70k to 150k (the rooms and the window life grew too: her
+  // rooms 83k, then 92k, before the kit, which adds about 48k there); the draws' stays.
+  it('holds every view to 160k triangles and about 110 draw calls', () => {
+    // Draws with the kit's pieces in (as boxes: the same materials in the same zones); triangles with its real ones.
+    const boxed = build('boxes').map;
     const { map } = build();
     for (const v of VIEWS) {
       const cam = cameraAt(v.at, v.yaw, v.back);
       map.update(0, cam);
-      const d = drawn(map, cam);
-      expect(d.tris, v.name).toBeLessThan(70_000);
-      expect(d.calls, v.name).toBeLessThanOrEqual(110);
+      boxed.update(0, cam);
+      expect(drawn(map, cam).tris, v.name).toBeLessThan(160_000); // 150k -> 160k (2026-12-21): the city stays up from the landings too, ~6k, no draws
+      expect(drawn(boxed, cam, false).calls, v.name).toBeLessThanOrEqual(110);
     }
   });
 
@@ -213,6 +243,49 @@ describe('The Whitlock scenery (map 3)', () => {
       expect(hit.point.y).toBeCloseTo(y, 1);
     }
   });
+
+  // The user's rule: no cracks. From the pavements and the road, at his eye and over his shoulder, nothing along either
+  // row may be seen through: a ray at a front stops at its face or in a recess (a door's, a shop's, under 1.6 m deep),
+  // never deep in the block or out the other side. The alley's mouth (x 26..30) is the one way through.
+  it('lets nothing be seen through the fronts from the street (no cracks, no see-through gaps)', () => {
+    // The kit's pieces (bulkheads, doors' leaves) as boxes of their size: the GLB does not load here.
+    const { map } = build('boxes');
+    map.group.updateMatrixWorld(true);
+    const rc = new THREE.Raycaster();
+    const north = (x: number): number => (x >= 26 && x < 30 ? 0 : x < 26 ? 13 : x < 50 ? 14.9 : x < 50.5 ? 14 : x < 64 ? 13.2 : x < 80 ? 16.4 : 11);
+    const south = (x: number): number => (x < 22 ? 13 : x < 44 ? 11 : x < 66 ? 14 : 12);
+    const holes: string[] = [];
+    for (const side of [-1, 1] as const) {
+      for (const cx of [6, 24, 42, 60, 78]) {
+        for (const [cy, cz] of [
+          [1.7, side * -4.6],
+          [3.0, side * 1],
+        ] as const) {
+          const cam = cameraAt({ x: wx(cx), y: cy - 2.4, z: cz }, side < 0 ? YAW.north : YAW.south, 0);
+          map.update(0, cam);
+          const meshes: THREE.Object3D[] = [];
+          map.group.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh || !shown(m)) return;
+            const mat = m.material as THREE.Material;
+            if (mat.transparent && mat.blending === THREE.AdditiveBlending) return;
+            meshes.push(m);
+          });
+          const o = new THREE.Vector3(wx(cx), cy, cz);
+          for (let tx = Math.max(-0.9, cx - 16); tx <= Math.min(88.9, cx + 16); tx += 0.5) {
+            const top = (side < 0 ? north : south)(tx);
+            for (let ty = 0.5; ty < top - 0.4; ty += 1.5) {
+              rc.set(o, new THREE.Vector3(wx(tx), ty, side * 6.05).sub(o).normalize());
+              const hit = rc.intersectObjects(meshes, false)[0];
+              if (!hit || Math.abs(hit.point.z) > 7.6) holes.push(`${side < 0 ? 'N' : 'S'} from ${cx}: x ${tx} y ${ty} (${hit ? `${hit.object.name} z ${hit.point.z.toFixed(1)}` : 'sky'})`);
+            }
+          }
+        }
+      }
+    }
+    const where = [...new Set(holes.map((h) => h.replace(/ from \d+/, '').replace(/ y [\d.]+ .*$/, '')))];
+    expect(where, holes.slice(0, 12).join('; ')).toEqual([]);
+  }, 180_000);
 
   it('allocates nothing per frame in update()', () => {
     const { map } = build();

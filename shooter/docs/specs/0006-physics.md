@@ -29,3 +29,34 @@ Real physics for movement and loose objects, so characters slide along cover and
 - [x] Tests: wall stop and grounding, pushing a prop, a bullet knocking a can over, no static boxes for loose props.
 - [x] In game: Thomas stopped at a barricade and pushed a crate about 0.8 m; no console errors.
 - [x] `pnpm test`, `pnpm lint`, `pnpm build` pass. The physics chunk is 4.3 MB (1.2 MB gzipped), loaded after the game starts.
+
+## As built (2026-12-20)
+
+From the user's notes of 2026-12-20.
+
+- **Thugs shaking as they walk.** The ground was one 3 km Rapier slab. The character controller lost it under a capsule on
+  alternate frames, worst far from the origin (the dock is at x 600). A walking man sank 5–9 cm and was lifted back
+  out, every other frame. The ground is now 50 m tiles where the maps are, with a safety slab a metre under them. No
+  static box is longer than 50 m (longer ones are cut). A sunk capsule is lifted to the controller's skin (2 cm), not
+  flush. Measured on the dock: the head's frame-to-frame jumps over 3 cm went from 67 in 4 s to 0
+  (`physics.spec.ts`, "keeps a walking thug level").
+- **Map edges.** Boxes marked `sky` (Delancey's invisible end walls, the dock's wall, edges, fences, sheds and boat,
+  the Whitlock's edges and alley ends) are 60 m tall for the capsules only. Bullets and sight still see them at their
+  own height. Shut gate barriers are 60 m tall too. `map/map-bounds.ts` puts four 60 m walls round the dock and the
+  Whitlock block. In game, a sprint and double jump off the quay-side truck reaches 5.5 m and still stops at the edge.
+- **Blood.** Boxes marked `unseen` (the invisible walls) tag their raycast proxies. `wallToBleedOn` (effects.ts) keeps
+  splats off those and off the lamps' glass hit boxes. The drops still fall to the floor.
+- **The dead falling** (ragdoll.ts). There is no death clip before the ragdoll and no second physics step. The real
+  causes were a fully limp body and a big shove: the kill impulse was 110 N·s, about 1.5 m/s over the whole man and
+  55 N·s into one limb. Now:
+  - the kill impulses are 45 / 40 / 140 / 70 (bullet, head, shotgun, punch);
+  - each hinge (knees, hips, back, neck) has a motor that holds the pose he died in, gives way toward a crumple and
+    fades out over 0.7–0.85 s;
+  - a share of his weight is held up at the chest and hips, fading over 1 s.
+
+  He goes down at the knees, sits, then folds over. On the dock, a real thug's head went from 1.53 m to the ground
+  in about 0.85 s, and the slump went on to 2 s (it took 0.45 s before). A body taken up again to drag has no tone.
+- **Dragging** (thomas-model.ts, player.ts). He faces the collar and backs away with it in the crouch walk (its
+  `_back` clip). His back bows to the body, and a two-bone solve puts each hand on its side of the collar, elbows out
+  and down. The fingers stay closed. It blends in and out over 0.3 s.
+- **Feet on the ground.** `Character` reports and takes feet positions net of the 2 cm skin (move, teleport, spawn). Thomas and every guard now stand at y 0.000, not 0.020: toe bones at 0.011–0.012 on the street and the dock. The NPCs don't use a capsule and were already on the ground.

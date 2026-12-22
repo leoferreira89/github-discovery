@@ -307,7 +307,7 @@ export class Enemy {
     this.ragdoll = null;
     const figure = this.model.figure;
     if (!figure || !this.model.goLimp) return false;
-    const doll = physics.ragdoll(figure, { x: 0, z: 0 });
+    const doll = physics.ragdoll(figure, { x: 0, z: 0 }, undefined, false); // a dead weight: no strength left in him
     if (!doll) return false;
     this.model.goLimp();
     this.ragdoll = doll;

@@ -6,6 +6,10 @@ export interface Aabb {
   maxZ: number;
   minY: number;
   maxY: number;
+  /** An invisible wall: nothing is drawn there, so no blood or mark sticks to it (2026-12-20). */
+  unseen?: boolean;
+  /** A map's edge: for Thomas's capsule it goes up 60 m, so no prop and no double jump gets him over it (2026-12-20). */
+  sky?: boolean;
 }
 
 export interface Vec2 {

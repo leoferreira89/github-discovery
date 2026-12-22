@@ -82,6 +82,11 @@ export interface GuardSpec {
    * another man would go after him, the chapter is told he was seen (spotted) and he keeps his post.
    */
   noAlert?: boolean;
+  /**
+   * His own model by name (thug-model.ts, ThugLibrary.named: the police's patrolman), not one of the Eye's men picked
+   * for his kind. A man in one keeps his hands empty (no fists up, no gun: a policeman's stays in its holster).
+   */
+  model?: string;
 }
 
 /** A man whose gun was shot away: how fast he runs (m/s), and when he is gone (m from Thomas, or s: cornered men too). */
@@ -308,6 +313,13 @@ const TORCH_CROUCH = 0.85;
 const STREET_DARK = 0.6;
 /** With only his head showing over cover, a gunman's shot is this much less likely to land. */
 const HEAD_ONLY_AIM = 0.45;
+
+/** What a round that hits Thomas takes off him at `dist` metres: all of `damage` close in, less from far off (CONFIG.enemies.hurt). */
+export function hurtAt(damage: number, dist: number): number {
+  const H = CONFIG.enemies.hurt;
+  const k = THREE.MathUtils.clamp((dist - H.near) / (H.far - H.near), 0, 1);
+  return Math.round(damage * (1 - (1 - H.farShare) * k));
+}
 /**
  * A shot heard but not seen (spec 0045) tells a man only roughly where it was: he is out by up to `base` metres plus
  * `perMetre` for each metre away, never more than `max`. One shot turns his head for `look` seconds; another within
@@ -382,7 +394,8 @@ export class GuardSystem {
 
   spawn(spec: GuardSpec): Guard {
     const h = this.host;
-    const enemy = new Enemy(spec.kind, h.scene, spec.x, spec.z, h.thugs.pick(spec.kind, () => (spec.voice * 0.37) % 1));
+    const own = spec.model ? h.thugs.named(spec.model) : undefined;
+    const enemy = new Enemy(spec.kind, h.scene, spec.x, spec.z, own ?? h.thugs.pick(spec.kind, () => (spec.voice * 0.37) % 1));
     enemy.keepBody = true;
     enemy.facing = spec.facing;
     const physics = h.physics();
@@ -619,7 +632,7 @@ export class GuardSystem {
       if (e.stagger > 0) this.reel(g, dt);
       else this.think(g, dt);
       // The gun comes out only when he's threatened, or hunting (spec 0024).
-      e.model.setArmed?.(!e.disarmed && (g.role === 'ambush' || g.state === 'alert' || g.state === 'search' || g.state === 'warn' || g.state === 'leave'));
+      e.model.setArmed?.(!e.disarmed && !g.spec.model && (g.role === 'ambush' || g.state === 'alert' || g.state === 'search' || g.state === 'warn' || g.state === 'leave'));
       // Gun up and on him while he has him in sight (or had, a moment ago): he keeps the aim as he moves.
       e.model.setAiming?.(!e.disarmed && g.state === 'alert' && g.unseen < 1.2);
       const moved = Math.hypot(e.position.x - before.x, e.position.z - before.z);
@@ -1166,7 +1179,7 @@ export class GuardSystem {
       if (sees && dist < 1.6 && g.fireCooldown <= 0 && Math.abs(p.position.y - e.position.y) < 1.5) {
         g.fireCooldown = 1.2;
         e.attack();
-        this.host.damagePlayer(12);
+        this.host.damagePlayer(CONFIG.enemies.hurt.knife);
       }
       return;
     }
@@ -1200,11 +1213,13 @@ export class GuardSystem {
       g.fireCooldown = 1.1 + Math.random() * 0.7;
     }
     e.attack();
-    // Aim settles over the first moments of a fight; moving, diving and crouching all make him harder to hit.
-    let chance = 0.5 - dist * 0.012;
-    if (p.moving) chance -= 0.15;
-    if (p.diving !== null) chance -= 0.35;
-    if (p.crouching) chance -= 0.1;
+    // Aim settles over the first moments of a fight; walking, diving and crouching make him harder to hit (a sprint in the
+    // open hardly does: careful is safer, 2026-12-20).
+    const A = CONFIG.enemies.aim;
+    let chance = A.base - dist * A.perMetre;
+    if (p.moving) chance -= p.running ? A.sprinting : A.walking;
+    if (p.diving !== null) chance -= A.diving;
+    if (p.crouching) chance -= A.crouched;
     if (!this.lit()) chance *= 0.55; // shooting at a shape in the dark
     if (g.stateTime < 1.5) chance *= 0.5;
     if (tommy) chance *= 0.7;
@@ -1215,7 +1230,7 @@ export class GuardSystem {
     const to = g.headOnly ? tmpB.copy(this.headAt) : p.chest(tmpB);
     if (!hit) to.add(new THREE.Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.3) * 1.4, (Math.random() - 0.5) * 2.2));
     this.host.shoot(g, from, to, hit);
-    if (hit) this.host.damagePlayer(tommy ? 6 : 9);
+    if (hit) this.host.damagePlayer(hurtAt(tommy ? CONFIG.enemies.hurt.tommy : CONFIG.enemies.hurt.pistol, dist));
   }
 
   /**

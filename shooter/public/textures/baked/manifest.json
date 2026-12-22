@@ -1,0 +1,250 @@
+{
+ "road:map": {
+  "file": "road_map.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "road:rough": {
+  "file": "road_rough.ktx2",
+  "srgb": false,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "road:normal": {
+  "file": "road_normal.ktx2",
+  "srgb": false,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:darkBrick:873": {
+  "file": "front_darkBrick_873.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:darkBrick:873:lit": {
+  "file": "front_darkBrick_873_lit.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:redBrick:776": {
+  "file": "front_redBrick_776.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:redBrick:776:lit": {
+  "file": "front_redBrick_776_lit.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:stone:485": {
+  "file": "front_stone_485.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:stone:485:lit": {
+  "file": "front_stone_485_lit.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:brownBrick:970": {
+  "file": "front_brownBrick_970.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "front:brownBrick:970:lit": {
+  "file": "front_brownBrick_970_lit.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 8,
+  "mips": true
+ },
+ "dock:72": {
+  "file": "dock_72.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:73": {
+  "file": "dock_73.ktx2",
+  "srgb": false,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:81": {
+  "file": "dock_81.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:101": {
+  "file": "dock_101.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:151": {
+  "file": "dock_151.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:161": {
+  "file": "dock_161.ktx2",
+  "srgb": true,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "dock:171": {
+  "file": "dock_171.ktx2",
+  "srgb": true,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:far": {
+  "file": "wl_far.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:farLit": {
+  "file": "wl_farLit.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:301": {
+  "file": "wl_301.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:311": {
+  "file": "wl_311.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:brickN": {
+  "file": "wl_brickN.ktx2",
+  "srgb": false,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:stoneN": {
+  "file": "wl_stoneN.ktx2",
+  "srgb": false,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:431": {
+  "file": "wl_431.ktx2",
+  "srgb": true,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:321": {
+  "file": "wl_321.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:331": {
+  "file": "wl_331.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:341": {
+  "file": "wl_341.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:361": {
+  "file": "wl_361.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:371": {
+  "file": "wl_371.ktx2",
+  "srgb": true,
+  "wrapS": 1000,
+  "wrapT": 1000,
+  "anisotropy": 4,
+  "mips": true
+ },
+ "wl:391": {
+  "file": "wl_391.ktx2",
+  "srgb": true,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 4,
+  "mips": true
+ }
+}

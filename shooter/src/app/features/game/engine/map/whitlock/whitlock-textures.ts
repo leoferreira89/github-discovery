@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../layout';
+import { baked, paintedAs } from '../baked-textures';
 import { canvas } from '../office-textures';
 
 /**
@@ -14,6 +15,8 @@ type Ctx = CanvasRenderingContext2D;
 type Rnd = () => number;
 
 function draw(w: number, h: number, seed: number, fn: (g: Ctx, rnd: Rnd) => void, srgb = true, repeat = true, flipY = true): THREE.Texture {
+  const done = baked(`wl:${seed}`); // spec 0056 M1: drawn offline, if it was
+  if (done) return done;
   const cg = canvas(w, h);
   if (!cg) return new THREE.Texture();
   fn(cg[1], mulberry32(seed));
@@ -22,7 +25,7 @@ function draw(w: number, h: number, seed: number, fn: (g: Ctx, rnd: Rnd) => void
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.anisotropy = 4;
   t.flipY = flipY;
-  return t;
+  return paintedAs(`wl:${seed}`, t);
 }
 
 const rgba = (r: number, g: number, b: number, a = 1): string => `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`;
@@ -912,9 +915,169 @@ export function barsTexture(): THREE.Texture {
   );
 }
 
+// ---------------------------------------------------------------- relief (normal maps)
+
+/** A tangent-space normal map from a height field drawn on a canvas (white high), wrapping at the edges. */
+function normalsFrom(key: string, size: number, strength: number, paint: (g: Ctx) => void): THREE.Texture {
+  const done = baked(`wl:${key}`);
+  if (done) return done;
+  const hg = canvas(size, size);
+  const ng = canvas(size, size);
+  if (!hg || !ng) return new THREE.Texture();
+  paint(hg[1]);
+  const src = hg[1].getImageData(0, 0, size, size).data;
+  const out = ng[1].createImageData(size, size);
+  const h = (x: number, y: number): number => src[((((y + size) % size) * size + ((x + size) % size)) * 4)] / 255;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Canvas rows run down, the texture's v up (flipY): a rise down the rows is a fall in v.
+      const nx = (h(x - 1, y) - h(x + 1, y)) * strength;
+      const ny = (h(x, y + 1) - h(x, y - 1)) * strength;
+      const l = Math.hypot(nx, ny, 1);
+      const o = (y * size + x) * 4;
+      out.data[o] = (nx / l) * 127.5 + 127.5;
+      out.data[o + 1] = (ny / l) * 127.5 + 127.5;
+      out.data[o + 2] = (1 / l) * 127.5 + 127.5;
+      out.data[o + 3] = 255;
+    }
+  }
+  ng[1].putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(ng[0]);
+  t.colorSpace = THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return paintedAs(`wl:${key}`, t);
+}
+
+/** The brick's relief: each brick proud of its raked joint, its face a little uneven (the same courses as brickTexture). */
+export function brickNormalTexture(): THREE.Texture {
+  return normalsFrom('brickN', 512, 2.4, (g) => {
+    const rnd = mulberry32(302);
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 512, 512);
+    const bw = 28;
+    const bh = 9.6;
+    for (let row = 0; row * bh < 512; row++) {
+      const off = row % 2 ? bw / 2 : 0;
+      for (let x = -off; x < 512; x += bw) {
+        const v = 190 + rnd() * 50;
+        g.fillStyle = rgba(v * 0.8, v * 0.8, v * 0.8);
+        g.fillRect(x + 1.2, row * bh + 1.2, bw - 2.2, bh - 2);
+        g.fillStyle = rgba(v, v, v);
+        g.fillRect(x + 2, row * bh + 1.8, bw - 3.6, bh - 3.2);
+        // Chipped arrises here and there.
+        if (rnd() < 0.2) {
+          g.fillStyle = rgba(v * 0.6, v * 0.6, v * 0.6);
+          g.fillRect(x + 1.2 + rnd() * (bw - 6), row * bh + 1.2, 3 + rnd() * 3, 1.5);
+        }
+      }
+    }
+    speckle(g, rnd, 512, 512, 4000, 0.12);
+  });
+}
+
+/** The ashlar's relief: the V-cut joints round each block (the same blocks as stoneTexture), a tooled face. */
+export function stoneNormalTexture(): THREE.Texture {
+  return normalsFrom('stoneN', 512, 1.8, (g) => {
+    const rnd = mulberry32(311);
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 512, 512);
+    const bh = 51.2;
+    for (let row = 0; row * bh < 512; row++) {
+      let x = row % 2 ? -77 : 0;
+      while (x < 512) {
+        const w = 120 + rnd() * 50;
+        rnd();
+        // The V: three steps up from the joint to the face.
+        for (const [d, v] of [
+          [2, 90],
+          [4, 170],
+          [6, 225],
+        ] as const) {
+          g.fillStyle = rgba(v, v, v);
+          g.fillRect(x + d, row * bh + d, w - 2 * d, bh - 2 * d);
+        }
+        x += w;
+      }
+    }
+    speckle(g, mulberry32(312), 512, 512, 9000, 0.1);
+  });
+}
+
+// ---------------------------------------------------------------- gold leaf
+
+/** Gold leaf on the shops' glass (512 × 128 each, transparent between the letters). */
+export const LETTERS_SIZE = 1024;
+export const LETTERS = {
+  pharmacy: [0, 0, 512, 128],
+  tailor: [512, 0, 512, 128],
+  bakery: [0, 128, 512, 128],
+  florist: [512, 128, 512, 128],
+  diner: [0, 256, 512, 128],
+  barber: [512, 256, 512, 128],
+  mercantile: [0, 384, 512, 128],
+  hardware: [512, 384, 512, 128],
+  whitlock: [0, 512, 512, 128],
+  lindenArms: [512, 512, 512, 128],
+} as const satisfies Record<string, Rect>;
+export type LetterKey = keyof typeof LETTERS;
+
+/** The sheet of gold leaf: shaded gold letters with their black outline (as a sign-writer gilds glass), clear round them. */
+export function lettersTexture(): THREE.Texture {
+  return draw(
+    LETTERS_SIZE,
+    LETTERS_SIZE,
+    431,
+    (g) => {
+      g.clearRect(0, 0, LETTERS_SIZE, LETTERS_SIZE);
+      const lines: Record<LetterKey, [string, string]> = {
+        pharmacy: ['PRESCRIPTIONS', 'SODA  ·  CANDY  ·  CIGARS'],
+        tailor: ['FINE TAILORING', 'CLEANING  ·  PRESSING'],
+        bakery: ['FRESH BREAD', 'CAKES  ·  PIES  ·  ROLLS'],
+        florist: ['CUT FLOWERS', 'WREATHS  ·  WEDDINGS'],
+        diner: ['OPEN ALL NIGHT', 'BREAKFAST AT ANY HOUR'],
+        barber: ['HAIRCUTS  ·  SHAVES', 'EST. 1911'],
+        mercantile: ['DRY GOODS', 'NOTIONS  ·  LINENS'],
+        hardware: ['HARDWARE', 'PAINTS  ·  TOOLS  ·  KEYS'],
+        whitlock: ['THE WHITLOCK', 'APARTMENTS'],
+        lindenArms: ['LINDEN ARMS', 'ROOMS BY THE WEEK'],
+      };
+      for (const [k, [a, b]] of Object.entries(lines) as [LetterKey, [string, string]][]) {
+        const [x, y, w] = LETTERS[k];
+        const cx = x + w / 2;
+        const gold = g.createLinearGradient(0, y + 10, 0, y + 80);
+        gold.addColorStop(0, '#fff2b8');
+        gold.addColorStop(0.45, '#e0b050');
+        gold.addColorStop(0.55, '#a87020');
+        gold.addColorStop(1, '#f0d078');
+        g.lineJoin = 'round';
+        for (const [s, cy, size] of [
+          [a, y + 50, 62],
+          [b, y + 103, 30],
+        ] as const) {
+          g.font = `bold ${size}px ${SERIF}`;
+          const m = g.measureText(s).width;
+          if (m > w - 40) g.font = `bold ${(size * (w - 40)) / m}px ${SERIF}`;
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.strokeStyle = 'rgba(16,10,4,0.95)';
+          g.lineWidth = size > 40 ? 7 : 4;
+          g.strokeText(s, cx, cy);
+          g.fillStyle = gold;
+          g.fillText(s, cx, cy);
+        }
+      }
+    },
+    true,
+    false,
+  );
+}
+
 /** Far fronts (the cross streets' ends, the blocks beyond): brick, a grid of windows, some lit; with its emissive map. */
 export function farFrontTextures(): { map: THREE.Texture; emissive: THREE.Texture } {
   const S = 512;
+  const [doneMap, doneLit] = [baked('wl:far'), baked('wl:farLit')];
+  if (doneMap && doneLit) return { map: doneMap, emissive: doneLit };
   const cg = canvas(S, S);
   const eg = canvas(S, S);
   if (!cg || !eg) return { map: new THREE.Texture(), emissive: new THREE.Texture() };
@@ -957,5 +1120,5 @@ export function farFrontTextures(): { map: THREE.Texture; emissive: THREE.Textur
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 4;
   }
-  return { map, emissive };
+  return { map: paintedAs('wl:far', map), emissive: paintedAs('wl:farLit', emissive) };
 }

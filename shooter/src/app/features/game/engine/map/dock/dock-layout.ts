@@ -87,7 +87,7 @@ export const DOCK_GATES: readonly DockGate[] = [
 /**
  * What a solid is, for the builder to dress: the collision box is the same either way.
  * - wall: the north perimeter wall (brick, wire on top); quay: the low edge of the quay (bollards, a chain);
- * - fence: chain-link; hut: the watchman's hut; truck: a parked lorry; car: the black sedan;
+ * - fence: chain-link; hut: the watchman's hut; truck: a parked lorry (tag: which model); car: the black sedan;
  * - containers: a block filled with stacked shipping containers; crates: a stack of wooden crates;
  * - craneLeg: a gantry crane's leg; tower: the searchlight's mast; shed: a warehouse wall (corrugated iron);
  * - rack: warehouse shelving; pallets: a loaded pallet stack; forklift; drums; bollard: pier fittings;
@@ -140,7 +140,8 @@ export const DOCK_SOLIDS: readonly DockSolid[] = [
   s('fence', -1.2, -0.8, -H, H, 3, 'outerGate'),
 
   // ------------------------------------------------ 1 · the gate road (0..30)
-  s('truck', 10, 19, -9.6, -6.9, 3.4, 'trailer'),
+  // The lorries (2026-12-20: Hunyuan models, models/hy/dock): each box as big as its truck, where the old one stood.
+  s('truck', 11, 18, -9.45, -7.05, 3.3, 'stake'),
   s('pallets', 11.5, 13.5, 5.2, 7.2, 1.5),
   s('drums', 19.5, 21.3, 2.4, 4.2, 1.0),
   s('crates', 21.5, 23.3, -3.4, -1.6, 1.2),
@@ -150,10 +151,10 @@ export const DOCK_SOLIDS: readonly DockSolid[] = [
   s('fence', 29.8, 30.2, 2.2, H, 3),
 
   // ------------------------------------------------ 2 · the car park (30..65)
-  s('truck', 35, 43.5, 4.2, 7, 3.4),
+  s('truck', 35.75, 42.75, 4.4, 6.8, 3.3, 'tilt'),
   s('car', 41.8, 46.4, -7.6, -5.6, 1.5, 'blackCar'),
   s('bench', 47.6, 49.6, -10.8, -10.2, 0.9, 'gunBench'),
-  s('truck', 50, 58.5, -3.4, -0.6, 3.4),
+  s('truck', 50.75, 57.75, -3.2, -0.8, 3.3, 'stake'),
   s('crates', 55.5, 57.5, 7.4, 9.4, 1.4),
   s('drums', 60.5, 62.3, -9.8, -8, 1.0),
 
@@ -236,8 +237,13 @@ export function dockBoxes(): Aabb[] {
     maxZ: b.z1,
     minY: 0,
     maxY: b.h,
+    // The water's invisible walls; and every edge of the strip (the wall, the shut gate behind him, the zones' fences,
+    // the warehouse, the boat) goes up out of reach for his capsule (2026-12-20: "jump above the invisible wall").
+    ...(b.kind === 'edge' ? { unseen: true } : {}),
+    ...(SKY_KINDS.has(b.kind) ? { sky: true } : {}),
   }));
 }
+const SKY_KINDS = new Set<DockSolidKind>(['edge', 'wall', 'fence', 'shed', 'hull']);
 
 // ---------------------------------------------------------------- lamps
 

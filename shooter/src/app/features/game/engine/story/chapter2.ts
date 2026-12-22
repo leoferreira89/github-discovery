@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Aabb } from '../collision';
 import { type Enemy, hasLineOfSight } from '../enemy';
 import type { CaseNote, ClueView } from '../game-events';
 import type { Highlightable } from '../interact-highlight';
@@ -24,7 +25,7 @@ const VO = 'audio/vo/';
  * the gate road and its watchman, the car park and the black car, the container lanes, the crane apron under its
  * searchlight, Warehouse Seven and the crate that isn't with the others, and the pier, where the Marigold has steam
  * up. He hears Hart through her side, and loses him: the dawn tone sounds, every man walks home, the boat goes, and
- * the Enforcer lets him go.
+ * the Enforcer lets him go (or, if Thomas put the dock's men down, calls to him from her rail as she leaves).
  *
  * Stealth first (the user's plan, 2026-12-19): the Eye's men here see him and draw, with no warning, so the dark, the
  * rocks and their backs are the way through. Each time he is seen one more crate goes aboard; so does one every
@@ -62,7 +63,7 @@ const WINCH_HEARD = 18;
 const LOCKED = {
   key: { prompt: 'TRY THE GATE', note: 'CHAINED AND PADLOCKED. SOMEBODY IN THE YARD HAS THE KEY' },
   winch: { prompt: 'TRY THE DOOR', note: 'WOUND SHUT. NO HANDLE THIS SIDE: IT WINDS FROM THE QUAY' },
-  crate: { prompt: 'TRY THE DOOR', note: 'LOCKED. THE KEY WENT WITH SOMETHING THAT IS NOT ON THE BOARD' },
+  crate: { prompt: 'TRY THE DOOR', note: 'LOCKED. NO KEY THIS SIDE: FORCE THE CRATE THAT IS NOT WITH THE TWELVE' },
 } as const;
 const GUARD_VOICE = 1.2;
 const GUARD_VOICE_RANGE = 30;
@@ -72,14 +73,25 @@ const clearFrom = new THREE.Vector3();
 const clearTo = new THREE.Vector3();
 const beamFrom = new THREE.Vector3();
 const beamTo = new THREE.Vector3();
+/** Where a door's box is while the door is open: nowhere (no width, far off), so nothing meets it. */
+const AWAY: Aabb = { minX: -1e5, maxX: -1e5, minY: -1e5, maxY: -1e5, minZ: -1e5, maxZ: -1e5 };
 
 /** Hart, through the Marigold's side (tools/audio/gen_hart.py). */
 const HART = {
   hatch1: { text: 'Tom? ...Tom, is that you?', vo: 'audio/vo/hart/dock_is_that_you.ogg' },
   hatch2: { text: "That's what the other one said.", vo: 'audio/vo/hart/dock_the_other_one.ogg' },
 } as const;
-/** The Enforcer's one line (STORYLINE: he talks, he doesn't fight yet). */
+/**
+ * The Enforcer's one line (STORYLINE: he talks, he doesn't fight yet): on the pier when the dock let Thomas through,
+ * or from the Marigold's rail as she goes when Thomas has put the dock's men down (the user, 2026-12-20: "after
+ * killing all the crew this thug just tells me to go home"). Then nobody walks out: he is aboard, and leaving.
+ */
 const ENFORCER = { text: "Go home, Pierce. It's late.", vo: 'audio/vo/enforcer/go_home_pierce.ogg' } as const;
+const ENFORCER_RAIL = { text: 'You cost me a crew tonight, Pierce. Go home, while you still have one.', vo: 'audio/vo/enforcer/cost_me_a_crew.ogg' } as const;
+/** At least this share of the men who came out down (dead or taken down), and the ending is the bloody one. */
+const CREW_DOWN = 0.5;
+/** How near the locked pier door he must come for Thomas to say what it wants. */
+const DOOR_NOTICE = 2.4;
 
 const CLUES: Record<string, ClueView> = {
   dockLog: {
@@ -185,6 +197,8 @@ export class Chapter2 implements Chapter {
   private objective = '';
   private time = 0;
   private kills = 0;
+  /** The Eye's men who have come out (the Enforcer aside): what the ending weighs the kills against. */
+  private met = 0;
   private takedowns = 0;
   private spotted = 0;
   private sinceSpotted = 99;
@@ -199,6 +213,8 @@ export class Chapter2 implements Chapter {
   private keyDropped = false;
   private readonly barriers: { set(on: boolean): void }[] = [];
   private readonly barrierOn: boolean[] = [];
+  /** Each door gate's box in the world's (sight, hearing, the men's shots), while it is shut. */
+  private readonly doorBoxes: (Aabb | undefined)[] = [];
   /** The ring of keys hanging at his right hip (a child of his hips bone: it sways with him, his rig untouched). */
   private keyOnBelt: THREE.Object3D | null = null;
   /** Each gate: how far shut it is (0..1). */
@@ -279,6 +295,8 @@ export class Chapter2 implements Chapter {
       this.notes = [...saved.notes];
       for (const id of saved.found) this.found.add(id);
       for (const id of saved.seen) this.seen.add(id);
+      // The men of the zones behind him all came out before (the ending weighs his kills against them).
+      this.met = DOCK_MEN.slice(0, Math.max(start.zone, 0)).reduce((n, men) => n + men.length, 0);
     } else if (from === 'trunk') {
       this.armed = false;
     }
@@ -291,7 +309,7 @@ export class Chapter2 implements Chapter {
     this.buildInteractables();
     this.rockPiles();
     void host.carModels.then((scene) => this.parkCar(scene));
-    host.sounds.preload([...SFX.gunshot, ...SFX.tommy, ...SFX.punch.slice(0, 2), ...SFX.thud.slice(0, 2), SFX.door[0], ...STREET.foghorn, HART.hatch1.vo, HART.hatch2.vo, ENFORCER.vo]);
+    host.sounds.preload([...SFX.gunshot, ...SFX.tommy, ...SFX.punch.slice(0, 2), ...SFX.thud.slice(0, 2), SFX.door[0], ...STREET.foghorn, HART.hatch1.vo, HART.hatch2.vo, ENFORCER.vo, ENFORCER_RAIL.vo]);
     host.emit({ type: 'case-notes', notes: [...this.notes] });
     this.updateCrates();
     if (!this.armed) host.disarm(true);
@@ -363,6 +381,19 @@ export class Chapter2 implements Chapter {
       this.seen.add('gate');
       this.thought('dockGate');
     }
+    // At the pier door before the thirteenth crate: he says what it wants (it said nothing before, 2026-12-20).
+    const pierDoor = DOCK_GATES[4];
+    if (this.zone === 4 && this.locked(4) && !this.seen.has('dockDoorLocked') && Math.hypot(p.x - pierDoor.x, p.z - (pierDoor.z0 + pierDoor.z1) / 2) < DOOR_NOTICE && this.guards.awareness() !== 'combat') {
+      this.doorLocked();
+    }
+  }
+
+  /** The pier door, locked: the note, and once his thought about where its key went. */
+  private doorLocked(): void {
+    this.host.emit({ type: 'note', text: LOCKED.crate.note });
+    if (this.seen.has('dockDoorLocked')) return;
+    this.seen.add('dockDoorLocked');
+    this.thought('dockDoorLocked');
   }
 
   /** Is gate `i` still locked (he hasn't what opens it)? */
@@ -409,8 +440,22 @@ export class Chapter2 implements Chapter {
     if (this.zone + 1 < DOCK_ZONES.length && !this.spawned.has(this.zone + 1) && x > (z.x0 + z.x1) / 2) this.spawnZone(this.zone + 1);
   }
 
-  /** A gate more than half shut is a wall for every capsule (the Eye's men walked through the leaves before). */
+  /**
+   * A gate more than half shut is a wall for every capsule (the Eye's men walked through the leaves before). A shut
+   * door (the warehouse's two, steel) is also a wall for eyes, ears and guns (the user, 2026-12-20: the pier's men shot
+   * him through it): a box of the world's while it is shut, out of the way while it is open. The bullets' own wall is
+   * the dock's (dock.ts slides one with the leaf).
+   */
   private updateBarriers(): void {
+    DOCK_GATES.forEach((g, i) => {
+      const on = this.gate[i].shut > 0.5;
+      if (g.kind === 'door' && !this.doorBoxes[i]) {
+        this.doorBoxes[i] = { ...AWAY };
+        (this.host.boxes as Aabb[]).push(this.doorBoxes[i]);
+      }
+      const box = this.doorBoxes[i];
+      if (box && (box.maxY > 0) !== on) Object.assign(box, on ? { minX: g.x - 0.3, maxX: g.x + 0.3, minY: 0, maxY: 8, minZ: g.z0 - 0.1, maxZ: g.z1 + 0.1 } : AWAY);
+    });
     const physics = this.host.physics();
     if (!physics) return;
     DOCK_GATES.forEach((g, i) => {
@@ -438,6 +483,7 @@ export class Chapter2 implements Chapter {
         ...(n ? { kind: 'grunt' as const, gun: undefined } : { gun: k >= 3 ? ('tommy' as const) : ('pistol' as const) }),
       });
       const m = this.guards.spawn(spec);
+      this.met++;
       this.zoneOf.set(m, k);
       this.guards.alert(m, false, this.host.player.position);
     }
@@ -493,6 +539,7 @@ export class Chapter2 implements Chapter {
       const far = near && beat && beat.length === 2 && Math.abs(beat[1].x - near.x) > Math.abs(beat[0].x - near.x);
       const s = far && beat ? { ...spec, x: beat[1].x, z: beat[1].z, facing: spec.facing + Math.PI, patrol: [beat[1], beat[0]] } : spec;
       this.zoneOf.set(this.guards.spawn(s), k);
+      this.met++;
     }
   }
 
@@ -671,6 +718,8 @@ export class Chapter2 implements Chapter {
   dispose(): void {
     this.disposed = true;
     for (const b of this.barriers) b.set(false);
+    const boxes = this.host.boxes as Aabb[];
+    for (const b of this.doorBoxes) if (b && boxes.includes(b)) boxes.splice(boxes.indexOf(b), 1);
     this.cues = [];
     this.guards.dispose();
     if (this.car) this.host.scene.remove(this.car);
@@ -757,7 +806,7 @@ export class Chapter2 implements Chapter {
       if (!g.lock) return;
       const say = LOCKED[g.lock];
       const unlockable = () => g.lock === 'key' && this.seen.has('key');
-      add(`dockLock${i}`, { x: g.x - 1, z: (g.z0 + g.z1) / 2 }, 1.9, () => (this.zone === i && this.locked(i) ? (unlockable() ? 'UNLOCK THE GATE' : say.prompt) : null), () => {
+      add(`dockLock${i}`, { x: g.x - 1, z: (g.z0 + g.z1) / 2 }, 2.3, () => (this.zone === i && this.locked(i) ? (unlockable() ? 'UNLOCK THE GATE' : say.prompt) : null), () => {
         const mid = (g.z0 + g.z1) / 2;
         if (unlockable()) {
           // The padlock, the chain run out through the mesh: then the gate is his to slide (updateZones opens it).
@@ -770,7 +819,8 @@ export class Chapter2 implements Chapter {
           return;
         }
         this.host.sounds.playAt(pick(SFX.hitMetal), g.x, mid, 0.45, 20);
-        this.host.emit({ type: 'note', text: say.note });
+        if (g.lock === 'crate') this.doorLocked();
+        else this.host.emit({ type: 'note', text: say.note });
       });
     });
     add('dockChalkboard', S.chalkboard, 1.9, () => (this.found.has('dockChalkboard') ? 'READ THE TALLY AGAIN' : 'READ THE TALLY BOARD'), () => this.look('dockChalkboard'));
@@ -1013,13 +1063,33 @@ export class Chapter2 implements Chapter {
     this.toned = true;
     h.sounds.dawnTone();
     this.setObjective(OBJECTIVES.home);
-    // Every man puts down what he is holding and walks home: back through the warehouse, and gone.
+    // The ending goes by what he did (2026-12-20): with the dock's men down, nobody walks out to send him home.
+    const bloody = this.kills >= Math.max(1, this.met) * CREW_DOWN;
+    const p = h.player.position;
+    const near = this.guards.guards.some((g) => g.alive && g.spec.role === 'room' && Math.hypot(g.enemy.position.x - p.x, g.enemy.position.z - p.z) < 40);
+    // Every man left puts down what he is holding and walks home: back through the warehouse, and gone.
     this.guards.withdraw('room', dx(181.5), 4.5);
-    this.later(3.5, () => this.thought('dockTone'));
+    this.later(3.5, () => this.thought(near ? 'dockTone' : 'dockToneQuiet'));
     this.later(7, () => {
       this.sailing = true;
       h.sounds.playAt(STREET.foghorn[0], DOCK_SPOTS.boat.x, DOCK_SPOTS.boat.z, 0.8, 200, 0, 'amb');
     });
+    if (bloody) {
+      // He is aboard her, with Jack: his voice from her rail as she pulls off, and the rain.
+      this.later(11.5, () => {
+        const at = { x: DOCK_SPOTS.boat.x + this.sailed, z: DOCK_SPOTS.boat.z };
+        this.say('A VOICE FROM THE MARIGOLD', ENFORCER_RAIL.text, ENFORCER_RAIL.vo, 1.4, 0, 'enforcer', at, 70);
+      });
+      this.later(18, () => {
+        this.raining = true;
+        this.thought('dockRain');
+      });
+      this.later(25, () => {
+        this.ended = true;
+        h.fade('', 3.5, () => this.finish());
+      });
+      return;
+    }
     this.later(12.5, () => {
       this.raining = true;
       this.thought('dockRain');
@@ -1093,15 +1163,18 @@ export class Chapter2 implements Chapter {
     const p = this.host.player.position;
     const k = this.keyIt;
     if (k && Math.hypot(k.x - p.x, k.z - p.z) < k.radius && k.prompt()) return k;
+    let best: Interactable | null = null;
+    let bestD = Infinity;
+    // A body to search, or what is nearer (a man down by the pier door left its lock no prompt, 2026-12-20).
     for (const g of this.guards.guards) {
       if (g.enemy.alive || !g.loot?.length) continue;
       const e = g.enemy.position;
-      if (Math.hypot(e.x - p.x, e.z - p.z) < 1.9) {
-        return { id: 'body', x: e.x, z: e.z, radius: 1.9, prompt: () => 'SEARCH THE BODY', use: () => this.searchBody(g) };
+      const d = Math.hypot(e.x - p.x, e.z - p.z);
+      if (d < 1.9 && d < bestD) {
+        best = { id: 'body', x: e.x, z: e.z, radius: 1.9, prompt: () => 'SEARCH THE BODY', use: () => this.searchBody(g) };
+        bestD = d;
       }
     }
-    let best: Interactable | null = null;
-    let bestD = Infinity;
     for (const it of this.interactables) {
       const d = Math.hypot(it.x - p.x, it.z - p.z);
       if (d < it.radius && d < bestD && it.prompt()) {

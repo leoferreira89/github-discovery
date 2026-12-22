@@ -534,7 +534,8 @@ export function fenceBox(f: FenceDef): Aabb {
   return { minX: f.x0, maxX: f.x1, minZ: f.z - 0.1, maxZ: f.z + 0.1, minY: 0, maxY: FENCE_HEIGHT };
 }
 
-const wall = (minX: number, maxX: number, minZ: number, maxZ: number): Aabb => ({ minX, maxX, minZ, maxZ, minY: 0, maxY: 8 });
+/** An invisible wall at the street's edge (8 m for bullets and sight; 60 m for Thomas's capsule). */
+const wall = (minX: number, maxX: number, minZ: number, maxZ: number): Aabb => ({ minX, maxX, minZ, maxZ, minY: 0, maxY: 8, unseen: true, sky: true });
 
 /**
  * The river road's own lamps and clutter (2026-12-19; the user: "the end of the map is incomplete, very raw"): the back

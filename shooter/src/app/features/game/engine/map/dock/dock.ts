@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BEAM_GLSL, BEAM_UNIFORMS } from '../beam-mist';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { isHighlightTagged } from '../../interact-highlight';
 import type { ResourceBag } from '../kit';
 import { bakeMerged, mergeStatic } from '../static-batch';
@@ -8,6 +10,7 @@ import { DockCull } from './dock-cull';
 import { DockKit } from './dock-kit';
 import { DOCK_GATES, DOCK_LAMPS, DOCK_ZONES, DOCK_SOLIDS, dx, SEARCHLIGHT, searchlightAt, type DockLamp, type DockSolid } from './dock-layout';
 import { buildShell, roofY } from './dock-shell';
+import { loadTrucks, truckSlot, type TruckSlot } from './dock-trucks';
 import {
   bench,
   C,
@@ -19,7 +22,6 @@ import {
   frostCrate,
   gantry,
   hut,
-  lorry,
   mast,
   net,
   palletStack,
@@ -34,7 +36,7 @@ import {
  * the water. Everything is procedural: shared materials and unit geometries (coloured per vertex), plain unnamed meshes
  * for the static batcher, and in `keep` all that moves, glows additively or is looked up.
  *
- * Real lights: one non-shadow PointLight per lamp, and the searchlight's. Per frame: the searchlight, the water's
+ * Real lights: one non-shadow PointLight per lamp, and the searchlight's spot (its shadow drawn only near it) and bounce. Per frame: the searchlight, the water's
  * ripples, the mist, the funnel's smoke, one lamp's flicker, the crane's beacon and hook, three gulls; no allocations.
  * The scenery is batched in 20 m slabs along the strip, and a slab wholly past the fog is hidden (dock-cull.ts).
  */
@@ -52,8 +54,11 @@ export interface Dock {
   group: THREE.Group;
   lamps: DockLampBuilt[];
   ground: THREE.Mesh[];
+  /** The open water's meshes (for the lamps' streaks on it, spec 0056 W1). */
+  water: THREE.Mesh[];
   keep: THREE.Object3D[];
-  searchlight: { x: number; z: number; on: boolean; light: THREE.PointLight };
+  /** Where its pool is, whether it is lit; its bounce light (pooled), and its spot (the one light here with a shadow). */
+  searchlight: { x: number; z: number; on: boolean; light: THREE.PointLight; spot: THREE.SpotLight };
   setGate(i: number, shut: number): void;
   setBoat(sailed: number): void;
   setDawn(k: number): void;
@@ -69,6 +74,17 @@ const INDUSTRIAL = 0xe2ecd0;
 const FLICKER = 2;
 /** Materials the mist banks share, round robin. */
 const MIST_MATS = 3;
+/** The searchlight: its spot (candela), the bounce off its pool, how near the eye must be for its shadow to be drawn. */
+const SL_SPOT = 520;
+const SL_BOUNCE = 6;
+const SL_SHADOW_NEAR = 60;
+/** The layer of the searchlight's shadow stand-ins (only its shadow camera draws it). */
+export const SL_CASTERS = 7;
+/** The props under the searchlight's sweep that its shadow stands in for, and how far inside them the stand-in is. */
+const SL_CASTER_KINDS = new Set<DockSolid['kind']>(['crates', 'pallets', 'drums', 'containers', 'tyres', 'spool', 'forklift']);
+const SL_INSET = 0.06;
+/** The lorries' cabs, in the layout's order: the gate road's and the car park's first to the east, the last west. */
+const TRUCK_CAB_EAST = [true, true, false];
 const EDGES = DOCK_ZONES.slice(1).map((z) => z.x0);
 
 export function buildDock(
@@ -82,10 +98,28 @@ export function buildDock(
   const shell = buildShell(kit, group, opts.wetMat);
   keep.push(...shell.ground, ...shell.water, shell.puddles, shell.shore, ...shell.gates.map((g) => g.leaf));
 
+  // The warehouse's two doors are steel (the user, 2026-12-20: the dock's men shot him through the shut one): for
+  // bullets, the camera and the blood, an invisible box slides with each leaf, and one fills the wall over the door. The
+  // chain-link leaves let shots and eyes through, as chain-link does. (Sight and hearing: the chapter's boxes.)
+  const proxyMat = bag.track(new THREE.MeshBasicMaterial());
+  const proxy = (x: number, y: number, z: number, sx: number, sy: number, sz: number): THREE.Mesh => {
+    const m = new THREE.Mesh(kit.unit, proxyMat);
+    m.visible = false; // raycasts still hit invisible meshes
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    m.updateMatrixWorld();
+    group.add(m);
+    return m;
+  };
+  const doorProxies = DOCK_GATES.map((g, i) => (g.kind === 'door' ? proxy(shell.gates[i].leaf.position.x, g.height / 2, shell.gates[i].shut, 0.3, g.height, g.z1 - g.z0 + 0.2) : null));
+  const lintels = DOCK_GATES.filter((g) => g.kind === 'door').map((g) => proxy(g.x + 0.3, (g.height + 8) / 2, (g.z0 + g.z1) / 2, 0.6, 8 - g.height, g.z1 - g.z0));
+  const ground = [...shell.ground, ...doorProxies.filter((p): p is THREE.Mesh => !!p), ...lintels];
+  keep.push(...ground);
+
   // ---------------------------------------------------------------- the solids, dressed
   const legs: ReturnType<typeof foot>[] = [];
   let mastHead: THREE.Group | null = null;
-  let lorries = 0;
+  const trucks: TruckSlot[] = [];
   for (const s of DOCK_SOLIDS) {
     const f = foot(s);
     switch (s.kind) {
@@ -105,8 +139,7 @@ export function buildDock(
         drumCluster(kit, group, f);
         break;
       case 'truck':
-        if (s.tag === 'trailer') lorry(kit, group, f, { cabEast: true, bed: 'trailer', colour: 0x2b2f30 });
-        else lorry(kit, group, f, lorries++ % 2 === 0 ? { cabEast: true, bed: 'tilt', colour: 0x26302a } : { cabEast: false, bed: 'stake', colour: 0x3a2523 });
+        trucks.push(truckSlot(kit, group, s.tag === 'tilt' ? 'tilt' : 'stake', f, TRUCK_CAB_EAST[trucks.length] ?? true, proxyMat));
         break;
       case 'forklift':
         forklift(kit, group, f);
@@ -137,6 +170,7 @@ export function buildDock(
         break;
     }
   }
+  keep.push(...trucks.map((t) => t.group));
   dressDock(kit, group);
   const crane = legs.length ? gantry(kit, group, legs) : null;
   if (crane) keep.push(crane.beacon, crane.hook);
@@ -189,12 +223,14 @@ export function buildDock(
   beam.frustumCulled = false;
   beam.renderOrder = 2;
   group.add(beam);
-  // Its pool: a wide soft disc and a brighter core, baked into one mesh (one draw; additive, so their order is no matter).
+  // Its pool: a wide soft disc and a fainter core, baked into one mesh (one draw; additive, so their order is no matter).
+  // The spot does the lighting now: the discs are the glow of the wet ground and the low mist, faint enough that a
+  // crate's shadow reads through them.
   const R = SEARCHLIGHT.radius;
   const discs = (
     [
-      [0xdfe9ff, 1.1, 2.7, 0],
-      [0xeef4ff, 0.9, 1.7, 0.004],
+      [0xdfe9ff, 0.45, 2.7, 0],
+      [0xeef4ff, 0.12, 1.7, 0.004],
     ] as const
   ).map(([colour, k, size, y]) => {
     const disc = new THREE.Mesh(kit.geo('disc', colour, k), poolMat);
@@ -206,11 +242,32 @@ export function buildDock(
   });
   const slPool = new THREE.Mesh(bag.track(bakeMerged(discs) ?? new THREE.BufferGeometry()), poolMat);
   group.add(slPool);
-  const slLight = new THREE.PointLight(0xdfe9ff, 90, 10, 1.6);
+  // What the pool throws back up: a dim point light low over it (the light pool stands it in, as the lamps).
+  const slLight = new THREE.PointLight(0xdfe9ff, SL_BOUNCE, 9, 1.6);
   slLight.castShadow = false;
   group.add(slLight);
-  const searchlight = { x: SEARCHLIGHT.centre.x, z: SEARCHLIGHT.centre.z, on: true, light: slLight };
-  keep.push(beam, slPool, ...(mastHead ? [mastHead] : []));
+  // The searchlight itself (2026-12-20, the user: "not casting any shadows when passing by props"): a spot from the
+  // mast's head on the pool, its shadow a 512² map in a frustum just round the pool. It is always in the scene, so no
+  // shader ever changes for it, and its cut-off leaves every pixel off the dock out of it. Its map is drawn only while
+  // it is on and the eye is within SL_SHADOW_NEAR of the pool (past that the fog has it all), once a frame as it sweeps.
+  const slSpot = new THREE.SpotLight(0xdfe9ff, SL_SPOT, 45, 0.3, 0.4, 1.2);
+  slSpot.position.set(SEARCHLIGHT.head.x, SEARCHLIGHT.head.y - 0.4, SEARCHLIGHT.head.z + 0.5);
+  slSpot.castShadow = true;
+  slSpot.shadow.mapSize.set(512, 512);
+  slSpot.shadow.bias = -0.0006;
+  slSpot.shadow.normalBias = 0.03;
+  slSpot.shadow.camera.near = 8;
+  slSpot.shadow.autoUpdate = false;
+  slSpot.name = 'dock-searchlight';
+  // What it throws a shadow of: the apron's props are in batches that cast none (the moon's map stays cheap), so its
+  // shadow camera alone sees stand-ins, one merged mesh of their solids a little inside them, on a layer of their own
+  // (no camera, ray or other light's map has it). Men, the crane and the mast cast as they always do.
+  slSpot.shadow.camera.layers.enable(SL_CASTERS);
+  const casters = searchlightCasters(bag);
+  if (casters) group.add(casters);
+  group.add(slSpot, slSpot.target);
+  const searchlight = { x: SEARCHLIGHT.centre.x, z: SEARCHLIGHT.centre.z, on: true, light: slLight, spot: slSpot };
+  keep.push(beam, slPool, ...(mastHead ? [mastHead] : []), ...(casters ? [casters] : []));
 
   // ---------------------------------------------------------------- mist
   const mistMat = bag.track(new THREE.SpriteMaterial({ map: kit.t.mist, color: 0x6f7c8c, transparent: true, opacity: 0.2, depthWrite: false }));
@@ -293,19 +350,23 @@ export function buildDock(
     if (searchlight.on !== shown) {
       shown = searchlight.on;
       beam.visible = slPool.visible = shown;
-      slLight.intensity = shown ? 90 : 0;
+      slLight.intensity = shown ? SL_BOUNCE : 0;
+      slSpot.intensity = shown ? SL_SPOT : 0;
     }
     if (shown) {
-      slLight.position.set(pool.x, 3.5, pool.z);
+      slLight.position.set(pool.x, 1.6, pool.z);
       slPool.position.set(pool.x, 0.03, pool.z);
       mastHead?.lookAt(pool.x, 0, pool.z);
       beam.lookAt(pool.x, 0, pool.z);
       const L = Math.hypot(pool.x - SEARCHLIGHT.head.x, SEARCHLIGHT.head.y, pool.z - SEARCHLIGHT.head.z);
       beam.scale.set(R, R, L);
+      // The spot's cone a little wider than the pool, so its soft edge falls where the pool's glow fades.
+      slSpot.target.position.set(pool.x, 0, pool.z);
+      slSpot.target.updateMatrixWorld();
+      slSpot.angle = Math.atan((R * 1.3) / L);
+      if (camera && Math.hypot(camera.position.x - pool.x, camera.position.z - pool.z) < SL_SHADOW_NEAR) slSpot.shadow.needsUpdate = true;
     }
-    // The water's ripples.
-    kit.t.water.offset.x = time * 0.011;
-    kit.t.water.offset.y = time * 0.006;
+    // (The water's ripples flow in its own shader now: wetness.ts, spec 0056 W2.)
     // Each lamp's halo as bright as its light (out when it is shot, dim when it flickers).
     if (haloMat.opacity > 0) {
       let dirty = false;
@@ -399,12 +460,18 @@ export function buildDock(
     if (!g) return;
     const s = Math.max(0, Math.min(1, shut));
     g.leaf.position.z = g.open + (g.shut - g.open) * s;
+    const p = doorProxies[i];
+    if (p) {
+      p.position.z = g.leaf.position.z;
+      p.updateMatrixWorld();
+    }
   };
   // As they stand when the chapter opens: every gate ahead open.
   for (let i = 0; i < DOCK_GATES.length; i++) setGate(i, 0);
 
   const setBoat = (sailed: number): void => {
     boat.group.position.x = sailed;
+    shell.foam.hullX.value = sailed; // her waterline's foam goes with her
     const moored = sailed <= 0;
     boat.lines.visible = moored;
     boat.gangway.visible = moored;
@@ -428,8 +495,9 @@ export function buildDock(
   }
   // The street's batching leaves the slabs be: they are batched already, and hide as a whole.
   keep.push(...cull.groups);
+  void loadTrucks(kit, trucks);
 
-  return { group, lamps, ground: shell.ground, keep, searchlight, setGate, setBoat, setDawn, setFog, update };
+  return { group, lamps, ground, water: shell.water, keep, searchlight, setGate, setBoat, setDawn, setFog, update };
 }
 
 // ---------------------------------------------------------------- lamps
@@ -549,19 +617,26 @@ function fishBoxes(kit: DockKit, group: THREE.Object3D, f: ReturnType<typeof foo
   net(kit, group, f.cx, f.h - 0.32, f.cz, f.l * 0.7, 0.3, f.w * 0.7);
 }
 
-/** The searchlight's beam: additive, soft at its rim (view-facing), brighter near the lamp, fading in the fog. */
+/**
+ * The searchlight's beam: additive, soft at its rim (view-facing), brighter near the lamp, fading in the fog; mist
+ * drifting through it, landing softly on the apron, a touch brighter the thicker the harbour fog (spec 0056 A2).
+ */
 function beamMaterial(): THREE.ShaderMaterial {
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(0xcfdcff) }, uOpacity: { value: 0.11 } }]);
+  Object.assign(uniforms, BEAM_UNIFORMS); // shared (the clock and the Low switch), not copied
   return new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(0xcfdcff) }, uOpacity: { value: 0.11 } }]),
+    uniforms,
     vertexShader: /* glsl */ `
       varying float vV;
       varying float vRim;
+      varying vec3 vBeamWorld;
       #include <fog_pars_vertex>
       void main() {
         vV = uv.y;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         vec3 n = normalize(normalMatrix * normal);
         vRim = abs(dot(n, normalize(-mvPosition.xyz)));
+        vBeamWorld = (modelMatrix * vec4(position, 1.0)).xyz;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
@@ -570,16 +645,19 @@ function beamMaterial(): THREE.ShaderMaterial {
       uniform float uOpacity;
       varying float vV;
       varying float vRim;
+      varying vec3 vBeamWorld;
       #include <fog_pars_fragment>
+      ${BEAM_GLSL}
       void main() {
         float a = uOpacity * vRim * vRim * mix(1.0, 0.4, vV);
+        a *= beamMistAt(vBeamWorld) * beamLand(vBeamWorld.y, 0.0, 1.6);
         #ifdef USE_FOG
           #ifdef FOG_EXP2
             float f = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
           #else
             float f = smoothstep(fogNear, fogFar, vFogDepth);
           #endif
-          a *= 1.0 - f * 0.85;
+          a *= (1.0 - f * 0.85) * (1.0 + 0.35 * fogHeight);
         #endif
         gl_FragColor = vec4(uColor * a, 1.0);
       }`,
@@ -602,4 +680,39 @@ function gullGeometry(): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   g.computeVertexNormals();
   return g;
+}
+
+/**
+ * The searchlight's shadow stand-ins: each prop's solid under the sweep (with its pool's radius round it), a box, or an
+ * upright cylinder for the drums and the tyres, SL_INSET inside it; merged, on SL_CASTERS only. Null if there are none.
+ */
+function searchlightCasters(bag: ResourceBag): THREE.Mesh | null {
+  const S = SEARCHLIGHT;
+  const reach = S.radius * 1.3;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const b of DOCK_SOLIDS) {
+    if (!SL_CASTER_KINDS.has(b.kind)) continue;
+    const x0 = dx(b.x0), x1 = dx(b.x1);
+    if (x1 < S.centre.x - S.sweepX - reach || x0 > S.centre.x + S.sweepX + reach) continue;
+    if (b.z1 < S.centre.z - S.sweepZ - reach || b.z0 > S.centre.z + S.sweepZ + reach) continue;
+    const w = x1 - x0 - 2 * SL_INSET, d = b.z1 - b.z0 - 2 * SL_INSET, h = b.h - SL_INSET;
+    const round = b.kind === 'drums' || b.kind === 'tyres' || b.kind === 'spool';
+    const g = round ? new THREE.CylinderGeometry(Math.min(w, d) / 2, Math.min(w, d) / 2, h, 10) : new THREE.BoxGeometry(w, h, d);
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    g.translate((x0 + x1) / 2, h / 2, (b.z0 + b.z1) / 2);
+    parts.push(g.toNonIndexed());
+    g.dispose();
+  }
+  if (!parts.length) return null;
+  const merged = bag.track(mergeGeometries(parts) ?? new THREE.BufferGeometry());
+  for (const p of parts) p.dispose();
+  const mesh = new THREE.Mesh(merged, bag.track(new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })));
+  mesh.name = 'dock-searchlight-casters';
+  mesh.layers.set(SL_CASTERS);
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  return mesh;
 }

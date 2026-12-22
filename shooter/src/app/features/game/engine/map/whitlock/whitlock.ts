@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { applyInteriors } from '../interiors';
 import type { ResourceBag } from '../kit';
 import { bakeMerged, mergeStatic } from '../static-batch';
+import { markSurface } from '../wetness';
 import { buildBack } from './whitlock-back';
-import { P, WKit, ZONE_IDS, type ZoneId } from './whitlock-kit';
+import { buildDiner, type Diner, dinerSight } from './whitlock-diner';
+import { bakeKit, boxSource, loadKit, P, WKit, ZONE_IDS, type ZoneId } from './whitlock-kit';
 import { HER_FLOOR, WHITLOCK_LAMPS, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, WX, type WhitlockLamp } from './whitlock-layout';
 import { buildRooms } from './whitlock-rooms';
 import { buildRoofs } from './whitlock-roofs';
+import { loadRoofKit, roofBoxes } from './whitlock-roofkit';
+import { buildSkyline } from './whitlock-skyline';
+import { assignWindowLife } from './whitlock-windows';
 import { buildStreet } from './whitlock-street';
+import { boxCars } from './whitlock-cars';
 
 /**
  * Map 3, the Whitlock (Linden Avenue): the scenery over the layout's solids. The street and its two rows of fronts, the
@@ -42,12 +48,24 @@ export interface Whitlock {
   setRug(moved: boolean): void;
   setBoard(up: boolean): void;
   setWindow(open: boolean): void;
+  /**
+   * The patrol car and its lamp there or gone (the user, 2026-12-21: off the roofs, "make the policeman disappear and
+   * the police car also"). Whatever makes up the car goes in street.beacon.parts: shown or hidden as a whole.
+   */
+  setPolice(on: boolean): void;
+  /** What makes up the patrol car (so the chapter can wait until it is out of his sight before it goes). */
+  readonly policeCar: readonly THREE.Object3D[];
+  /** The Linden Diner (whitlock-diner.ts): its room drawn near it, its door that swings for him. */
+  diner: Diner;
   /** In the slot under the loose board: hidden until the board is up; the chapter hides it when it is taken. */
   notebook: THREE.Object3D;
   /** In the alley's bins; the chapter hides it when it is taken. */
   broom: THREE.Object3D;
   /** The patrol car's lamp (its glow pulses: no light), and with a camera, hides what cannot be seen from it. */
   update(dt: number, camera?: THREE.Camera | null): void;
+  /** The facade kit (whitlock-kit.ts): in when this resolves; the triangles it adds to a zone (for the budget). */
+  kitReady: Promise<void>;
+  kitTris(id: ZoneId): number;
 }
 
 /** Warm incandescent (the avenue's lamps are filament, not sodium, in 1946); the reading lamp warmer still. */
@@ -59,7 +77,7 @@ const LADDER_UP = 3.0;
 /** How far the bedroom window's lower sash rises when it is open. */
 const SASH_RISE = 0.72;
 
-export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | null; chainLink: THREE.Texture; wetMat: THREE.Material; shadowMinRadius?: number }): Whitlock {
+export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | null; chainLink: THREE.Texture; wetMat: THREE.Material; shadowMinRadius?: number; kit?: boolean | 'boxes' }): Whitlock {
   const group = new THREE.Group();
   group.name = 'whitlock';
   const w = new WKit(bag, opts.envMap, opts.chainLink, opts.wetMat);
@@ -68,7 +86,11 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   const street = buildStreet(w);
   const back = buildBack(w);
   const rooms = buildRooms(w);
-  buildRoofs(w);
+  const roofKit = buildRoofs(w);
+  const diner = buildDiner(w);
+  group.add(diner.group);
+  // The city round about is whitlock-skyline.ts's now (the far zone's old masses go).
+  w.zones.far.clear();
 
   // ---------------------------------------------------------------- lamps
   const glass = {
@@ -87,6 +109,7 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
 
   // ---------------------------------------------------------------- windows: one draw each for the facades and hers
   group.add(w.windows, w.herWindows);
+  assignWindowLife(w.windows);
   applyInteriors(w.windows, bag);
   applyInteriors(w.herWindows, bag);
   w.herWindows.name = 'whitlock-her-windows';
@@ -109,7 +132,17 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     mergeStatic(w.zones[id], { keep: keepSet, shadowMinRadius: opts.shadowMinRadius ?? 0, bag });
     mergeGlow(w, w.zones[id], keepSet);
   }
-  const keep = [...w.keep, ...ZONE_IDS.map((id) => w.zones[id]), w.windows, w.herWindows];
+  // The facade kit's pieces go into those batches when it has loaded (tests build without it, or with boxes for it).
+  if (opts.kit === 'boxes') bakeKit(w, boxSource());
+  // The roof kit's (whitlock-roofkit.ts) the same way.
+  if (opts.kit === 'boxes') roofKit.bake(roofBoxes());
+  // Linden Avenue's cars (whitlock-cars.ts) the same way: one mesh of a zone's parked cars, the patrol car its own; both LODs.
+  if (opts.kit === 'boxes') for (const lod of ['far', 'near'] as const) street.cars.bake(boxCars(), lod);
+  const kitReady = opts.kit === false || opts.kit === 'boxes' ? Promise.resolve() : Promise.all([loadKit(w), loadRoofKit(roofKit), street.cars.load()]).then(() => undefined);
+  // Its streets' traffic wears the painted cars' low models in the game (tests build without them).
+  const skyline = buildSkyline(bag, { models: opts.kit !== false && opts.kit !== 'boxes' });
+  group.add(skyline.group);
+  const keep = [...w.keep, ...ZONE_IDS.map((id) => w.zones[id]), w.windows, w.herWindows, skyline.group];
 
   // ---------------------------------------------------------------- the moving parts
   const ladderX = WHITLOCK_SPOTS.ladder.x;
@@ -131,18 +164,26 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   const spin = street.beacon.spin;
   const cam = new THREE.Vector3();
   let time = 0;
+  let policeOn = true;
   const show = (id: ZoneId, v: boolean): void => {
     z[id].visible = v;
   };
   const update = (dt: number, camera?: THREE.Camera | null): void => {
     time += dt;
+    skyline.update(dt, camera);
     // The patrol car's lamp: a turning reflector, the dome brightening as it faces round.
-    spin.rotation.y = time * 4.2;
+    if (policeOn) spin.rotation.y = time * 4.2;
     const k = 0.5 + 0.5 * Math.cos(time * 4.2);
     beaconMat.color.setRGB(0.35 + 0.65 * k * k, 0.04 + 0.08 * k * k, 0.03 + 0.04 * k * k);
     if (!camera) {
+      diner.update(dt, null);
+      diner.group.visible = true;
+      street.cars.setNear(false);
       for (const id of ZONE_IDS) show(id, true);
       w.herWindows.visible = false;
+      w.windows.visible = true;
+      skyline.group.visible = true;
+      skyline.setLanding(false);
       return;
     }
     camera.getWorldPosition(cam);
@@ -153,8 +194,12 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     const inRooms = x > 28.5 && x < 51.5 && zz > -27 && zz < -5.7 && y > 9.8 && y < 14.6;
     const onAvenue = zz > -14 && y < 9;
     const inAlley = zz < -19.5 && y < 13.5;
+    diner.update(dt, x, y, zz);
     // From the alley the avenue is behind the north row (under 13.5 m nothing shows over it), but for a slot through the
     // alley's mouth (x 24..32, the west side only) and the view through her rooms from the top landing.
+    // Linden Avenue's cars in full while the camera is down on it (the road and its pavements, z −6..6, or the camera swung
+    // back into the south row, which has no inside), cut down from anywhere else (the landings, the roofs, indoors).
+    street.cars.setNear(y < 4 && zz > -6.5 && zz < 10 && x > -5 && x < 95);
     show('streetE', !inAlley || inRooms);
     show('streetW', !(inAlley && !inRooms && (x > 32 || x < 24)));
     show('alleyE', !onAvenue);
@@ -167,6 +212,26 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     show('beyond', true);
     show('far', true);
     w.herWindows.visible = !inRooms;
+    // The city round about: from the roofs and the landings; not in her flat. And down on the avenue near its ends
+    // (2026-12-21, the user: from the ground "the two streets on both ends are lifeless"), where its cross streets are
+    // seen running on into it, lived in (from the middle of the avenue its rows hide all of it).
+    const nearEnds = onAvenue && (x < 18 || x > 70);
+    skyline.group.visible = !insideHer && (y > 6 || nearEnds);
+    // The whole city from the landings too (the user, 2026-12-20: the fire escape's view had "missing buildings"); its
+    // street level from the roofs and the avenue's ends (from the landings the near walls hide it all).
+    skyline.setLanding(y < 13.3 && !nearEnds);
+    street.ends.visible = onAvenue;
+    // The diner and the bakery's window are on the avenue: where its dressing is hidden (the alley), so are they.
+    diner.group.visible = z.streetE.visible || z.streetW.visible;
+    // In the Linden Diner (2026-12-21) the eye sees out only through its shopfront: with that out of view, nothing
+    // outside; with it framing only the avenue's east, not the street's west zone.
+    const sight = dinerSight(camera, cam);
+    w.windows.visible = !sight.sealed;
+    if (sight.sealed) {
+      for (const id of ZONE_IDS) show(id, false);
+      w.herWindows.visible = false;
+      skyline.group.visible = false;
+    } else if (sight.noWest) show('streetW', false);
   };
   update(0);
 
@@ -179,9 +244,17 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     setRug: rooms.setRug,
     setBoard: rooms.setBoard,
     setWindow,
+    setPolice: (on: boolean) => {
+      policeOn = on;
+      for (const o of street.beacon.parts) o.visible = on;
+    },
+    policeCar: street.beacon.parts,
+    diner,
     notebook: rooms.notebook,
     broom: back.broom,
     update,
+    kitReady,
+    kitTris: (id: ZoneId) => w.kitTris(w.zones[id]) + roofKit.tris(w.zones[id]) + street.cars.tris(w.zones[id]),
   };
 }
 
@@ -336,19 +409,22 @@ function mergeGlow(w: WKit, zone: THREE.Group, keep: ReadonlySet<THREE.Object3D>
 /** Every puddle the builders asked for, in one instanced draw (dark, glassy, the env map in them). */
 function puddles(w: WKit): THREE.InstancedMesh {
   const mat = w.bag.track(
-    new THREE.MeshStandardMaterial({
-      color: 0x07090d,
-      roughness: 0.03,
-      metalness: 0,
-      envMap: w.k.envMap,
-      envMapIntensity: 1.4,
-      alphaMap: w.k.t.puddle,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
-    }),
+    markSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x07090d,
+        roughness: 0.03,
+        metalness: 0,
+        envMap: w.k.envMap,
+        envMapIntensity: 1.4,
+        alphaMap: w.k.t.puddle,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }),
+      { wet: 'puddle' }, // they shrink as it dries, and ring in the rain (spec 0056 M5)
+    ),
   );
   const geo = w.bag.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, w.puddles.length));

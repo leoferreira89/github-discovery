@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { dressCharacter, wetAt } from './character-look';
 import { coatSim } from './coat-sim';
 import { turn } from './foot-ik';
 import { Humanoid, Motion, MotionState } from './humanoid';
@@ -68,6 +69,8 @@ const HOLDS = ['pistol', 'unarmed'];
 const HAND_SCALE = 0.8;
 /** Empty hands: how much of the clips' finger curl is taken off (0 none, 1 dead straight). */
 const OPEN_HAND = 0.6;
+/** Dragging a body: how far his back bows to it (rad, all told), how far apart his hands are on its collar (m, each side), seconds to bend in or out. */
+const DRAG_POSE = { bow: 0.55, hands: 0.11, blend: 0.3 };
 
 /**
  * Swaps the primitive Thomas for the rigged, animated Blender model once it has loaded. The primitive body stays as
@@ -117,6 +120,8 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     };
     h.setCoat(h.coat ?? true);
   }
+  // Skin, cloth, rain, eyes (spec 0056 C1–C4): his shader only.
+  dressCharacter(model, wetAt(h.root));
   const muzzle = model.getObjectByName('muzzle');
   const gunMount = model.getObjectByName('gun_mount');
 
@@ -271,6 +276,73 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     if (head) turn(head, qPart.slerpQuaternions(qNone, qTurn, (Math.min(rest, AIM_REACH.head) / rest) * weight));
   };
 
+  // Dragging a body (the user, 2026-12-20: "he should have an animation/position for that"): over the crouch, walked
+  // forwards or back, his back bows toward the body, and each arm reaches (a two-bone solve, elbows out and down) to his
+  // side of its collar. Blended in and out by weight.
+  const arms = ['Left', 'Right'].map((s) => {
+    const upper = model.getObjectByName(`mixamorig${s}Arm`);
+    const lower = model.getObjectByName(`mixamorig${s}ForeArm`);
+    const end = model.getObjectByName(`mixamorig${s}Hand`);
+    return upper && lower && end ? { upper, lower, end } : null;
+  }).filter((a) => a !== null);
+  const armBones = arms.flatMap((a) => [a.upper, a.lower]).map((bone) => ({ bone, clean: bone.quaternion.clone(), wrote: bone.quaternion.clone() }));
+  let dragWeight = 0;
+  const dragAt = new THREE.Vector3();
+  const vFwd = new THREE.Vector3();
+  const vSide = new THREE.Vector3();
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const vT = new THREE.Vector3();
+  const vPole = new THREE.Vector3();
+  const vElbow = new THREE.Vector3();
+  const qBend = new THREE.Quaternion();
+  const UP = new THREE.Vector3(0, 1, 0);
+  /** Turns `bone` so its child at `from` points toward `to` (world), by `weight`. */
+  const aimBone = (bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, weight: number): void => {
+    bone.getWorldPosition(vB);
+    const a = vC.subVectors(from, vB);
+    const b = vT.subVectors(to, vB);
+    if (a.lengthSq() < 1e-8 || b.lengthSq() < 1e-8) return;
+    qBend.setFromUnitVectors(a.normalize(), b.normalize());
+    turn(bone, qPart.slerpQuaternions(qNone, qBend, weight));
+  };
+  const bendToCollar = (collar: THREE.Vector3, weight: number): void => {
+    if (!hips || !chest) return;
+    model.updateWorldMatrix(true, true);
+    hips.getWorldPosition(vA);
+    vFwd.set(collar.x - vA.x, 0, collar.z - vA.z);
+    if (vFwd.lengthSq() < 1e-4) return;
+    vFwd.normalize();
+    vSide.crossVectors(UP, vFwd); // turning about it tips his chest toward the body
+    // His back: a bow shared down the spine, deeper the lower the collar is against his chest.
+    chest.getWorldPosition(vB);
+    const low = THREE.MathUtils.clamp((vB.y - collar.y) / 0.7, 0, 1);
+    const bow = DRAG_POSE.bow * (0.5 + 0.5 * low) * weight;
+    for (const bone of spine) turn(bone, qBend.setFromAxisAngle(vSide, bow / spine.length));
+    // His arms: each hand to its own side of the collar.
+    for (const arm of arms) {
+      arm.upper.getWorldPosition(vA);
+      const side = Math.sign(vA.clone().sub(vB).dot(vSide)) || 1;
+      const target = new THREE.Vector3().copy(collar).addScaledVector(vSide, side * DRAG_POSE.hands);
+      arm.lower.getWorldPosition(vB);
+      arm.end.getWorldPosition(vC);
+      const l1 = vA.distanceTo(vB);
+      const l2 = vB.distanceTo(vC);
+      const toT = target.clone().sub(vA);
+      const d = THREE.MathUtils.clamp(toT.length(), 0.05, (l1 + l2) * 0.999);
+      toT.normalize();
+      // The elbow: out to his side and down, a little back.
+      vPole.copy(vSide).multiplyScalar(side * 0.7).addScaledVector(UP, -0.6).addScaledVector(vFwd, -0.2);
+      vPole.addScaledVector(toT, -vPole.dot(toT)).normalize();
+      const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+      vElbow.copy(vA).addScaledVector(toT, l1 * cosA).addScaledVector(vPole, l1 * Math.sqrt(1 - cosA * cosA));
+      aimBone(arm.upper, vB.clone(), vElbow, weight);
+      arm.end.getWorldPosition(vC);
+      aimBone(arm.lower, vC.clone(), target, weight);
+    }
+  };
+
   // In the dives the hand turns every which way: the gun is pointed straight ahead (where he faces, which is where he
   // aims) instead of following the hand (spec 0031).
   const mounts = [gunMount, model.getObjectByName('gun_mount_pistol')]
@@ -392,6 +464,15 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       else k.clean.copy(k.bone.quaternion);
     }
     if (aimWeight > 0 && m.aim) aimChest(m.aim, aimWeight);
+    // Over a body he drags: bent to its collar, both hands on it (as the aim, his arms back to the clip's own first).
+    for (const k of armBones) {
+      if (k.bone.quaternion.equals(k.wrote)) k.bone.quaternion.copy(k.clean);
+      else k.clean.copy(k.bone.quaternion);
+    }
+    if (m.drag) dragAt.copy(m.drag);
+    dragWeight = m.drag ? Math.min(1, dragWeight + dt / DRAG_POSE.blend) : Math.max(0, dragWeight - dt / DRAG_POSE.blend);
+    if (dragWeight > 0) bendToCollar(dragAt, dragWeight);
+    for (const k of armBones) k.wrote.copy(k.bone.quaternion);
     for (const k of aimBones) k.wrote.copy(k.bone.quaternion);
     // Bare-handed he keeps the dive's own arms, and the old trick (nothing to point).
     const diving = m.state.startsWith('dive') && !armed;
@@ -406,7 +487,7 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
     } else for (const { o, rest } of mounts) o.quaternion.copy(rest);
     for (const hand of hands) hand.scale.setScalar(HAND_SCALE);
     // (As the aim above: each finger back to its clip's own value first, so the opening never adds up.)
-    const open = grip === 'none' && !punching && !climbing;
+    const open = grip === 'none' && !punching && !climbing && !m.drag; // a fistful of collar
     openHands = open ? Math.min(1, openHands + dt / GRIP_BLEND) : Math.max(0, openHands - dt / GRIP_BLEND);
     for (const k of fingers) {
       if (k.bone.quaternion.equals(k.wrote)) k.bone.quaternion.copy(k.clean);

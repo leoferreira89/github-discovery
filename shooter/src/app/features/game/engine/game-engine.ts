@@ -5,14 +5,17 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { createArena, Arena } from './arena';
 import { Aabb, resolveAgainstWorld } from './collision';
 import { CONFIG } from './config';
-import { Effects } from './effects';
+import { Effects, wallToBleedOn } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
 import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, Pockets, RoomView } from './game-events';
 import { LoadTracker, settle } from './loading';
 import { NoirPost } from './noir-post';
+import { ContactShadows } from './map/contact-shadows';
+import { DynamicResolution, GpuTimer } from './dynamic-res';
 import { InteractHighlight } from './interact-highlight';
 import { characterView } from './character-lod';
 import { graphicsPreset, onGraphicsChange, pixelRatio, setGpuName } from './graphics';
+import { DRY, dressCharacter, roofOver, setCharacterDetail, setCharacterLook, updateWetness } from './character-look';
 import { BAR_SFX, BAR_SFX_LEVEL, BEDS, EFFORT_LEVEL, pick, SFX, DOG_BARK, DOG_BARK_LEVEL, STREET, STREET_LEVEL } from './sfx';
 import { SoundBank } from './sound-bank';
 import { DELANCEY_WEST, RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms';
@@ -66,7 +69,11 @@ const EMPTY_LOOK = {
 const HIT_FORCE = { bullet: 1, shotgun: 1.6, punch: 1.1, disarm: 1.5 };
 /** A gun shot out of a hand lies there this long (s). */
 const DROPPED_GUN_SECONDS = 40;
-const KILL_IMPULSE = { bullet: 110, head: 90, shotgun: 330, punch: 150 };
+/**
+ * What the killing blow gives his body (N·s; ragdoll.ts). Less than half of what it was (110, 90, 330, 150): a round
+ * doesn't throw a man, it drops him, and the old shove had him down in half a second (the user, 2026-12-20).
+ */
+const KILL_IMPULSE = { bullet: 45, head: 40, shotgun: 140, punch: 70 };
 /** Dragging a body (2026-12-20): reach to take it (m, to his hips), where the hand is (behind him, up), when it slips. */
 const DRAG = { reach: 1.5, behind: 0.55, height: 0.7, snap: 2.6 } as const;
 const HEADSHOT = { bullet: 2.5, pellet: 1.4 } as const;
@@ -102,7 +109,7 @@ import type { Physics } from './physics';
 import { Player } from './player';
 import { Attribute, SLOW_MOTION, SlowMotion, Skill, XP } from './progression';
 import { loadThomasModel } from './thomas-model';
-import { ThugLibrary } from './thug-model';
+import { POLICE, ThugLibrary } from './thug-model';
 import { ThirdPersonCamera } from './third-person-camera';
 import { composeWave, EnemyKind, pickSpawnPoint } from './waves';
 import { GunAudio } from './gun-audio';
@@ -123,6 +130,7 @@ const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
 const tmpD = new THREE.Vector3();
+const tmpHole = new THREE.Vector3();
 const tmpRight = new THREE.Vector3();
 const tmpUp = new THREE.Vector3();
 /** Played when switching guns. */
@@ -215,6 +223,12 @@ export class GameEngine {
   private readonly looseMeshes: THREE.Object3D[] = [];
   /** The nostalgic noir film look (spec 0011). */
   private readonly post: NoirPost;
+  /** Soft shadows under people and solids (spec 0056 L1). */
+  private readonly contact = new ContactShadows();
+  /** Dynamic resolution (spec 0056 E1): the scale it holds, and the GPU's time it goes by where the browser gives it. */
+  readonly dynamicRes = new DynamicResolution();
+  private gpuTimer: GpuTimer | null = null;
+  private readonly feet: { x: number; y: number; z: number }[] = [];
   /** What can be used reads at a glance: a sodium rim, a glint and a little fill (spec 0034). */
   private readonly highlight: InteractHighlight;
   /** Detective mode (spec 0052): the marks; is he looking; and was he knocked out of it with the key still down. */
@@ -300,6 +314,8 @@ export class GameEngine {
   private threatAge = 99;
   /** Seconds before he'd say again that he won't draw in the bar. */
   private peaceSaid = 0;
+  /** A pull while his hands were on the floor (getting up from a dive): it goes off when they are back on the gun. */
+  private shotWaiting = false;
   private stepNoise = 0;
 
   constructor(
@@ -340,12 +356,15 @@ export class GameEngine {
       this.sounds.playAt(said.voice, said.x, said.z, 1, 32, 0, near ? 'voice' : 'sfx', 1, said.at);
     };
     this.post = new NoirPost(this.renderer, this.scene, this.camera);
+    this.gpuTimer = new GpuTimer(this.renderer.getContext() as WebGL2RenderingContext);
+    this.scene.add(this.contact.group);
     this.highlight = new InteractHighlight(this.scene);
     this.detective = new DetectiveView(this.scene);
     this.player = new Player(this.scene);
     const loads = this.loads;
     loads.track(loadThomasModel(this.player.model, this.renderer));
     loads.track(this.thugs.load(this.renderer));
+    loads.track(this.thugs.load(this.renderer, POLICE)); // the Whitlock's patrolmen (thugs.named('patrolman'))
     loads.track(this.arena.carModels);
     loads.track(this.gunAudio.ready);
     // Up to the rooms' people, who are made from the street's figures once they are in.
@@ -383,6 +402,9 @@ export class GameEngine {
     this.sink.status('menu');
     this.lastTime = performance.now();
     this.arena.setQuality(graphicsPreset());
+    this.contact.setDetail(graphicsPreset().groundDetail);
+    setCharacterDetail(graphicsPreset().characterDetail);
+    this.post.antialias = graphicsPreset().antialias;
     this.offGraphics = onGraphicsChange(() => this.applyGraphics());
     this.renderer.setAnimationLoop((t: number) => this.frame(t));
     this.warmUp();
@@ -392,8 +414,13 @@ export class GameEngine {
   private applyGraphics(): void {
     const preset = graphicsPreset();
     this.renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, preset));
+    this.dynamicRes.reset();
+    this.post.setScale(1);
     this.resize();
     this.arena.setQuality(preset);
+    this.contact.setDetail(preset.groundDetail);
+    setCharacterDetail(preset.characterDetail);
+    this.post.antialias = preset.antialias;
     this.warmUp();
   }
 
@@ -437,6 +464,7 @@ export class GameEngine {
       this.player.setCharacter(physics.addCharacter(P.bodyRadius, P.height, pp.x, Math.max(pp.y, streetFloorY(pp.x, pp.z)), pp.z));
       for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, streetFloorY(e.position.x, e.position.z), e.position.z);
       this.physics = physics;
+      this.contact.buildSolids(this.arena.boxes, (x, y, z, reach) => physics.floorBelow(x, y, z, reach));
     } catch (err) {
       console.warn('Physics failed to load; using simple box collision.', err);
     }
@@ -462,6 +490,11 @@ export class GameEngine {
     }
     this.sounds.resume();
     this.input.requestLock();
+  }
+
+  /** Dev, from the console: the people's shading (spec 0056 C1–C4) off or on, to compare. */
+  devCharacterLook(on: boolean): void {
+    setCharacterLook(on);
   }
 
   /**
@@ -772,6 +805,7 @@ export class GameEngine {
     if (it.kind === 'money') this.inventory.money += it.amount;
     else if (it.kind === 'medkit') this.inventory.medkits += it.amount;
     else if (it.kind === 'syringe') this.inventory.syringes += it.amount;
+    else if (it.kind === 'bread') this.inventory.bread += it.amount;
     else if (it.kind === 'rock') {
       const had = this.inventory.rocks;
       this.inventory.rocks = Math.min(ROCK.max, had + it.amount);
@@ -801,12 +835,12 @@ export class GameEngine {
     if (this.tending || !this.player.alive || this.player.climbing || this.player.rising) return;
     const h = HEALS[kind];
     if (!this.inventory.take(kind, this.player.health, this.player.maxHealth)) {
-      this.sink.event({ type: 'note', text: this.inventory.count(kind) ? 'NOT HURT' : `NO ${h.name}S` });
+      this.sink.event({ type: 'note', text: this.inventory.count(kind) ? 'NOT HURT' : kind === 'bread' ? 'NOTHING TO EAT' : `NO ${h.name}S` });
       return;
     }
     this.tending = { kind, left: h.seconds };
     this.player.tending = true;
-    this.sounds.play(pick(kind === 'syringe' ? SFX.pickup : SFX.paper), 0.6);
+    this.sounds.play(pick(kind === 'medkit' ? SFX.paper : SFX.pickup), 0.6);
     this.pushSnapshot();
   }
 
@@ -837,6 +871,7 @@ export class GameEngine {
       money: inv.money,
       syringes: inv.syringes,
       medkits: inv.medkits,
+      bread: inv.bread,
       rocks: inv.rocks,
       knuckles: inv.knuckles,
     };
@@ -1012,7 +1047,10 @@ export class GameEngine {
   /** Blood where a bullet goes into a man: the spray, and a splatter on a wall just behind him (spec 0014). */
   private bleed(at: THREE.Vector3, dir: THREE.Vector3, amount: number): void {
     this.bloodRay.set(at, dir);
-    const hit = this.bloodRay.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
+    const first = this.bloodRay.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
+    // Only on something there to see (2026-12-20, "blood stains are sticking to invisible walls"): not a map's
+    // invisible wall, nor the box round a lamp's glass. Then the drops alone fall to the floor.
+    const hit = first && wallToBleedOn(first.object) ? first : undefined;
     const normal = hit?.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
     this.effects.blood(at, dir, hit && normal ? { point: hit.point, normal } : null, amount);
   }
@@ -1195,6 +1233,8 @@ export class GameEngine {
     this.story = null;
     this.sounds.dispose();
     this.post.dispose();
+    this.contact.dispose();
+    this.gpuTimer?.dispose();
     this.highlight.dispose();
     this.player.setCharacter(null);
     this.physics?.dispose();
@@ -1360,7 +1400,33 @@ export class GameEngine {
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
     this.post.slowmo = THREE.MathUtils.damp(this.post.slowmo, slowLook, 8, dt);
     this.updateDarkEyes(dt);
+    this.updateContactShadows();
+    // Wet coats out in the rain, dry under a roof (spec 0056 C3).
+    updateWetness(dt, this.rainLevel, this.indoors, (x, y, z) => roofOver(this.arena.boxes, x, y, z));
+    this.gpuTimer?.begin();
     this.post.render(dt);
+    this.gpuTimer?.end();
+    // Dynamic resolution (spec 0056 E1): only while he plays, by the real time between frames (and the GPU's own).
+    if (s === 'playing' && !this.covered && this.post.setScale(this.dynamicRes.sample(dt * 1000, this.gpuTimer?.last ?? null) ?? this.post.renderScale)) {
+      this.dynamicRes.scale = this.post.renderScale;
+    }
+  }
+
+  /** Under everyone on their feet near the view: Thomas, the living, the street's walkers (spec 0056 L1). */
+  private updateContactShadows(): void {
+    const feet = this.feet;
+    feet.length = 0;
+    if (this.currentStatus !== 'playing' && this.currentStatus !== 'intro') {
+      this.contact.update(feet, this.camera.position, null);
+      return;
+    }
+    feet.push(this.player.position);
+    for (const e of this.enemies) if (e.alive) feet.push(e.position);
+    // The walkers' feet: their list is the street's own (map/pedestrians.ts), read, not changed.
+    const peds = (this.pedestrians as unknown as { peds?: readonly { pos: THREE.Vector3; root: THREE.Object3D; gone?: boolean }[] }).peds;
+    if (!this.indoors && this.pedestrians.enabled && peds) for (const p of peds) if (!p.gone && p.root.visible && p.root.parent) feet.push(p.pos);
+    const physics = this.physics;
+    this.contact.update(feet, this.camera.position, physics ? (x, y, z, reach) => physics.floorBelow(x, y, z, reach) : null);
   }
 
   /**
@@ -1552,6 +1618,9 @@ export class GameEngine {
     this.player.armed = !this.unarmed;
     this.tps.getForward(this.player.aimDir);
     this.player.update(dt, this.input, this.tps.yaw, aiming || this.input.firing, this.arena.boxes, aiming);
+    // A fall from higher than his own jumps hurts (the user, 2026-12-21).
+    const fell = this.player.consumeFall();
+    if (fell > 0) this.damagePlayer(Math.max(1, Math.round(fell * CONFIG.player.fall.perMetre)));
     this.tps.update(dt, this.player.position, aiming, this.arena.activeColliders);
     this.updateTraffic(dt);
     this.updatePedestrians(dt);
@@ -1565,6 +1634,7 @@ export class GameEngine {
     const takedown = this.input.consumeTakedown();
     if (this.input.consumeSyringe()) this.startHeal('syringe');
     if (this.input.consumeMedkit()) this.startHeal('medkit');
+    if (this.input.consumeEat()) this.startHeal('bread');
     this.updateHeal(dt);
     if (this.input.consumeCaseFile()) {
       // Tab: the case file, over the paused street.
@@ -1641,6 +1711,7 @@ export class GameEngine {
     this.dragged = e;
     this.player.dragging = true;
     this.player.crouching = false;
+    e.ragdoll.collar(this.player.dragAt);
     // Both hands on his collar: the gun goes away, and comes back when he lets go.
     this.drewAfterDrag = !this.unarmed;
     if (!this.unarmed) this.holster();
@@ -1685,6 +1756,7 @@ export class GameEngine {
       bz /= d;
     }
     e.ragdoll.hold(p.x + bx * DRAG.behind, p.y + DRAG.height, p.z + bz * DRAG.behind);
+    e.ragdoll.collar(this.player.dragAt); // his hands go there, and he faces it (player.ts, thomas-model.ts)
   }
 
   private currentSpread(): number {
@@ -1724,6 +1796,7 @@ export class GameEngine {
       money: this.inventory.money,
       medkits: this.inventory.medkits,
       syringes: this.inventory.syringes,
+      bread: this.inventory.bread,
       tending: this.tending ? { name: HEALS[this.tending.kind].name, seconds: HEALS[this.tending.kind].seconds } : null,
       rocks: this.inventory.rocks,
       slowMotion: {
@@ -1785,8 +1858,15 @@ export class GameEngine {
     gun.reloadScale = this.player.progress.reloadMult;
     this.arsenal.update(dt);
     if (this.input.consumeReload()) gun.reload();
-    if (gun.trigger(firing)) this.fire(gun.spec);
-    else if (gun.dry && this.input.consumeDryPull(firing)) this.sounds.play(SFX.empty[0], 0.5); // out of rounds: a click
+    // Getting up off the floor his hands are on it: a pull then goes off the moment they are back on the gun.
+    if (!this.player.handsOnGun) {
+      if (firing) this.shotWaiting = true;
+    } else {
+      const pull = firing || this.shotWaiting;
+      this.shotWaiting = false;
+      if (gun.trigger(pull)) this.fire(gun.spec);
+      else if (gun.dry && this.input.consumeDryPull(firing)) this.sounds.play(SFX.empty[0], 0.5); // out of rounds: a click
+    }
     if (gun.reloading && !this.wasReloading) this.gunAudio.play([gun.spec.reloadSound], 0.5, 0.02);
     this.wasReloading = gun.reloading;
   }
@@ -2199,9 +2279,14 @@ export class GameEngine {
       } else if (hit) {
         const prop = hit.object.userData['prop'] as THREE.Object3D | undefined;
         if (prop) this.physics?.shove(prop, end, shotDir, impulse);
-        this.effects.spark(end);
+        // An invisible wall (a map's edge) gives nothing away: no spark, no ricochet.
+        const seen = wallToBleedOn(hit.object);
+        if (seen) this.effects.spark(end);
+        // A hole that stays, only in what is drawn there (the street, a floor): not in a hit box round a wall or a car,
+        // where it could hang in the air (spec 0056 M6).
+        if (seen && !prop && hit.object.visible && hit.face) this.effects.bulletHole(end, tmpHole.copy(hit.face.normal).transformDirection(hit.object.matrixWorld));
         // What the bullet hit: wood, metal, or brick and asphalt. One sound per shot, not per pellet.
-        if (i === 0) {
+        if (i === 0 && seen) {
           const kind = prop ? this.propKinds.get(prop) : undefined;
           const set = kind === 'crate' ? SFX.hitWood : kind === 'drum' || kind === 'trashCan' ? SFX.hitMetal : SFX.impact;
           this.sounds.playAt(pick(set), end.x, end.z, 0.4, 40);
@@ -2481,6 +2566,8 @@ export class GameEngine {
     const ktx2 = new KTX2Loader().setTranscoderPath('basis/').detectSupport(this.renderer);
     try {
       const gltf = await new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2).loadAsync(url);
+      // The story's figures (Hart, the diner's people) shaded as everyone is (spec 0056 C1–C4); the diner's stay dry.
+      dressCharacter(gltf.scene, /_diner\.glb$/.test(url) ? DRY : undefined);
       return { scene: gltf.scene, animations: gltf.animations };
     } catch {
       return null;
@@ -2508,7 +2595,7 @@ export class GameEngine {
     const wall = this.raycaster.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
     const end = wall ? wall.point : tmpA.copy(from).addScaledVector(dir, MISS_RANGE);
     this.effects.tracer(from, end, 0xffe2a0);
-    if (wall) {
+    if (wall && wallToBleedOn(wall.object)) {
       this.effects.spark(end);
       this.sounds.playAt(pick(Math.random() < 0.3 ? SFX.hitMetal : SFX.impact), end.x, end.z, 0.35, 30);
     }

@@ -80,7 +80,7 @@
       }
     </div>
   }
-  @if (store.money() || store.medkits() || store.syringes()) {
+  @if (store.money() || store.medkits() || store.syringes() || store.bread()) {
     <div class="level">
       <span class="label">${{ store.money() }}</span>
       @if (store.syringes()) {
@@ -88,6 +88,9 @@
       }
       @if (store.medkits()) {
         <span class="label">Medkits {{ store.medkits() }} · {{ keys().medkit }}</span>
+      }
+      @if (store.bread()) {
+        <span class="label bread"><img src="/ui/loot/loot_bread.png" alt="" />Bread {{ store.bread() }} · {{ keys().eat }}</span>
       }
     </div>
   }

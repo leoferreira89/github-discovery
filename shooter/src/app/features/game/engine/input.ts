@@ -24,6 +24,7 @@ export class InputController {
   private slowQueued = false;
   private medkitQueued = false;
   private syringeQueued = false;
+  private eatQueued = false;
   private dryHeld = false;
   private caseFileQueued = false;
   /** Keys 1–4: index into WEAPON_ORDER. */
@@ -162,6 +163,13 @@ export class InputController {
     return v;
   }
 
+  /** B: something from the Linden Diner (2026-12-21). */
+  consumeEat(): boolean {
+    const v = this.eatQueued;
+    this.eatQueued = false;
+    return v;
+  }
+
   /** H: a medkit (spec 0016). */
   consumeMedkit(): boolean {
     const v = this.medkitQueued;
@@ -252,6 +260,7 @@ export class InputController {
       else if (a === 'slowmo') this.slowQueued = true;
       else if (a === 'medkit') this.medkitQueued = true;
       else if (a === 'syringe') this.syringeQueued = true;
+      else if (a === 'eat') this.eatQueued = true;
       else if (a === 'caseFile') this.caseFileQueued = true;
     }
   }

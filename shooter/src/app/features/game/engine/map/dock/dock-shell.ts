@@ -4,6 +4,7 @@ import { roadPlane } from '../road';
 import { DOCK_GATES, DOCK_SOLIDS, DOCK_SPOTS, dx, type DockGate } from './dock-layout';
 import { type DockKit, groundGeo, tint } from './dock-kit';
 import { bayNumber, C, foot, ladderGeo } from './dock-yard';
+import { type FoamMask, type FoamSources, foamMask, markSurface, swellGrid } from '../wetness';
 
 /**
  * Dock Seven's shell (spec 0043): the ground (wet slab, the road in, the warehouse floor, the pier's deck), the north
@@ -22,6 +23,8 @@ export interface Shell {
   ground: THREE.Mesh[];
   water: THREE.Mesh[];
   waterMat: THREE.MeshStandardMaterial;
+  /** Its foam (spec 0056 W3): the hull's goes with the boat. */
+  foam: FoamMask;
   gates: Gate[];
   puddles: THREE.InstancedMesh;
   /** Far points of light across the harbour. */
@@ -146,12 +149,18 @@ export function buildShell(kit: DockKit, group: THREE.Group, wetMat: THREE.Mater
       normalScale: new THREE.Vector2(0.35, 0.35),
     }),
   );
+  // It moves (spec 0056 W2, W3): two flows, a slow swell by the quay and the pier (the mesh cut fine there, every 2.5 m),
+  // foam at the quay's edge, round the piles and at the hull's waterline (wetness.ts).
+  const swell = { x0: X(-40), x1: X(240), z0: -14, z1: 24 }; // the swell near the quay only (budget: dock.spec 70k tris a zone)
+  const foam = foamMask(waterFoam());
+  kit.bag.track(foam.texture);
+  markSurface(waterMat, { wet: 'water', ripple: 0.35, swell: new THREE.Vector4(swell.x0, swell.z0, swell.x1, swell.z1), foam });
   const water: THREE.Mesh[] = [];
   for (const [x0, x1, z0, z1] of [
     [X(-40), X(300), 11.7, 160],
     [X(180.6), X(300), -60, 11.7],
   ] as const) {
-    const m = kit.mesh(group, kit.bag.track(groundGeo(x0, x1, z0, z1, 4)), waterMat, 0, -1.2, 0, 1, 1, 1, { shadow: false });
+    const m = kit.mesh(group, kit.bag.track(swellGrid(x0, x1, z0, z1, swell, 2.5, 4, [X(180.6)])), waterMat, 0, -1.2, 0, 1, 1, 1, { shadow: false });
     m.castShadow = false;
     water.push(m);
   }
@@ -199,7 +208,7 @@ export function buildShell(kit: DockKit, group: THREE.Group, wetMat: THREE.Mater
   // ---------------------------------------------------------------- the far shore
   const shore = farShore(kit, group);
 
-  return { ground, water, waterMat, gates, puddles, shore };
+  return { ground, water, waterMat, foam, gates, puddles, shore };
 }
 
 // ---------------------------------------------------------------- pieces
@@ -508,22 +517,53 @@ function markings(kit: DockKit, group: THREE.Object3D): void {
   }
 }
 
+/**
+ * What stands in the water, for its foam (spec 0056 W3): the quay's edge and the warehouse's east wall, the pier's
+ * piles, and the boat's waterline as she lies moored (port side on the pier at z 7.05, 6 m of beam, x 184 to 216.5).
+ */
+function waterFoam(): FoamSources {
+  const X = dx;
+  const piles: [number, number, number][] = [];
+  for (let x = 181.6; x < 205.5; x += 3) for (const z of [-5.35, 0.8, 6.75]) piles.push([X(x), z, 0.18]);
+  return {
+    rect: { x0: X(-40), z0: -14, x1: X(240), z1: 34 },
+    edges: [
+      [X(-40), 11.7, X(180.6), 11.7],
+      [X(180.6), -14, X(180.6), 11.7],
+    ],
+    piles,
+    hull: [
+      [X(184), 7.05],
+      [X(209), 7.05],
+      [X(214), 8.4],
+      [X(216.5), 10.05],
+      [X(214), 11.7],
+      [X(209), 13.05],
+      [X(184), 13.05],
+      [X(183.4), 10.05],
+    ],
+  };
+}
+
 /** Puddles on the quay and the pier (the road's technique: dark, glassy, the env map in them). */
 function puddleField(kit: DockKit): THREE.InstancedMesh {
   const mat = kit.bag.track(
-    new THREE.MeshStandardMaterial({
-      color: 0x07090d,
-      roughness: 0.03,
-      metalness: 0,
-      envMap: kit.envMap,
-      envMapIntensity: 1.4,
-      alphaMap: kit.t.puddle,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
-    }),
+    markSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x07090d,
+        roughness: 0.03,
+        metalness: 0,
+        envMap: kit.envMap,
+        envMapIntensity: 1.4,
+        alphaMap: kit.t.puddle,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }),
+      { wet: 'puddle' },
+    ),
   );
   const geo = kit.bag.track(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
   const spots: [number, number, number, number, number][] = [];

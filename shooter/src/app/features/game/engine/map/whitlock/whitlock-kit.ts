@@ -1,9 +1,19 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ResourceBag } from '../kit';
+import { markSurface } from '../wetness';
 import { DockKit, type Finish, groundGeo, type PlaceOpts, type Shape, tint } from '../dock/dock-kit';
+import { KIT_PIECES, type KitPiece } from './whitlock-kit-pieces';
 import {
   barsTexture,
+  brickNormalTexture,
   brickTexture,
+  type LetterKey,
+  LETTERS,
+  LETTERS_SIZE,
+  lettersTexture,
+  stoneNormalTexture,
   cobblesTexture,
   farFrontTextures,
   leavesTexture,
@@ -98,6 +108,35 @@ const LOD_BASES: Record<LodShape, () => THREE.BufferGeometry> = {
   disc8: () => new THREE.CircleGeometry(0.5, 8),
 };
 
+export type Lintel = 'flat' | 'key' | 'hood' | 'arch' | 'none';
+
+/** The kit's materials, by the names the GLB's primitives carry. */
+export type KitMat = 'stone' | 'brick' | 'paint' | 'metal' | 'wood' | 'sign';
+
+/** One kit piece placed: its world matrix, the colours multiplied into its tintable parts, an atlas rect for its sign UVs. */
+export interface KitPlace {
+  piece: KitPiece;
+  matrix: THREE.Matrix4;
+  tint: Partial<Record<KitMat, number>>;
+  rect?: Rect;
+}
+
+export interface KitOpts {
+  rx?: number;
+  ry?: number;
+  rz?: number;
+  /** The colour of its stone, brick and wood (the building's own); of its paint; of its iron. */
+  tint?: number;
+  brick?: number;
+  paint?: number;
+  metal?: number;
+  /** For a piece in the sign material (the awning): the atlas rect its UVs (0..1) are put on. */
+  rect?: Rect;
+}
+
+/** Where the kit is: public/models/whitlock/kit.glb (tools/blender/whitlock_kit.py). */
+export const KIT_URL = 'models/whitlock/kit.glb';
+
 export interface Hole {
   u0: number;
   u1: number;
@@ -118,9 +157,9 @@ export interface WinOpts {
   sash?: number;
   /** Panes across each sash (1, 2 or 3). */
   panes?: number;
-  /** Stone sill, lintel ('flat', 'key' with a keystone, or none), the reveal's depth. */
+  /** Stone sill, lintel ('flat', 'key' with a keystone, 'hood' a moulding on consoles, 'arch' of brick, or none), the reveal's depth. */
   sill?: boolean;
-  lintel?: 'flat' | 'key' | 'none';
+  lintel?: Lintel;
   depth?: number;
   /** Where the fake room goes: the facades' batch, her floor's own (hidden when her rooms are shown), or none (open). */
   fake?: 'facade' | 'her' | 'none';
@@ -128,6 +167,8 @@ export interface WinOpts {
   inner?: boolean;
   stone?: number;
   reveal?: number;
+  /** The arch's brick (a shade off the wall's). */
+  brick?: number;
 }
 
 export class WKit {
@@ -157,6 +198,9 @@ export class WKit {
     this.t = {
       brick: tr(brickTexture()),
       stone: tr(stoneTexture()),
+      brickN: tr(brickNormalTexture()),
+      stoneN: tr(stoneNormalTexture()),
+      letters: tr(lettersTexture()),
       slabs: tr(slabsTexture()),
       cobbles: tr(cobblesTexture()),
       roof: tr(roofTexture()),
@@ -176,12 +220,23 @@ export class WKit {
       metal: this.k.m.metal,
       glow: this.k.m.glow,
       far: this.k.m.far,
-      brick: std({ map: this.t.brick, roughness: 0.88, envMapIntensity: 0.25 }),
-      stone: std({ map: this.t.stone, roughness: 0.72, envMapIntensity: 0.35 }),
-      slabs: std({ map: this.t.slabs, roughness: 0.42, envMapIntensity: 0.85 }),
-      cobbles: std({ map: this.t.cobbles, roughness: 0.32, envMapIntensity: 0.95 }),
+      // Brick and stone in relief (their joints in a normal map): the lamps rake across real courses.
+      brick: markSurface(std({ map: this.t.brick, normalMap: this.t.brickN, normalScale: new THREE.Vector2(1, 1), roughness: 0.88, envMapIntensity: 0.25 }), {
+        detail: { tile: 0.9, strength: 0.28 },
+      }),
+      stone: markSurface(std({ map: this.t.stone, normalMap: this.t.stoneN, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.72, envMapIntensity: 0.35 }), {
+        detail: { tile: 1.1, strength: 0.22 },
+      }),
+      /** Gold leaf on the shops' glass: metal, catching the lamps and the sky; clear round the letters. */
+      letters: tr(new THREE.MeshStandardMaterial({ map: this.t.letters, alphaTest: 0.45, metalness: 0.85, roughness: 0.28, envMap, envMapIntensity: 1.2, color: 0xffe0a0, emissive: 0x2a1a06 })),
+      // Wet with the rain, pooling in the low spots, grit close up (spec 0056 M5, M3).
+      slabs: markSurface(std({ map: this.t.slabs, roughness: 0.42, envMapIntensity: 0.85 }), { wet: 'ground', pools: 0.4, detail: { tile: 1.5, strength: 0.3 } }),
+      cobbles: markSurface(std({ map: this.t.cobbles, roughness: 0.32, envMapIntensity: 0.95 }), { wet: 'ground', pools: 0.9, detail: { tile: 1.0, strength: 0.3 } }),
       roof: std({ map: this.t.roof, roughness: 0.82, envMapIntensity: 0.35 }),
       wood: std({ map: this.k.t.planks, roughness: 0.62, envMapIntensity: 0.3 }),
+      /** Her furniture's: the planks are the dock's weathered grey, so lifted well up under the walnut and mahogany tints (
+       * they came out black, 2026-12-21: the texture is ~0.07 linear and walnut ~0.04, so it lifts both to dark wood). */
+      furniture: std({ map: this.k.t.planks, color: new THREE.Color(17, 16, 15), roughness: 0.5, envMapIntensity: 0.4 }),
       wallpaper: std({ map: this.t.wallpaper, roughness: 0.88, envMapIntensity: 0.1 }),
       pattern: std({ map: this.t.pattern, roughness: 0.9, envMapIntensity: 0.1 }),
       sign: std({ map: this.t.signs, roughness: 0.6, envMapIntensity: 0.3 }),
@@ -292,6 +347,18 @@ export class WKit {
     return m;
   }
 
+  /** Gold leaf on glass, `w` wide (its height by the sheet's 4:1), facing +z of `p`. */
+  letter(p: THREE.Object3D, key: LetterKey, w: number, x: number, y: number, z: number, ry = 0): THREE.Mesh {
+    const id = `l|${key}`;
+    let g = this.cache.get(id);
+    if (!g) {
+      g = this.bag.track(rectUv(new THREE.PlaneGeometry(1, 1), LETTERS[key], LETTERS_SIZE));
+      this.cache.set(id, g);
+    }
+    const m = this.k.mesh(p, g, this.m.letters, x, y, z, w, w / 4, 1, { ry, shadow: false });
+    return m;
+  }
+
   /** A box whose every face shows one rect of the atlas (a book, a folder, a board's edge). */
   signBox(p: THREE.Object3D, key: SignKey, x: number, y: number, z: number, sx: number, sy: number, sz: number, o: PlaceOpts = {}, colour = 0xffffff): THREE.Mesh {
     const id = `sb|${key}|${colour}`;
@@ -353,6 +420,47 @@ export class WKit {
     this.puddles.push([x, y, z, len, wid, turn]);
   }
 
+  // ---------------------------------------------------------------- the facade kit
+
+  /**
+   * Places a piece of the facade kit (cornices, sills, lintels, cast-iron columns, awnings, doors, the pavement's
+   * things) at a point of `p` (a face's group, a zone), scaled and turned. Only recorded here: the kit loads once
+   * (loadKit) and each zone's pieces are baked into that zone's batches of the same material, so they cost no draws.
+   */
+  piece(p: THREE.Object3D, piece: KitPiece, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, o: KitOpts = {}): void {
+    const zone = this.zoneOf(p);
+    p.updateWorldMatrix(true, false);
+    const local = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, 'YXZ')),
+      new THREE.Vector3(sx, sy, sz),
+    );
+    const tintBy: Partial<Record<KitMat, number>> = {};
+    if (o.tint !== undefined) tintBy.stone = tintBy.brick = tintBy.wood = o.tint;
+    if (o.brick !== undefined) tintBy.brick = o.brick;
+    if (o.paint !== undefined) tintBy.paint = o.paint;
+    if (o.metal !== undefined) tintBy.metal = o.metal;
+    const list = this.placed.get(zone) ?? [];
+    list.push({ piece, matrix: p.matrixWorld.clone().multiply(local), tint: tintBy, rect: o.rect });
+    this.placed.set(zone, list);
+  }
+
+  /** Every kit piece placed, by the zone it is in. */
+  readonly placed = new Map<THREE.Group, KitPlace[]>();
+
+  /** The triangles the kit will add to a zone (from the pieces' manifest). */
+  kitTris(zone: THREE.Object3D): number {
+    let n = 0;
+    for (const p of this.placed.get(zone as THREE.Group) ?? []) for (const t of Object.values(KIT_PIECES[p.piece].tris)) n += t;
+    return n;
+  }
+
+  private zoneOf(p: THREE.Object3D): THREE.Group {
+    const zones = new Set<THREE.Object3D>(Object.values(this.zones));
+    for (let o: THREE.Object3D | null = p; o; o = o.parent) if (zones.has(o)) return o as THREE.Group;
+    throw new Error('kit piece placed outside the zones');
+  }
+
   // ---------------------------------------------------------------- windows
 
   /** A painted sash `w` × `h` facing +z: frame, meeting rail, `panes` lights across each sash (cut out of one plane). */
@@ -410,6 +518,212 @@ export class WKit {
     into.attach(m);
     return m;
   }
+}
+
+// ---------------------------------------------------------------- the facade kit, loaded and baked
+
+/** A kit piece's geometry by material (position, normal, uv three-style, colour as RGB). */
+export type KitSource = Map<KitPiece, Map<KitMat, THREE.BufferGeometry>>;
+
+const KIT_MATS: readonly KitMat[] = ['stone', 'brick', 'paint', 'metal', 'wood', 'sign'];
+
+/**
+ * Loads the kit (one small Draco GLB) and bakes every placed piece into its zone. If it cannot load, each piece
+ * stands in as a box of its size, so the fronts keep their cornices and sills. Resolves when it is in.
+ */
+export function loadKit(w: WKit, url = KIT_URL): Promise<void> {
+  const draco = new DRACOLoader().setDecoderPath('draco/');
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  return loader
+    .loadAsync(url)
+    .then((gltf) => kitSource(gltf.scene))
+    .catch((err: unknown) => {
+      console.warn('The Whitlock kit did not load; its pieces stand in as boxes.', err);
+      return boxSource();
+    })
+    .then((src) => {
+      bakeKit(w, src);
+      for (const g of new Set([...src.values()].flatMap((m) => [...m.values()]))) g.dispose();
+    })
+    .finally(() => draco.dispose());
+}
+
+/** The GLB's pieces (each a mesh, or a group of one mesh per material) as plain geometries. */
+function kitSource(scene: THREE.Object3D): KitSource {
+  const out: KitSource = new Map();
+  for (const name of Object.keys(KIT_PIECES) as KitPiece[]) {
+    const root = scene.getObjectByName(name);
+    if (!root) continue;
+    const mats = new Map<KitMat, THREE.BufferGeometry>();
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = (m.material as THREE.Material).name.replace(/\.\d+$/, '') as KitMat;
+      if (!KIT_MATS.includes(mat)) return;
+      const g = plainGeo(m.geometry, new THREE.Matrix4().copy(root.matrixWorld).invert().multiply(m.matrixWorld));
+      mats.set(mat, g);
+    });
+    out.set(name, mats);
+  }
+  return out;
+}
+
+/** position, normal, uv (flipped back to three's v-up: the map's canvases are), colour as RGB floats. */
+function plainGeo(src: THREE.BufferGeometry, matrix: THREE.Matrix4): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  g.applyMatrix4(matrix);
+  const n = g.getAttribute('position').count;
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  // Blender's exporter writes a blank COLOR_0 beside the kit's "Col" layer (COLOR_1): the painted one is the last.
+  const col = (g.getAttribute('color_1') ?? g.getAttribute('color')) as THREE.BufferAttribute | undefined;
+  const uvs = new Float32Array(n * 2);
+  const cols = new Float32Array(n * 3).fill(1);
+  for (let i = 0; i < n; i++) {
+    if (uv) {
+      uvs[i * 2] = uv.getX(i);
+      uvs[i * 2 + 1] = 1 - uv.getY(i);
+    }
+    if (col) {
+      cols[i * 3] = col.getX(i);
+      cols[i * 3 + 1] = col.getY(i);
+      cols[i * 3 + 2] = col.getZ(i);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', g.getAttribute('position'));
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  out.setAttribute('normal', g.getAttribute('normal'));
+  out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  out.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return out;
+}
+
+/** Stand-ins: each piece a box of its bounds, in its main material. */
+export function boxSource(): KitSource {
+  const out: KitSource = new Map();
+  for (const [name, p] of Object.entries(KIT_PIECES) as [KitPiece, (typeof KIT_PIECES)[KitPiece]][]) {
+    const tris = p.tris as Partial<Record<KitMat, number>>;
+    const mat = (Object.keys(tris) as KitMat[]).sort((a, b) => (tris[b] ?? 0) - (tris[a] ?? 0))[0];
+    const s = [0, 1, 2].map((i) => Math.max(0.01, p.max[i] - p.min[i]));
+    const g = new THREE.BoxGeometry(s[0], s[1], s[2])
+      .translate((p.min[0] + p.max[0]) / 2, (p.min[1] + p.max[1]) / 2, (p.min[2] + p.max[2]) / 2)
+      .toNonIndexed();
+    out.set(name, new Map([[mat, tint(g, 0xffffff)]]));
+  }
+  return out;
+}
+
+/**
+ * Bakes each zone's placed pieces, material by material, into the zone's batch of that material (the static pass's
+ * mesh: one draw, as before); a material the zone has no batch of gets one mesh of its own.
+ */
+export function bakeKit(w: WKit, src: KitSource): void {
+  const mats: Record<KitMat, THREE.Material> = { stone: w.m.stone, brick: w.m.brick, paint: w.m.paint, metal: w.m.metal, wood: w.m.wood, sign: w.m.sign };
+  const v = new THREE.Vector3();
+  const nm = new THREE.Matrix3();
+  const c = new THREE.Color();
+  for (const [zone, list] of w.placed) {
+    zone.updateMatrixWorld(true);
+    const toZone = zone.matrixWorld.clone().invert();
+    for (const mat of KIT_MATS) {
+      const parts: { g: THREE.BufferGeometry; p: KitPlace }[] = [];
+      let count = 0;
+      for (const p of list) {
+        const g = src.get(p.piece)?.get(mat);
+        if (!g) continue;
+        parts.push({ g, p });
+        count += g.getAttribute('position').count;
+      }
+      if (!count) continue;
+      const pos = new Float32Array(count * 3);
+      const nor = new Float32Array(count * 3);
+      const uvs = new Float32Array(count * 2);
+      const col = new Float32Array(count * 3);
+      let o = 0;
+      for (const { g, p } of parts) {
+        const m = toZone.clone().multiply(p.matrix);
+        nm.getNormalMatrix(m);
+        const flip = m.determinant() < 0;
+        const gp = g.getAttribute('position');
+        const gn = g.getAttribute('normal');
+        const gu = g.getAttribute('uv');
+        const gc = g.getAttribute('color');
+        const t = p.tint[mat];
+        if (t !== undefined) c.set(t);
+        else c.setRGB(1, 1, 1);
+        const n = gp.count;
+        for (let i = 0; i < n; i++) {
+          // A mirrored piece (a cornice's left cap) is wound the other way round, triangle by triangle.
+          const s = flip ? i - (i % 3) + [0, 2, 1][i % 3] : i;
+          const k = o + i;
+          v.fromBufferAttribute(gp, s).applyMatrix4(m);
+          pos.set([v.x, v.y, v.z], k * 3);
+          v.fromBufferAttribute(gn, s).applyMatrix3(nm).normalize();
+          nor.set([v.x, v.y, v.z], k * 3);
+          let uu = gu.getX(s);
+          let vv = gu.getY(s);
+          if (p.rect) {
+            uu = (p.rect[0] + uu * p.rect[2]) / SIGN_SIZE;
+            vv = 1 - (p.rect[1] + (1 - vv) * p.rect[3]) / SIGN_SIZE;
+          }
+          uvs.set([uu, vv], k * 2);
+          col.set([gc.getX(s) * c.r, gc.getY(s) * c.g, gc.getZ(s) * c.b], k * 3);
+        }
+        o += n;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      appendToBatch(w, zone, mats[mat], geo, mat === 'stone' || mat === 'brick');
+    }
+  }
+}
+
+/** Into the zone's batch of `mat` (when its layout matches: position, normal, uv, colour), or a mesh of its own. */
+function appendToBatch(w: WKit, zone: THREE.Group, mat: THREE.Material, geo: THREE.BufferGeometry, cast: boolean): void {
+  const layout = 'color,normal,position,uv';
+  let batch: THREE.Mesh | null = null;
+  for (const o of zone.children) {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.material !== mat || m.name !== 'static-batch') continue;
+    if (Object.keys(m.geometry.attributes).sort().join(',') !== layout || !m.geometry.index) continue;
+    if (!batch || (m.castShadow === cast && batch.castShadow !== cast)) batch = m;
+  }
+  if (!batch) {
+    const mesh = new THREE.Mesh(w.bag.track(geo), mat);
+    mesh.name = 'static-batch';
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    mesh.userData['noBatch'] = true;
+    zone.add(mesh);
+    return;
+  }
+  const old = batch.geometry;
+  const n0 = old.getAttribute('position').count;
+  const n1 = geo.getAttribute('position').count;
+  const merged = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv', 'color']) {
+    const a = old.getAttribute(name);
+    const b = geo.getAttribute(name);
+    const data = new Float32Array((n0 + n1) * a.itemSize);
+    for (let i = 0; i < n0; i++) for (let k = 0; k < a.itemSize; k++) data[i * a.itemSize + k] = a.getComponent(i, k);
+    data.set(b.array as Float32Array, n0 * a.itemSize);
+    merged.setAttribute(name, new THREE.BufferAttribute(data, a.itemSize));
+  }
+  const oi = old.index as THREE.BufferAttribute;
+  const total = oi.count + n1;
+  const index = n0 + n1 > 65535 ? new Uint32Array(total) : new Uint16Array(total);
+  for (let i = 0; i < oi.count; i++) index[i] = oi.getX(i);
+  for (let i = 0; i < n1; i++) index[oi.count + i] = n0 + i;
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
+  merged.computeBoundingSphere();
+  merged.computeBoundingBox();
+  batch.geometry = w.bag.track(merged);
+  old.dispose();
+  geo.dispose();
 }
 
 /** Remaps a geometry's UVs (0..1) onto a rectangle of a sheet (pixels, top-left origin, the texture flipped). */
@@ -511,21 +825,20 @@ export class Face {
     const sash = w.sashGeo(ww, hh, o.panes ?? 1, o.sash ?? P.sash);
     w.k.mesh(this.g, sash, w.m.paint, u, y + hh / 2, -depth + 0.05, 1, 1, 1, { shadow: false });
     if (o.inner) w.k.mesh(this.g, sash, w.m.paint, u, y + hh / 2, -depth + 0.04, 1, 1, 1, { ry: Math.PI, shadow: false });
-    if (o.sill !== false) {
-      // The sill (9 cm proud, 7 cm thick): its top, its front and its underside; its ends are too small to matter.
-      const sw = ww + 0.16;
-      w.quad(this.g, w.m.stone, stone, sw, depth + 0.09, u, y + 0.005, -depth / 2 + 0.045, 0, -Math.PI / 2, 2);
-      w.quad(this.g, w.m.stone, stone, sw, 0.07, u, y - 0.03, 0.09, 0, 0, 2);
-      w.quad(this.g, w.m.stone, stone, sw, 0.09, u, y - 0.065, 0.045, 0, Math.PI / 2, 2);
-    }
-    const lintel = o.lintel ?? 'flat';
-    if (lintel !== 'none') {
-      // A shallow stone (5 cm proud): its face and its soffit; the ends and the top nobody sees.
-      w.quad(this.g, w.m.stone, stone, ww + 0.26, 0.22, u, y + hh + 0.11, 0.05, 0, 0, 2);
-      w.quad(this.g, w.m.stone, stone, ww + 0.26, 0.05, u, y + hh, 0.025, 0, Math.PI / 2, 2);
-      if (lintel === 'key') w.tbox(this.g, w.m.stone, stone, 0.18, 0.3, 0.08, 2, u, y + hh + 0.14, 0.04);
-    }
+    // The sill (the kit's: its weathered top, the nosing, the drip under it), 8 cm past the jambs each side; the
+    // lintel over the head (flat, keyed, a hood on consoles, or a brick arch).
+    if (o.sill !== false) w.piece(this.g, 'sill', u, y + 0.005, 0, ww + 0.16, 1, 1, { tint: stone });
+    this.lintel(o.lintel ?? 'flat', u, y + hh, ww, stone, o.brick);
     return h;
+  }
+
+  /** A lintel from the kit over an opening `ww` wide whose head is at `y`. */
+  lintel(kind: Lintel, u: number, y: number, ww: number, stone: number, brick = 0x8a4a3a): void {
+    const w = this.w;
+    if (kind === 'flat') w.piece(this.g, 'lintel_flat', u, y, 0, ww + 0.26, 1, 1, { tint: stone });
+    else if (kind === 'key') w.piece(this.g, 'lintel_key', u, y, 0, ww + 0.26, 1, 1, { tint: stone });
+    else if (kind === 'hood') w.piece(this.g, 'lintel_hood', u, y + 0.04, 0, (ww / 2 + 0.07) / 0.53, 1, 1, { tint: stone });
+    else if (kind === 'arch') w.piece(this.g, 'arch', u, y, 0, (ww + 0.12) / 1.12, 1, 1, { tint: stone, brick });
   }
 
   /** An opening with nothing in it but its reveals (a door's recess, a passage). */
@@ -538,31 +851,35 @@ export class Face {
   }
 
   /** A panelled door (one leaf or two) at the back of a recess `depth` deep, with a transom light over it. */
-  door(a: number, y: number, ww: number, hh: number, o: { depth?: number; colour?: number; double?: boolean; transom?: boolean; glass?: boolean; reveal?: number } = {}): Hole {
+  door(a: number, y0: number, ww: number, hh0: number, o: { depth?: number; colour?: number; double?: boolean; transom?: boolean; glass?: boolean; reveal?: number; raise?: number } = {}): Hole {
     const w = this.w;
     const depth = o.depth ?? 0.25;
-    const h = this.opening(a, y, ww, hh, depth, o.reveal ?? P.reveal);
+    const h = this.opening(a, y0, ww, hh0, depth, o.reveal ?? P.reveal);
     const u = this.u(a);
     const col = o.colour ?? 0x2a1e16;
     const th = o.transom ? 0.4 : 0;
+    // Raised (on steps inside the recess): the leaves start higher, the opening does not.
+    const y = y0 + (o.raise ?? 0);
+    const hh = hh0 - (o.raise ?? 0);
     const dh = hh - th;
     const leaves = o.double ? 2 : 1;
     const lw = ww / leaves;
+    // The back of the recess, closed whatever is in it (no crack round a leaf shows the building's hollow).
+    w.quad(this.g, w.m.paint, 0x16120e, ww + 0.02, hh0 + 0.02, u, y0 + hh0 / 2, -depth - 0.01);
     for (let i = 0; i < leaves; i++) {
       const lu = h.u0 + lw * (i + 0.5);
-      w.box(this.g, col, lu, y + dh / 2, -depth + 0.03, lw - 0.02, dh - 0.02, 0.05);
-      // Panels: raised fields; the upper one glazed if asked.
-      const pw = lw - 0.2;
-      if (o.glass) w.add(this.g, 'metal', 'box', P.glass, lu, y + dh * 0.68, -depth + 0.06, pw, dh * 0.4, 0.01);
-      else w.box(this.g, col, lu, y + dh * 0.7, -depth + 0.06, pw, dh * 0.34, 0.02);
-      w.box(this.g, col, lu, y + dh * 0.27, -depth + 0.06, pw, dh * 0.3, 0.02);
-      // Knob.
+      // The kit's panelled leaf (stiles, rails, raised lower panels); its upper half glazed onto the hall, or boarded.
+      w.piece(this.g, 'door_leaf', lu, y, -depth + 0.005, lw, dh, 1, { paint: col });
+      const gy = y + dh * 0.71;
+      if (o.glass) w.fakeRoom(this.g, lu, gy, -depth + 0.02, lw * 0.74, dh * 0.38, { room: 'hall', bright: 0.2 });
+      else w.box(this.g, col, lu, gy, -depth + 0.03, lw * 0.76, dh * 0.4, 0.02);
       const ku = o.double ? (i === 0 ? h.u0 + lw - 0.08 : h.u0 + lw + 0.08) : h.u0 + lw - 0.1;
-      w.add(this.g, 'metal', 'ball', 0x9a8450, ku, y + 1.0, -depth + 0.08, 0.06, 0.06, 0.06);
+      w.add(this.g, 'metal', 'ball', 0x9a8450, ku, y + 1.0, -depth + 0.09, 0.06, 0.06, 0.06);
+      w.add(this.g, 'metal', 'box', 0x9a8450, ku, y + 0.92, -depth + 0.065, 0.05, 0.14, 0.01);
     }
     if (th) {
-      w.box(this.g, P.sashDark, u, y + dh, -depth + 0.04, ww, 0.06, 0.06);
-      w.fakeRoom(this.g, u, y + dh + th / 2, -depth + 0.02, ww - 0.08, th - 0.08, { room: 'hall', bright: 0.25 });
+      w.box(this.g, P.sashDark, u, y + dh + 0.03, -depth + 0.04, ww, 0.06, 0.06);
+      w.fakeRoom(this.g, u, y + dh + th / 2 + 0.03, -depth + 0.02, ww - 0.08, th - 0.1, { room: 'hall', bright: 0.25 });
     }
     return h;
   }

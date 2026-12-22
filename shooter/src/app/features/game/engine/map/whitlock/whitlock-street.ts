@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { tint } from '../dock/dock-kit';
-import { WHITLOCK_SOLIDS, WHITLOCK_SPOTS, wx, type WhitlockSolid } from './whitlock-layout';
+import { HER_FLOOR, ROOF2, ROOF3, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, wx, type WhitlockSolid } from './whitlock-layout';
 import { cornice, drainpipe, front, type FrontSpec } from './whitlock-facades';
 import { Face, HER_WINDOWS, P, type WKit } from './whitlock-kit';
+import { LindenCars, type LindenKind } from './whitlock-cars';
+import { dinerCards } from './whitlock-diner';
+import { mergeStatic } from '../static-batch';
 
 /**
  * Linden Avenue (map 3): the wet road with its crown and granite kerbs, the flagged pavements and the cross streets at
@@ -18,10 +21,23 @@ const zoneOf = (w: WKit, lx: number): THREE.Group => (lx < 34 ? w.zones.streetW 
 
 export interface Street {
   /** The patrol car's roof lamp: its own material (pulsed), and the turning reflector inside it. */
-  beacon: { mat: THREE.MeshBasicMaterial; spin: THREE.Object3D };
+  /** The patrol car's lamp; and every part of the car that is not merged (hidden together: Whitlock.setPolice). */
+  beacon: { mat: THREE.MeshBasicMaterial; spin: THREE.Object3D; parts: THREE.Object3D[] };
+  /** The parked cars and the patrol car's body (whitlock-cars.ts): baked in when their GLB loads (Whitlock.kitReady). */
+  cars: LindenCars;
+  /**
+   * The police barriers across the avenue's two ends (2026-12-21), batched in a group of their own: shown only while
+   * the camera is down on the avenue (from the landings and her rooms, where the views' budget is spent, they go).
+   */
+  ends: THREE.Group;
 }
 
 export function buildStreet(w: WKit): Street {
+  const cars = new LindenCars(w);
+  const endBarriers = new THREE.Group();
+  endBarriers.name = 'whitlock-avenue-ends';
+  w.zones.streetE.add(endBarriers);
+  w.keep.push(endBarriers);
   ground(w);
   northFronts(w);
   farFronts(w);
@@ -32,7 +48,7 @@ export function buildStreet(w: WKit): Street {
         linden(w, s);
         break;
       case 'car':
-        sedan(w, s, s.tag === 'coupe');
+        parkedCar(w, cars, s);
         break;
       case 'busStop':
         busStop(w, s);
@@ -44,16 +60,17 @@ export function buildStreet(w: WKit): Street {
         bench(w, s);
         break;
       case 'fence':
-        if (s.tag === 'sawhorse') sawhorse(w, s);
+        if (s.tag === 'sawhorse') sawhorse(w, s, s.x0 < 0 || s.x0 > 80 ? endBarriers : undefined);
         break;
       default:
         break;
     }
   }
+  mergeStatic(endBarriers, { bag: w.bag });
   cordonTape(w);
-  const beacon = policeCar(w, WHITLOCK_SOLIDS.find((s) => s.kind === 'policeCar') as WhitlockSolid);
+  const beacon = policeCar(w, cars, WHITLOCK_SOLIDS.find((s) => s.kind === 'policeCar') as WhitlockSolid);
   streetBits(w);
-  return { beacon };
+  return { beacon, cars, ends: endBarriers };
 }
 
 // ---------------------------------------------------------------- the ground
@@ -189,8 +206,8 @@ function northFronts(w: WKit): void {
     stone: 0xc4baa6,
     groundH: 3.6,
     shops: [
-      { a0: X(-0.4), a1: X(8.6), sign: 'pharmacy', room: 'pharmacy', bright: 0.55, door: 'left', awning: 'awning' },
-      { a0: X(13.2), a1: X(22.6), sign: 'tailor', room: 'store', bright: 0.12, door: 'right', awning: 'awningGreen' },
+      { a0: X(-0.4), a1: X(8.6), sign: 'pharmacy', room: 'pharmacy', bright: 0.55, door: 'left', awning: 'awning', letters: 'pharmacy' },
+      { a0: X(13.2), a1: X(22.6), sign: 'tailor', room: 'store', bright: 0.12, door: 'right', awning: 'awningGreen', letters: 'tailor' },
     ],
     doors: [{ a: X(10.9), w: 1.1, h: 2.5 }],
     groundWins: [{ a: X(24.6), y: 1.0, w: 0.9, h: 1.6 }],
@@ -198,6 +215,7 @@ function northFronts(w: WKit): void {
     bays: Array.from({ length: 9 }, (_, i) => X(1.2 + i * 2.95)),
     win: [1.05, 1.6],
     panes: 2,
+    lintel1: 'hood',
     cornice: 12.3,
     coping: 0.35,
     lit: 0.35,
@@ -240,6 +258,7 @@ function northFronts(w: WKit): void {
     panes: 1,
     sash: 0x2c3a30,
     lintel: 'key',
+    lintel1: 'hood',
     cornice: 12.0,
     coping: 0.35,
     lit: 0.45,
@@ -265,8 +284,8 @@ function northFronts(w: WKit): void {
     stoneGround: true,
     groundH: 4.2,
     shops: [
-      { a0: X(64.6), a1: X(70.6), sign: 'mercantile', room: 'store', bright: 0.14, door: 'right', frame: 0x141414 },
-      { a0: X(73.4), a1: X(79.4), sign: 'hardware', room: 'store', bright: 0.1, door: 'left', frame: 0x141414 },
+      { a0: X(64.6), a1: X(70.6), sign: 'mercantile', room: 'store', bright: 0.14, door: 'right', frame: 0x141414, letters: 'mercantile' },
+      { a0: X(73.4), a1: X(79.4), sign: 'hardware', room: 'store', bright: 0.1, door: 'left', frame: 0x141414, letters: 'hardware' },
     ],
     doors: [{ a: X(72), w: 1.9, h: 2.9, double: true, depth: 1.2, colour: 0x141414 }],
     sills: [],
@@ -298,7 +317,8 @@ function northFronts(w: WKit): void {
     top: 11,
     brick: 0x9a4c3a,
     groundH: 3.2,
-    shops: [{ a0: X(80.5), a1: X(86.4), sign: 'barber', room: 'parlour', bright: 0.3, door: 'right', awning: 'awning' }],
+    shops: [{ a0: X(80.5), a1: X(86.4), sign: 'barber', room: 'parlour', bright: 0.3, door: 'right', awning: 'awning', letters: 'barber' }],
+    lintel: 'key',
     doors: [{ a: X(87.8), w: 1.0, h: 2.4, depth: 0.6 }],
     sills: [4.2, 7.2],
     bays: [X(82), X(84.5), X(87)],
@@ -329,6 +349,23 @@ function northFronts(w: WKit): void {
   for (let i = 0; i < 3; i++) w.tbox(E, w.m.wood, 0x5a4a3a, 0.17, 3.0, 0.04, 4, X(50.08 + i * 0.17), 1.5, -6.04);
   w.iron(E, X(50.25), 2.2, -6.08, 0.5, 0.06, 0.03);
   w.sign(E, 'poster2', 0.42, 0.62, X(50.25), 1.6, -6.075, 0, 0);
+  // Over the boards the slot is bricked up flush with the fronts (and at the back, on the alley), to the Linden Arms's
+  // roof, where the planks close it: nothing is seen through between the two houses.
+  // (to the Linden Arms's parapet, 13.2: its front's top)
+  w.quad(E, w.m.brick, 0x5a3a30, 0.52, 13.2 - 2.95, X(50.25), (13.2 + 2.95) / 2, -6.0, 0, 0, 4);
+  w.tbox(E, w.m.stone, 0xc8bea8, 0.52, 0.2, 0.12, 2, X(50.25), 3.5, -5.94);
+  w.quad(w.zones.alleyE, w.m.brick, 0x4a3028, 0.52, ROOF2, X(50.25), ROOF2 / 2, -20.0, Math.PI, 0, 4);
+  drainpipe(w, new Face(w, E, '+z', X(50), X(50.5), -6), 0.25, ROOF2 - 0.3, 0.1);
+  // Behind every front, a dark lining 1.75 m in: whatever a seam between pieces might let through, it shows the
+  // inside of a house, not the sky.
+  for (const [x0, x1, top, zone] of [
+    [-1, 26, 13, W],
+    [30, 50, HER_FLOOR - 0.1, E],
+    [50.5, 64, ROOF2, E],
+    [64, 80, ROOF3, E],
+    [80, 89, 11, E],
+  ] as const)
+    w.quad(zone, w.m.paint, 0x0e0c0a, x1 - x0, top, (X(x0) + X(x1)) / 2, top / 2, -7.75);
 }
 
 /**
@@ -353,7 +390,7 @@ function whitlockFront(w: WKit): void {
         bright: lit ? 1.0 : 0.06,
         curtain: lit && i % 2 ? 0xc8a070 : undefined,
         panes: 2,
-        lintel: 'key',
+        lintel: fi === 0 ? 'hood' : 'key',
         stone,
       });
     });
@@ -376,14 +413,16 @@ function whitlockFront(w: WKit): void {
   for (let i = 0; i < 3; i++) w.tbox(f.g, w.m.stone, P.granite, 2.4, 0.15 * (i + 1), 0.34, 2, du, 0.075 * (i + 1), -0.17 - i * 0.34);
   w.tbox(f.g, w.m.stone, P.granite, 2.4, 0.45, D - 1.02, 2, du, 0.225, -1.02 - (D - 1.02) / 2);
   const leafH = 2.15;
+  // The back of the recess (closed round the leaves), the kit's panelled leaves, glazed onto the dark hall.
+  w.quad(f.g, w.m.stone, stone, 2.42, 3.02, du, 1.5, -D - 0.004, 0, 0, 2);
   for (const s of [-1, 1]) {
-    const lu = du + s * 0.47;
-    w.box(f.g, 0x2a1a10, lu, 0.45 + leafH / 2, -D + 0.03, 0.92, leafH, 0.06);
-    w.add(f.g, 'metal', 'box', P.glass, lu, 0.45 + leafH * 0.66, -D + 0.065, 0.6, 0.9, 0.01);
-    w.box(f.g, 0x2a1a10, lu, 0.45 + leafH * 0.2, -D + 0.07, 0.62, 0.5, 0.02);
+    const lu = du + s * 0.6;
+    w.piece(f.g, 'door_leaf', lu, 0.45, -D + 0.004, 1.18, leafH, 1, { paint: 0x2a1a10 });
+    w.fakeRoom(f.g, lu, 0.45 + leafH * 0.71, -D + 0.02, 0.86, leafH * 0.38, { room: 'hall', bright: 0.12 });
     w.add(f.g, 'metal', 'ball', 0x9a8450, du + s * 0.08, 1.45, -D + 0.1, 0.06, 0.06, 0.06);
   }
   w.box(f.g, 0x2a1a10, du, 0.45 + leafH + 0.03, -D + 0.04, 2.4, 0.06, 0.08);
+  w.letter(f.g, 'whitlock', 1.1, du, 2.8, -D + 0.03);
   w.fakeRoom(f.g, du, 2.8, -D + 0.02, 2.3, 0.3, { room: 'hall', bright: 0.3 });
   w.add(f.g, 'glow', 'ball', 0x4a3a2a, du, 2.85, -D / 2, 0.26, 0.26, 0.26, {}, 1);
   // The police notice on the left leaf; the surround, the name over it, a pair of pilasters, the string course.
@@ -440,13 +479,14 @@ function farFronts(w: WKit): void {
   };
   // A: a bakery and a hardware store (closed), B: a house and the florist, C: a house and the diner (lit, late),
   // D: two houses with their stoops recessed.
-  house(-1, 10, 13, 0x7a4a3a, { shops: [{ a0: X(0), a1: X(8.4), sign: 'bakery', room: 'store', bright: 0.08, door: 'right', awning: 'awningGreen' }], doors: [{ a: X(9.2), w: 1.0, h: 2.5 }] });
-  house(10, 22, 13, 0x9a8466, { stone: 0xd0c4ae, doors: [{ a: X(16), w: 1.4, h: 2.6, double: true, depth: 1.0 }], groundWins: [11.6, 13.8, 18.2, 20.4].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
-  house(22, 33, 11, 0x6a4034, { doors: [{ a: X(27.5), w: 1.2, h: 2.5, depth: 1.0 }], groundWins: [23.4, 25.4, 29.6, 31.6].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
-  house(33, 44, 11, 0x8a5a44, { shops: [{ a0: X(34), a1: X(42.6), sign: 'florist', room: 'store', bright: 0.1, door: 'left', awning: 'awning' }] });
-  house(44, 55, 14, 0xa89070, { stone: 0xd8ccb4, doors: [{ a: X(49.5), w: 1.5, h: 2.7, double: true, depth: 1.1 }], groundWins: [45.4, 47.4, 51.6, 53.6].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
-  house(55, 66, 14, 0x7a3a30, { shops: [{ a0: X(56), a1: X(65), sign: 'diner', room: 'diner', bright: 1.15, door: 'right', lit: true, frame: 0x6a1a14 }] });
-  house(66, 78, 12, 0x6e5244, { doors: [{ a: X(72), w: 1.2, h: 2.5, depth: 1.0 }], groundWins: [67.5, 69.7, 74.3, 76.5].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
+  // The bakery's window is dressed, and the diner is gone into (whitlock-diner.ts, 2026-12-21).
+  house(-1, 10, 13, 0x7a4a3a, { lintel: 'arch', shops: [{ a0: X(0), a1: X(8.4), sign: 'bakery', room: 'store', bright: 0.5, door: 'right', awning: 'awningGreen', letters: 'bakery', display: true }], doors: [{ a: X(9.2), w: 1.0, h: 2.5 }] });
+  house(10, 22, 13, 0x9a8466, { stone: 0xd0c4ae, lintel: 'key', lintel1: 'hood', doors: [{ a: X(16), w: 1.4, h: 2.6, double: true, depth: 1.0 }], groundWins: [11.6, 13.8, 18.2, 20.4].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
+  house(22, 33, 11, 0x6a4034, { lintel: 'arch', doors: [{ a: X(27.5), w: 1.2, h: 2.5, depth: 1.0 }], groundWins: [23.4, 25.4, 29.6, 31.6].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
+  house(33, 44, 11, 0x8a5a44, { shops: [{ a0: X(34), a1: X(42.6), sign: 'florist', room: 'store', bright: 0.1, door: 'left', awning: 'awning', letters: 'florist' }] });
+  house(44, 55, 14, 0xa89070, { stone: 0xd8ccb4, lintel: 'key', lintel1: 'hood', doors: [{ a: X(49.5), w: 1.5, h: 2.7, double: true, depth: 1.1 }], groundWins: [45.4, 47.4, 51.6, 53.6].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
+  house(55, 66, 14, 0x7a3a30, { lintel: 'arch', shops: [{ a0: X(56), a1: X(65), sign: 'diner', room: 'diner', bright: 1.15, door: 'right', lit: true, frame: 0x6a1a14, letters: 'diner', inside: dinerCards(w) }] });
+  house(66, 78, 12, 0x6e5244, { lintel: 'arch', doors: [{ a: X(72), w: 1.2, h: 2.5, depth: 1.0 }], groundWins: [67.5, 69.7, 74.3, 76.5].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
   house(78, 89, 12, 0x946a52, { doors: [{ a: X(83.5), w: 1.2, h: 2.5, depth: 1.0 }], groundWins: [79.4, 81.4, 85.6, 87.6].map((a) => ({ a: X(a), y: 1.0, w: 1.0, h: 1.6 })) });
   // The ends' sides on the cross streets.
   const side = (dir: '-x' | '+x', c: number, top: number, brick: number, zone: THREE.Group): void => {
@@ -454,6 +494,14 @@ function farFronts(w: WKit): void {
   };
   side('-x', X(-1), 13, 0x7a4a3a, w.zones.streetW);
   side('+x', X(89), 12, 0x946a52, w.zones.streetE);
+  // Their dark lining, 1.75 m in (as the north row's); not behind the diner, whose room is there.
+  for (const [x0, x1, top] of [
+    [-1, 22, 13],
+    [22, 44, 11],
+    [44, 55, 14],
+    [66, 89, 12],
+  ] as const)
+    w.quad(zoneOf(w, (x0 + x1) / 2), w.m.paint, 0x0e0c0a, x1 - x0, top - 0.3, (X(x0) + X(x1)) / 2, (top - 0.3) / 2, 7.75, Math.PI);
 }
 
 /** Upper floors' sills (2.9 m apart) that fit under a cornice at top − 0.85 with 1.5 m windows. */
@@ -479,11 +527,9 @@ function ends(w: WKit): void {
   block(X(102), X(120), -46, -12, 13, 0x8a6a5a);
   block(X(102), X(120), -12, 20, 11, 0x9a8470);
   block(X(102), X(120), 20, 46, 12, 0x8a7060);
-  // Up the cross streets: their far ends closed by more fronts.
-  block(X(-14), X(-1), -60, -46, 13, 0x8a7a66);
-  block(X(89), X(102), -60, -46, 12, 0x9a7a66);
-  block(X(-14), X(-1), 46, 60, 11, 0x8a7a66);
-  block(X(89), X(102), 46, 60, 11, 0x9a7a66);
+  // Up the cross streets they run on into the city (2026-12-21: their ends were closed by fronts; the user, from the
+  // avenue, "the road is blocked with buildings"): the city's own streets carry on from z ±46 (whitlock-city-streets.ts,
+  // which faces the step down from these pavements to its own).
   // The yards' walls on the cross streets (between the corner house and the back row), the back row's ends.
   for (const x of [-1.15, 89.15]) {
     w.tbox(w.zones.shell, w.m.brick, 0x6a4a3c, 0.3, 3.0, 5, 4, X(x), 1.5, -22.5);
@@ -554,150 +600,52 @@ function linden(w: WKit, s: WhitlockSolid): void {
 
 // ---------------------------------------------------------------- cars
 
-/** The side profile of a 1940s fastback's lower body (fenders, hood, trunk), wheel arches cut in; front at +x. */
-function bodyShape(L: number, wb: number, coupe: boolean): THREE.Shape {
-  const h = L / 2;
-  const s = new THREE.Shape();
-  const wr = 0.44;
-  s.moveTo(h - 0.02, 0.36);
-  s.lineTo(h + 0.02, 0.6);
-  s.quadraticCurveTo(h, 0.86, h - 0.3, 0.92);
-  s.lineTo(coupe ? 0.55 : 0.75, 1.0);
-  s.lineTo(coupe ? -0.6 : -1.15, 0.99);
-  s.quadraticCurveTo(-h + 0.12, 0.98, -h, 0.64);
-  s.lineTo(-h + 0.02, 0.38);
-  s.lineTo(-wb / 2 - wr - 0.04, 0.3);
-  s.absarc(-wb / 2, 0.36, wr, Math.PI, 0, true);
-  s.lineTo(wb / 2 - wr, 0.3);
-  s.absarc(wb / 2, 0.36, wr, Math.PI, 0, true);
-  s.lineTo(h - 0.02, 0.36);
-  return s;
-}
+/** Which of the 1940s fleet stands on each parked car's solid (whitlock-cars.ts), by its tag. */
+const PARKED: Record<string, LindenKind> = { sedan: 'sedan40', coupe: 'coupe40', van: 'van40' };
 
-/** The greenhouse: windscreen, roof, the sloping fastback. */
-function cabinShape(coupe: boolean): THREE.Shape {
-  const s = new THREE.Shape();
-  const f = coupe ? 0.55 : 0.75;
-  const r = coupe ? -0.6 : -1.15;
-  s.moveTo(f, 0.99);
-  s.lineTo(f - 0.48, 1.46);
-  s.quadraticCurveTo(f - 0.75, 1.52, (f + r) / 2, 1.52);
-  s.quadraticCurveTo(r + 0.4, 1.5, r, 0.98);
-  s.lineTo(f, 0.99);
-  return s;
-}
-
-function extrude(w: WKit, shape: THREE.Shape, depth: number, colour: number, bevel = 0.05): THREE.BufferGeometry {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 4 });
-  g.translate(0, 0, -depth / 2);
-  return w.bag.track(tint(g, colour));
-}
-
-interface CarParts {
-  g: THREE.Group;
-  L: number;
-  W: number;
-}
-
-/** A parked car's body (in its own frame: front at +x, centre at the origin, on the ground). */
-function carBody(w: WKit, zone: THREE.Object3D, s: WhitlockSolid, colour: number, coupe: boolean, facing: 1 | -1): CarParts {
-  const L = s.x1 - s.x0 - 0.1;
-  const W = s.z1 - s.z0 - 0.08;
-  const g = new THREE.Group();
-  g.position.set(X((s.x0 + s.x1) / 2), 0, (s.z0 + s.z1) / 2);
-  g.rotation.y = facing > 0 ? 0 : Math.PI;
-  zone.add(g);
-  const wb = 2.9;
-  const body = w.k.mesh(g, extrude(w, bodyShape(L, wb, coupe), W - 0.1, colour), w.m.metal, 0, 0, 0, 1, 1, 1, { shadow: true });
-  body.castShadow = true;
-  w.k.mesh(g, extrude(w, cabinShape(coupe), W - 0.42, P.glass, 0.03), w.m.metal, 0, 0, 0, 1, 1, 1, { shadow: true });
-  // The roof skin and pillars over the glass, in the body's colour.
-  const f = coupe ? 0.55 : 0.75;
-  const r = coupe ? -0.6 : -1.15;
-  w.add(g, 'metal', 'box', colour, (f + r) / 2 - 0.08, 1.565, 0, f - r - 0.75, 0.04, W - 0.4);
-  for (const side of [-1, 1]) {
-    const sz = side * (W / 2 - 0.2);
-    w.strut(g, 'metal', colour, [f, 0.99, sz], [f - 0.48, 1.46, sz], 0.06, 0.08);
-    w.strut(g, 'metal', colour, [r + 0.02, 0.98, sz], [r + 0.42, 1.48, sz], 0.12, 0.08);
-    if (!coupe) w.add(g, 'metal', 'box', colour, -0.2, 1.25, sz, 0.08, 0.5, 0.08);
-    // Running board, the door's seam and handle.
-    w.add(g, 'paint', 'box', 0x141414, 0, 0.33, side * (W / 2 - 0.05), wb - 0.9, 0.05, 0.16);
-    w.add(g, 'metal', 'box', P.chrome, 0.15, 0.88, side * (W / 2 - 0.02), 0.12, 0.025, 0.03);
-  }
-  // Wheels, hubcaps; bumpers, grille, lamps, the plate.
-  for (const wxp of [-wb / 2, wb / 2]) {
-    for (const side of [-1, 1]) {
-      w.add(g, 'paint', 'cyl', P.rubber, wxp, 0.36, side * (W / 2 - 0.2), 0.72, 0.22, 0.72, { rx: Math.PI / 2 });
-      w.add(g, 'metal', 'disc', P.chrome, wxp, 0.36, side * (W / 2 - 0.085), 0.34, 0.34, 1, { ry: side > 0 ? 0 : Math.PI });
-    }
-  }
-  for (const e of [-1, 1]) {
-    w.add(g, 'metal', 'rod', P.chrome, e * (L / 2 + 0.04), 0.42, 0, 0.11, 0.11, W + 0.02);
-    w.add(g, 'metal', 'box', P.chrome, e * (L / 2 - 0.02), 0.46, 0, 0.04, 0.05, W - 0.6);
-  }
-  w.add(g, 'metal', 'box', P.chrome, L / 2 + 0.01, 0.68, 0, 0.04, 0.32, 0.5);
-  for (let k = -2; k <= 2; k++) w.add(g, 'metal', 'box', 0x6a6a64, L / 2 + 0.03, 0.68, k * 0.09, 0.02, 0.3, 0.02);
-  for (const side of [-1, 1]) {
-    w.add(g, 'metal', 'ball', P.chrome, L / 2 - 0.22, 0.82, side * 0.6, 0.22, 0.22, 0.22);
-    w.add(g, 'glow', 'ball', 0x1a1612, L / 2 - 0.13, 0.82, side * 0.6, 0.06, 0.16, 0.16, {}, 1);
-    w.add(g, 'paint', 'ball', 0x4a0c0a, -L / 2 + 0.12, 0.78, side * 0.62, 0.12, 0.14, 0.1);
-  }
-  w.sign(g, 'plate', 0.32, 0.16, -L / 2 - 0.035, 0.55, 0, -Math.PI / 2, 0);
-  w.add(g, 'metal', 'box', P.chrome, L / 2 - 0.4, 0.95, 0, 0.3, 0.04, 0.05);
-  return { g, L, W };
-}
-
-function sedan(w: WKit, s: WhitlockSolid, coupe: boolean): void {
+/**
+ * A parked car (a model of the 1940s fleet), parked as traffic runs: facing east on the south side, west on the north;
+ * a wet patch under it. All of them in one mesh, in the east zone (one draw): the west one, at x 12, cannot be seen
+ * from the alley, the only place the east zone hides from.
+ */
+function parkedCar(w: WKit, cars: LindenCars, s: WhitlockSolid): void {
   const lx = (s.x0 + s.x1) / 2;
-  const colours = [0x3a1416, 0x1c2a22, 0x1a2234, 0x2a2a2c];
-  const colour = coupe ? 0x1e3326 : colours[Math.floor(lx) % colours.length];
-  // Parked as traffic runs: facing east on the south side, west on the north.
   const facing = (s.z0 + s.z1) / 2 > 0 ? 1 : -1;
-  carBody(w, zoneOf(w, lx), s, colour, coupe, facing);
+  cars.park(w.zones.streetE, s, PARKED[s.tag ?? ''] ?? 'sedan40', facing);
   w.puddle(X(lx) + 0.4, 0.011, (s.z0 + s.z1) / 2, 2.6, 1.0, 0);
 }
 
 /**
- * The patrol car: black with white doors, POLICE on them, a spotlight by the screen, the red lamp on the roof (its
- * dome's material pulses in update(), a reflector turns inside it). Parked facing west on the north kerb.
+ * The patrol car: the fleet's prowl car (black, white doors, POLICE, the spotlight, the red lamp and siren on the roof),
+ * in a group of its own (Whitlock.setPolice hides it, all of it). Over its painted lamp the beacon: a glowing dome and
+ * the reflector's two flares in one additive mesh that turns, its material pulsed in update(). Parked facing west on
+ * the north kerb. Two draws, the car and the beacon.
  */
-function policeCar(w: WKit, s: WhitlockSolid): Street['beacon'] {
+function policeCar(w: WKit, cars: LindenCars, s: WhitlockSolid): Street['beacon'] {
   const zone = zoneOf(w, (s.x0 + s.x1) / 2);
-  const car = carBody(w, zone, s, 0x0c0c0e, false, -1);
-  const { g, W } = car;
-  for (const side of [-1, 1]) {
-    const sz = side * (W / 2 - 0.035);
-    w.add(g, 'metal', 'box', 0xd8d8d4, 0.05, 0.66, sz, 1.6, 0.5, 0.03);
-    w.sign(g, 'police', 0.62, 0.31, 0.05, 0.68, side * (W / 2 - 0.015), side > 0 ? 0 : Math.PI, 0);
-  }
-  w.add(g, 'metal', 'cyl', P.chrome, 0.55, 1.42, W / 2 - 0.12, 0.12, 0.16, 0.12, { rz: Math.PI / 2 });
-  w.add(g, 'metal', 'cyl', P.chrome, -0.2, 1.6, 0.3, 0.16, 0.12, 0.16);
-  // The red lamp: a base, a dome (its own material), the reflector (an additive flare) turning inside.
-  w.add(g, 'metal', 'cyl', P.iron, -0.2, 1.585, -0.15, 0.26, 0.05, 0.26);
-  const mat = w.bag.track(new THREE.MeshBasicMaterial({ color: 0x5a0a06 }));
-  const dome = new THREE.Mesh(w.k.geo('ball', 0xffffff), mat);
-  dome.position.set(-0.2, 1.68, -0.15);
-  dome.scale.set(0.22, 0.2, 0.22);
-  dome.name = 'whitlock-police-lamp';
-  g.add(dome);
-  const spin = new THREE.Group();
-  spin.position.copy(dome.position);
-  spin.name = 'whitlock-police-flare';
+  const g = cars.own(zone, s, 'police40', -1, 'whitlock-police-car');
+  const mat = w.bag.track(
+    new THREE.MeshBasicMaterial({ color: 0x5a0a06, map: w.k.t.glow, vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  const at = (x: number, z: number, turn: number, sx: number, sy: number, sz: number): THREE.Matrix4 =>
+    new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn), new THREE.Vector3(sx, sy, sz));
+  // The dome: every UV at the glow's bright centre, so it shines evenly; the flares out either side of it.
+  const dome = w.k.geo('ball', 0xffffff).toNonIndexed().applyMatrix4(at(0, 0, 0, LAMP.d, LAMP.d * 0.9, LAMP.d));
+  const uv = dome.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5);
+  const parts = [dome, ...[0, Math.PI].map((a) => w.k.geo('disc', 0xff2a10, 1.2).toNonIndexed().applyMatrix4(at(Math.cos(a) * 0.12, Math.sin(a) * 0.12, -a + Math.PI / 2, 0.9, 0.5, 1)))];
+  const spin = new THREE.Mesh(w.bag.track(mergeGeometries(parts) ?? new THREE.BufferGeometry()), mat);
+  for (const p of parts) p.dispose();
+  spin.position.set(0, LAMP.y, LAMP.z);
+  spin.name = 'whitlock-police-lamp';
   g.add(spin);
-  for (const a of [0, Math.PI]) {
-    const fl = new THREE.Mesh(w.k.geo('disc', 0xff2a10, 1.2), w.m.pool);
-    fl.position.set(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12);
-    fl.rotation.y = -a + Math.PI / 2;
-    fl.scale.set(0.9, 0.5, 1);
-    spin.add(fl);
-  }
-  w.keep.push(dome, spin);
-  // The radio's handset hung in the open window, the window wound down (a dark slot), a cop's cap on the dash.
-  w.add(g, 'paint', 'box', 0x050505, -0.2, 1.18, W / 2 - 0.2, 0.9, 0.36, 0.02);
-  w.add(g, 'paint', 'box', 0x1a1a1a, -0.05, 1.05, W / 2 - 0.3, 0.1, 0.18, 0.06);
+  w.keep.push(spin);
   w.puddle(X((s.x0 + s.x1) / 2), 0.011, (s.z0 + s.z1) / 2, 3.0, 1.1, 0);
-  return { mat, spin };
+  return { mat, spin, parts: [g] };
 }
+
+/** The prowl car's roof lamp in its model (car_police40, front at −z): its centre, and the dome's size over it. */
+const LAMP = { y: 1.99, z: 0.2, d: 0.2 } as const;
 
 // ---------------------------------------------------------------- the avenue's furniture
 
@@ -726,7 +674,7 @@ function busStop(w: WKit, s: WhitlockSolid): void {
   w.sign(zone, 'busSign', 0.45, 0.45, X(20.4), 2.6, 4.42, Math.PI, 0);
   w.sign(zone, 'busSign', 0.45, 0.45, X(20.4), 2.6, 4.48, 0, 0);
   // A bin by it, a newspaper left on the perch.
-  w.add(zone, 'metal', 'cyl', 0x2a3a30, X(23.9), 0.42, 5.55, 0.42, 0.84, 0.42);
+  w.piece(zone, 'ashcan', X(23.9), 0.12, 5.55, 0.85, 0.95, 0.85, { ry: 0.6 });
   w.sign(zone, 'newspaper', 0.36, 0.24, cx - 0.4, 0.652, back - 0.18, 0.3, -Math.PI / 2);
   // The linden's planter by the bus stop (a rock pile lies in it).
   w.tbox(zone, w.m.stone, P.granite, 1.0, 0.26, 0.7, 2, X(17.6), 0.25, 4.85);
@@ -738,12 +686,8 @@ function hydrant(w: WKit, s: WhitlockSolid): void {
   const zone = zoneOf(w, (s.x0 + s.x1) / 2);
   const x = X((s.x0 + s.x1) / 2);
   const z = (s.z0 + s.z1) / 2;
-  const red = 0x7a1a14;
-  w.add(zone, 'metal', 'cyl', red, x, 0.18, z, 0.3, 0.12, 0.3);
-  w.add(zone, 'metal', 'cyl', red, x, 0.45, z, 0.22, 0.5, 0.22);
-  w.add(zone, 'metal', 'ball', red, x, 0.7, z, 0.24, 0.16, 0.24);
-  w.add(zone, 'metal', 'cyl6', red, x, 0.8, z, 0.06, 0.06, 0.06);
-  for (const a of [0, Math.PI / 2, Math.PI]) w.add(zone, 'metal', 'rod', red, x + Math.cos(a) * 0.14, 0.52, z + Math.sin(a) * 0.14, 0.09, 0.09, 0.1, { ry: -a + Math.PI / 2 });
+  // The kit's hydrant on the pavement, its pumper nozzle to the road.
+  w.piece(zone, 'hydrant', x, 0.12, z, 1, 1, 1, { ry: z < 0 ? 0 : Math.PI });
 }
 
 function bench(w: WKit, s: WhitlockSolid): void {
@@ -763,8 +707,8 @@ function bench(w: WKit, s: WhitlockSolid): void {
 }
 
 /** A police sawhorse: an A-frame each end, the striped top rail along its length (z). */
-function sawhorse(w: WKit, s: WhitlockSolid): void {
-  const zone = zoneOf(w, (s.x0 + s.x1) / 2);
+function sawhorse(w: WKit, s: WhitlockSolid, into?: THREE.Object3D): void {
+  const zone = into ?? zoneOf(w, (s.x0 + s.x1) / 2);
   const x = X((s.x0 + s.x1) / 2);
   const z0 = s.z0 + 0.12;
   const z1 = s.z1 - 0.12;
@@ -772,8 +716,11 @@ function sawhorse(w: WKit, s: WhitlockSolid): void {
     for (const sx of [-1, 1]) w.strut(zone, 'paint', 0xc8c0a8, [x + sx * 0.18, 0, z], [x, 0.92, z], 0.05, 0.08);
   }
   w.box(zone, 0xd8d0b8, x, 0.94, (z0 + z1) / 2, 0.05, 0.2, s.z1 - s.z0);
-  for (let i = 0; i < 4; i++) w.box(zone, 0x141414, x + 0.027, 0.94, s.z0 + 0.2 + i * 0.36, 0.004, 0.2, 0.17, { rx: 0.5 });
-  w.sign(zone, 'noParking', 0.56, 0.14, x + 0.028, 0.72, (z0 + z1) / 2, Math.PI / 2, 0);
+  // Striped and signed on the face he sees (the far end's barrier faces back west along the avenue).
+  const f = s.x0 > 80 ? -1 : 1;
+  const n = Math.max(4, Math.round((s.z1 - s.z0 - 0.4) / 0.36));
+  for (let i = 0; i < n; i++) w.box(zone, 0x141414, x + f * 0.027, 0.94, s.z0 + 0.2 + i * 0.36, 0.004, 0.2, 0.17, { rx: 0.5 });
+  w.sign(zone, 'noParking', 0.56, 0.14, x + f * 0.028, 0.72, (z0 + z1) / 2, (f * Math.PI) / 2, 0);
 }
 
 /** The tape: from one sawhorse to the other in front of the steps, and a cross over the Whitlock's doors. */
@@ -833,11 +780,33 @@ function barberPole(w: WKit, p: THREE.Object3D, u: number, d: number): void {
 function streetBits(w: WKit): void {
   const E = w.zones.streetE;
   const W = w.zones.streetW;
-  // A mailbox at the corner house; a fire alarm box on a post by the Linden Arms.
-  w.add(W, 'metal', 'box', 0x1c2a4a, X(25.2), 0.7, -5.6, 0.45, 0.9, 0.45);
-  w.add(W, 'metal', 'cyl', 0x1c2a4a, X(25.2), 1.15, -5.6, 0.45, 0.1, 0.45, { rx: Math.PI / 2 });
-  w.add(E, 'metal', 'cyl6', 0x7a1a14, X(64.8), 0.8, -4.45, 0.08, 1.6, 0.08);
-  w.add(E, 'metal', 'box', 0x7a1a14, X(64.8), 1.7, -4.45, 0.22, 0.32, 0.16);
+  // A mailbox at the corner house; a fire-alarm post by the Linden Arms (the kit's): where they always stood.
+  w.piece(W, 'mailbox', X(25.2), 0.12, -5.6);
+  w.piece(E, 'alarm', X(64.8), 0.12, -4.45);
+  // The newsdealer's box against the far side, by the diner; ash cans out for the morning; the florist's crates,
+  // stacked by its door; sidewalk cellar doors (steel, flush) at the hardware store and the bakery's neighbour.
+  w.piece(E, 'newsstand', X(67.4), 0.12, 5.99, 1, 1, 1, { ry: Math.PI });
+  for (const [x, z, ry] of [
+    [19.6, -5.66, 0.4],
+    [20.2, -5.7, 2.1],
+    [87.3, 5.64, 1.0],
+  ] as const)
+    w.piece(zoneOf(w, x), 'ashcan', X(x), 0.12, z, 1, 1, 1, { ry });
+  for (const [x, y, z, ry] of [
+    [43.25, 0.12, 5.72, 0.1],
+    [43.3, 0.44, 5.74, -0.06],
+    [43.9, 0.12, 5.7, -0.2],
+  ] as const)
+    w.piece(E, 'crate', X(x), y, z, 1, 1, 1, { ry: Math.PI + ry, tint: 0x8a7458 });
+  for (const [x, z] of [
+    [76.6, -5.25],
+    [14.4, 5.25],
+  ] as const) {
+    const zone = zoneOf(w, x);
+    w.add(zone, 'metal', 'box', 0x2a2c2a, X(x), 0.124, z, 1.6, 0.012, 0.95);
+    w.add(zone, 'metal', 'box', 0x111111, X(x), 0.131, z, 0.02, 0.004, 0.95);
+    for (const s of [-1, 1]) for (const k of [-0.3, 0.3]) w.add(zone, 'metal', 'box', 0x3a3a36, X(x) + s * 0.7, 0.132, z + k, 0.12, 0.006, 0.05);
+  }
   // The linden leaves on the pavement by the steps (detective mode shows them).
   const l = WHITLOCK_SPOTS.leaves;
   const rnd = w.k.rnd;

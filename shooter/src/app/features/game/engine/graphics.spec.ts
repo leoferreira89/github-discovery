@@ -7,7 +7,8 @@ describe('the Graphics setting (spec 0035 #5, #6)', () => {
     expect(pixelRatio(2, GRAPHICS_PRESETS.high)).toBe(1.25);
     expect(pixelRatio(1, GRAPHICS_PRESETS.high)).toBe(1);
     expect(pixelRatio(2, GRAPHICS_PRESETS.low)).toBeCloseTo(0.9375);
-    expect(GRAPHICS_PRESETS.low).toEqual({ renderScale: 0.75, moonShadow: false, lightPool: 4, skyDrift: false });
+    // The pool 4 → 3 (spec 0056 L6: light cards light the far lamps' walls).
+    expect(GRAPHICS_PRESETS.low).toEqual({ renderScale: 0.75, moonShadow: false, lightPool: 3, skyDrift: false, rainFull: false, groundDetail: false, characterDetail: false, antialias: 'fxaa' });
   });
 
   it('is kept in localStorage and tells whoever listens', () => {

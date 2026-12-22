@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markSurface } from '../wetness';
 import { mulberry32 } from '../layout';
 import type { ResourceBag } from '../kit';
 import {
@@ -102,11 +103,15 @@ export class DockKit {
       /** Lit glass, portholes, beacons: unlit, coloured (and made bright) by the geometry. */
       glow: t(new THREE.MeshBasicMaterial({ vertexColors: true })),
       /** The quay's wet slab. */
-      slab: std({ map: this.t.concrete, roughnessMap: this.t.concreteRough, roughness: 1, metalness: 0, envMapIntensity: 0.85 }),
+      slab: markSurface(std({ map: this.t.concrete, roughnessMap: this.t.concreteRough, roughness: 1, metalness: 0, envMapIntensity: 0.85 }), {
+        wet: 'ground',
+        pools: 0.8,
+        detail: { tile: 1.4, strength: 0.35 },
+      }),
       deck: std({ map: this.t.planks, color: 0x8a8378, roughness: 0.62, envMapIntensity: 0.5 }),
       wood: std({ map: this.t.planks, color: 0x6f7a6c, roughness: 0.8, envMapIntensity: 0.25 }),
-      brick: std({ map: this.t.brick, roughness: 0.82, envMapIntensity: 0.3 }),
-      quay: std({ map: this.t.quay, roughness: 0.6, envMapIntensity: 0.6 }),
+      brick: markSurface(std({ map: this.t.brick, roughness: 0.82, envMapIntensity: 0.3 }), { detail: { tile: 0.9, strength: 0.28 } }),
+      quay: markSurface(std({ map: this.t.quay, roughness: 0.6, envMapIntensity: 0.6 }), { wet: 'ground', pools: 0.3, detail: { tile: 1.0, strength: 0.3 } }),
       /** Corrugated steel (containers, the warehouse, tin roofs): coloured by the geometry. */
       corr: std({ map: this.t.corr, normalMap: this.t.corrNormal, normalScale: new THREE.Vector2(0.9, 0.9), vertexColors: true, roughness: 0.48, metalness: 0.35, envMapIntensity: 0.55 }),
       link: std({ map: this.t.link, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 }),

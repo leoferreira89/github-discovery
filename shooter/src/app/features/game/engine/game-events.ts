@@ -51,6 +51,8 @@ export interface HudSnapshot {
   medkits: number;
   /** Syringes (spec 0046; optional: 0 when absent). */
   syringes?: number;
+  /** Rolls and crullers from the Linden Diner (optional: 0 when absent). */
+  bread?: number;
   /** A syringe or a medkit in his hands: which, and how long it takes (for the crosshair's ring). */
   tending?: { name: string; seconds: number } | null;
   /** A reload's length (s), for the crosshair's ring (optional). */
@@ -93,6 +95,7 @@ export interface Pockets {
   money: number;
   syringes: number;
   medkits: number;
+  bread?: number;
   rocks: number;
   knuckles: boolean;
 }

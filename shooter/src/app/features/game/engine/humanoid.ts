@@ -58,6 +58,8 @@ export interface Motion {
   rate?: number;
   /** Radians he looks round from the hips up (positive: to his left), his feet staying put (look-twist.ts). */
   twist?: number;
+  /** A body he drags by the collar (2026-12-20): where the collar is (world). He bends to it, both hands on it. */
+  drag?: THREE.Vector3;
   /** Standing, stepping his feet round on the spot: 1 to his left, -1 to his right (only his legs do it). */
   turn?: number;
 }

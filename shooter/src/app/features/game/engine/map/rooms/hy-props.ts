@@ -1,13 +1,12 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { propLoader } from '../../prop-loader';
 import type { ResourceBag } from '../kit';
 import type { RoomKit } from './room-kit';
 
 /** One model on its own (spec 0054: the back room's crates, drawn instanced): its scene, or a rejection. */
 export function loadProp(dir: string, name: string): Promise<THREE.Object3D> {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !('fetch' in window)) return Promise.reject(new Error('no browser'));
-  const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('draco/'));
+  const loader = propLoader();
   return loader.loadAsync(`models/hy/${dir}/prop_${name}.glb`).then((gltf) => gltf.scene);
 }
 
@@ -49,7 +48,7 @@ export function hyProps<N extends string>(k: RoomKit, bag: ResourceBag, dir: str
    * once every model has loaded or failed. */
   const load = (onLoad?: (name: N, model: THREE.Object3D, at: THREE.Group) => void): Promise<void> => {
     if (typeof window === 'undefined' || typeof document === 'undefined' || !('fetch' in window)) return Promise.resolve();
-    const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('draco/'));
+    const loader = propLoader();
     const all: Promise<void>[] = [];
     for (const name of new Set(slots.map((s) => s.name))) {
       const one = loader

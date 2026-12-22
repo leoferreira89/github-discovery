@@ -3,6 +3,7 @@ import { tagInteractable } from '../../interact-highlight';
 import { mergeStatic } from '../static-batch';
 import { DOCK_SPOTS, dx } from './dock-layout';
 import type { DockKit } from './dock-kit';
+import { ATLAS, PAINT } from './dock-textures';
 import { C } from './dock-yard';
 
 /**
@@ -30,6 +31,10 @@ const STAR = 13.05;
 const MID = (PORT + STAR) / 2;
 const DECK = 3.2;
 const KEEL = -1.6;
+/** Straight runs per curve of her outline (the extrusion's, and her name's, so the letters lie on the plating). */
+const HULL_SEGMENTS = 10;
+/** How far her name stands off the plating (m). */
+const PAINT_OFF = 0.006;
 
 export function buildBoat(kit: DockKit): Boat {
   const group = new THREE.Group();
@@ -45,7 +50,7 @@ export function buildBoat(kit: DockKit): Boat {
   plan.quadraticCurveTo(X(213.5), STAR - 0.25, X(207), STAR);
   plan.lineTo(X(184), STAR);
   plan.quadraticCurveTo(X(182.4), MID, X(184), PORT);
-  const hullGeo = new THREE.ExtrudeGeometry(plan, { depth: DECK - KEEL, bevelEnabled: false, curveSegments: 10 });
+  const hullGeo = new THREE.ExtrudeGeometry(plan, { depth: DECK - KEEL, bevelEnabled: false, curveSegments: HULL_SEGMENTS });
   hullGeo.rotateX(Math.PI / 2).translate(0, DECK, 0);
   {
     const pos = hullGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -187,9 +192,14 @@ export function buildBoat(kit: DockKit): Boat {
   kit.add(group, 'metal', 'box', 0x2a2a28, X(212), DECK + 0.4, MID, 1.0, 0.8, 1.8);
   for (const s of [-1, 1]) kit.add(group, 'metal', 'cyl', 0x2a2a28, X(212), DECK + 0.5, MID + s * 1.1, 0.7, 0.4, 0.7, { rx: Math.PI / 2, shadow: false });
   kit.add(group, 'metal', 'box', 0x1a1a1a, X(212.6), DECK - 0.7, PORT + 0.35, 0.9, 1.1, 0.12, { ry: 0.35, shadow: false });
-  // Her name on the bow (the pier's side) and the stern.
-  kit.decal(group, 'paint', 'marigold', 3.2, 0.64, X(210.4), DECK - 0.55, PORT + 0.34, Math.PI + 0.33);
-  kit.decal(group, 'paint', 'marigold', 3.0, 0.6, X(182.38), DECK - 0.7, MID, -Math.PI / 2);
+  // Her name on the bow (the pier's side) and the stern, painted on the plating where it curves (2026-12-20, the user:
+  // "the Marigold letters are floating in the air"): laid on the same outline the hull is extruded from.
+  const plating = (a: [number, number], c: [number, number], b: [number, number]): THREE.Vector2[] =>
+    new THREE.QuadraticBezierCurve(new THREE.Vector2(...a), new THREE.Vector2(...c), new THREE.Vector2(...b)).getPoints(HULL_SEGMENTS);
+  const bow = plating([X(207), PORT], [X(213.5), PORT + 0.25], [X(216.5), MID]);
+  const stern = plating([X(184), STAR], [X(182.4), MID], [X(184), PORT]);
+  group.add(nameOnHull(kit, bow, X(210.4), 3.2, 0.64, DECK - 0.55));
+  group.add(nameOnHull(kit, stern, null, 3.0, 0.6, DECK - 0.7));
 
   // ---------------------------------------------------------------- the hatch in her side
   const hatch = new THREE.Group();
@@ -245,4 +255,66 @@ export function buildBoat(kit: DockKit): Boat {
   };
   update(0);
   return { group, lines, gangway, update };
+}
+
+/**
+ * Her name as a strip of the paint atlas along `outline` (a run of her plan outline, world x and z, going from right
+ * to left as seen from outside her), `w` long round the curve and `h` high, centred where the outline crosses
+ * `centreX` (or at its middle).
+ */
+function nameOnHull(kit: DockKit, outline: readonly THREE.Vector2[], centreX: number | null, w: number, h: number, y: number): THREE.Mesh {
+  // Arc length along the outline, and the point and outward normal at any length.
+  const at: number[] = [0];
+  for (let i = 1; i < outline.length; i++) at.push(at[i - 1] + outline[i].distanceTo(outline[i - 1]));
+  const sample = (s: number): { x: number; z: number; nx: number; nz: number } => {
+    let i = 1;
+    while (i < outline.length - 1 && at[i] < s) i++;
+    const a = outline[i - 1];
+    const b = outline[i];
+    const k = THREE.MathUtils.clamp((s - at[i - 1]) / (at[i] - at[i - 1] || 1), 0, 1);
+    const tx = b.x - a.x;
+    const tz = b.y - a.y;
+    const l = Math.hypot(tx, tz) || 1;
+    return { x: a.x + tx * k, z: a.y + tz * k, nx: tz / l, nz: -tx / l };
+  };
+  let mid = at[at.length - 1] / 2;
+  if (centreX !== null) {
+    for (let i = 1; i < outline.length; i++) {
+      const a = outline[i - 1];
+      const b = outline[i];
+      if ((a.x - centreX) * (b.x - centreX) <= 0 && a.x !== b.x) {
+        mid = at[i - 1] + ((centreX - a.x) / (b.x - a.x)) * (at[i] - at[i - 1]);
+        break;
+      }
+    }
+  }
+  const rect = PAINT.marigold;
+  const steps = 24;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let j = 0; j <= steps; j++) {
+    const s = mid - w / 2 + (w * j) / steps;
+    const p = sample(s);
+    const u = 1 - j / steps; // the word starts at the left, the outline's far end
+    const x = p.x + p.nx * PAINT_OFF;
+    const z = p.z + p.nz * PAINT_OFF;
+    pos.push(x, y - h / 2, z, x, y + h / 2, z);
+    const au = (rect[0] + u * rect[2]) / ATLAS;
+    uv.push(au, 1 - (rect[1] + rect[3]) / ATLAS, au, 1 - rect[1] / ATLAS);
+    if (j > 0) {
+      const q = (j - 1) * 2;
+      // Wound to face out from the plating.
+      idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(kit.bag.track(g), kit.m.decal);
+  m.castShadow = false;
+  m.receiveShadow = true;
+  return m;
 }

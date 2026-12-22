@@ -58,7 +58,7 @@ export function buildOfficeAlley(k: RoomKit, bag: ResourceBag, wallZ: number, al
 
   // ------------------------------------------------------------ the brick: tenement backs, windows, the lamp painted in
   /** Where light falls on a wall, in its own metres (u along it from its left end seen from in front, v up). */
-  type Pool = { u: number; v: number; r: number; rgb: string; a: number };
+  interface Pool { u: number; v: number; r: number; rgb: string; a: number }
   const PPM = 28;
   const brickWall = (len: number, h: number, seed: number, opts: { pools?: Pool[]; bays?: number; litShare?: number; door?: number; dark?: number } = {}) => {
     const r = mulberry32(seed);

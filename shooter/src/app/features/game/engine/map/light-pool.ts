@@ -94,6 +94,7 @@ export class LightPool {
   private assigner: PoolAssigner;
   private readonly sources: { light: THREE.PointLight; pos: THREE.Vector3 }[];
   private readonly scores: number[];
+  private readonly index = new Map<THREE.PointLight, number>();
   /** The next update takes the wanted lights at full strength (the first frame, back out of a door). */
   private snap = true;
 
@@ -106,6 +107,7 @@ export class LightPool {
       return { light, pos };
     });
     this.scores = this.sources.map(() => Infinity);
+    this.sources.forEach((s, i) => this.index.set(s.light, i));
     this.assigner = new PoolAssigner(size);
     this.resize(size);
   }
@@ -152,6 +154,14 @@ export class LightPool {
       l.decay = src.decay;
       l.intensity = src.intensity * slot.weight;
     });
+  }
+
+  /** How much of a source's light the pool is showing now (0: none of it, 1: a slot at full), for the light cards. */
+  weightOf(light: THREE.PointLight): number {
+    const i = this.index.get(light);
+    if (i === undefined) return 0;
+    for (const s of this.assigner.slots) if (s.source === i) return s.weight;
+    return 0;
   }
 
   /** A source that moves (the dock's searchlight, spec 0043): where it is now, in world coordinates. */

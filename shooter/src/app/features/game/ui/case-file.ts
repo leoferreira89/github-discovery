@@ -158,6 +158,14 @@ import { GameStore } from '../state/game-store';
                   <span class="num">{{ k.medkits }}</span>
                   <span class="use">{{ heal.medkit }}</span>
                 </li>
+                @if (k.bread) {
+                  <li>
+                    <img src="/ui/loot/loot_bread.png" alt="" />
+                    <span class="what">Bread</span>
+                    <span class="num">{{ k.bread }}</span>
+                    <span class="use">{{ heal.bread }}</span>
+                  </li>
+                }
                 <li [class.none]="!k.rocks">
                   <img src="/ui/loot/loot_note.png" alt="" class="blank" />
                   <span class="what">Rocks</span>
@@ -574,6 +582,7 @@ export class CaseFile {
   protected readonly heal = {
     syringe: `${codeLabel(bindings().syringe)} · ${HEALS.syringe.seconds} s · +${HEALS.syringe.share * 100}% health`,
     medkit: `${codeLabel(bindings().medkit)} · ${HEALS.medkit.seconds} s · +${HEALS.medkit.share * 100}% health`,
+    bread: `${codeLabel(bindings().eat)} · ${HEALS.bread.seconds} s · +${HEALS.bread.share * 100}% health`,
   };
 
   protected turn(): void {
