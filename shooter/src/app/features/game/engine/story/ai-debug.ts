@@ -13,13 +13,14 @@ import { sightPast, soundPast } from './sight-grid';
  * - from his eyes to Thomas's head, chest and hips: green clear, yellow through wire, red blocked;
  * - over his head, how sure he is (the bar), and what holds it back;
  * - every box near Thomas: white hides him, yellow is seen through, blue is an invisible wall;
+ * - along the ground, the way he is walking: blue, red while he is stuck;
  * - each sound a ring where it was made; a line to every man who heard it.
  */
 const BOXES_WITHIN = 25;
 const NOISE_STAYS = 2.5;
 const LOG = 40;
 
-const COLOR = { clear: 0x40ff60, part: 0xffd040, blocked: 0xff4030, focus: 0xffe070, side: 0x808890, hides: 0xffffff, unseen: 0x4080ff, noise: 0xff80ff } as const;
+const COLOR = { clear: 0x40ff60, part: 0xffd040, blocked: 0xff4030, focus: 0xffe070, side: 0x808890, hides: 0xffffff, unseen: 0x4080ff, noise: 0xff80ff, path: 0x40e0ff } as const;
 
 interface Noise {
   x: number;
@@ -97,6 +98,12 @@ export class AiDebug {
       for (const [see, point] of [[v.head, player.head(at).clone()], [v.chest, player.chest(at).clone()], [v.hips, player.hips(at).clone()]] as const) {
         this.line(e.x, e.y + EYE_HEIGHT, e.z, point.x, point.y, point.z, see === 0 ? COLOR.blocked : see < 1 ? COLOR.part : COLOR.clear);
       }
+    }
+    // The way he is walking, and how long he has made no headway.
+    let from: { x: number; z: number } = e;
+    for (const q of g.path) {
+      this.line(from.x, e.y + 0.15, from.z, q.x, (q.y ?? e.y) + 0.15, q.z, g.stuck > 0.5 ? COLOR.blocked : COLOR.path);
+      from = q;
     }
     // The meter: a bar 1 m long over his head, with a tick at "?" and at "goes to see".
     const f = forwardOf(g.enemy.facing + Math.PI / 2);

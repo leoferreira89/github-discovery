@@ -3,7 +3,7 @@ import type { Aabb } from '../collision';
 import type { Effects } from '../effects';
 import { type Enemy, hasLineOfSight } from '../enemy';
 import type { CaseNote, ChapterResults, ClueView, GameEvent, RoomView } from '../game-events';
-import { END, MACHINE_PARTS, QUAY_X, streetFloorY, YARD_X } from '../map/layout';
+import { END, MACHINE_PARTS, QUAY_X, streetFloorY, YARD_X, STREET_FLOOR } from '../map/layout';
 import { SCRIPTED_SEDAN } from '../map/cars';
 import { setLateEdition } from '../map/props';
 import { type FireLadder, LADDER_CLIMB } from '../map/fire-ladder';
@@ -17,8 +17,8 @@ import { FLAT2_SPOTS } from '../map/rooms/flat2';
 import { HALL_SPOTS } from '../map/rooms/hall';
 import { HARTS_ROOM_SPOTS } from '../map/rooms/harts-room';
 import { SHAFT_SPOTS } from '../map/rooms/shaft';
-import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH } from '../map/rooms/tunnel';
-import { BACKROOM_BOUNDS, BACKROOM_GUARDS, BACKROOM_NAV, BACKROOM_ORIGIN, BACKROOM_SPOTS } from '../map/rooms/backroom';
+import { TUNNEL_GUARDS, TUNNEL_SPOTS, YARD_HATCH, TUNNEL_BOUNDS } from '../map/rooms/tunnel';
+import { BACKROOM_BOUNDS, BACKROOM_GUARDS, BACKROOM_ORIGIN, BACKROOM_SPOTS } from '../map/rooms/backroom';
 import { Nav } from './nav';
 import type { Trace } from '../detective';
 import { BAR_SPOTS, BEHIND_BAR } from '../map/rooms/bar';
@@ -27,7 +27,7 @@ import { RANGE_SPOTS } from '../map/rooms/range';
 import { MORELLI } from '../shop';
 import { FLAT_SPOTS } from '../map/rooms/flat';
 import { HOTEL_SPOTS } from '../map/rooms/hotel';
-import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS } from '../map/rooms/hotel-floor';
+import { HOTEL_FLOOR_GUARDS, HOTEL_FLOOR_SPOTS, HOTEL_FLOOR_BOUNDS } from '../map/rooms/hotel-floor';
 import { PED_SPOTS, streetVoice } from '../map/pedestrians';
 import { RIVER_FERRY, RIVER_GATE_CHAIN, RIVER_GATE_LEAF, riverGateYaw, STORY_SPOTS } from '../map/story-dressing';
 import type { Physics } from '../physics';
@@ -127,7 +127,7 @@ export interface StoryHost {
   /** Morelli's counter (spec 0023). */
   openShop(): void;
   /** Is (x, z) in a working lamp's light (spec 0025)? */
-  litAt(x: number, z: number): boolean;
+  litAt(x: number, z: number, y?: number): boolean;
   /** How hard it rains, 0..1: the streaks and the rain's sound (spec 0042: it stops at the quay). */
   setRain(level: number): void;
   /** A rigged model from public/models (Draco, KTX2), or null if it would not load. */
@@ -595,7 +595,7 @@ const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
  * The Eye's five men in the back room (spec 0041 §4): the card man, his back to the crates; one walking the aisle; the
  * bookkeeper between his desk and the door; the tinsmith; and the bay man with the Thompson.
  */
-const BACKROOM_MEN: GuardSpec[] = [
+export const BACKROOM_MEN: GuardSpec[] = [
   // Six men in a house three times the size (spec 0053), who notice by degrees.
   { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', glance: { facing: 0, every: 14, hold: 3 } },
   { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'pistol', patrol: BACKROOM_GUARDS.aisle },
@@ -627,7 +627,7 @@ const BACKROOM_TRACES: readonly Trace[] = [
 const RING_YARD_AFTER = 5;
 
 /** The Eye's two men in the tunnel (spec 0025): one at the telephone, one walking the track. */
-const TUNNEL_MEN: GuardSpec[] = [
+export const TUNNEL_MEN: GuardSpec[] = [
   { id: 'phone', role: 'room', ...TUNNEL_GUARDS.phone, facing: Math.PI, kind: 'grunt', voice: 1, gun: 'pistol' },
   { id: 'track', role: 'room', ...TUNNEL_GUARDS.track[0], facing: -Math.PI / 2, kind: 'gunner', voice: 5, gun: 'tommy', patrol: TUNNEL_GUARDS.track },
 ];
@@ -640,7 +640,7 @@ const BARMAN_SHOO = [
   "Come on now. You want a drink, I'll pour it. Out you go.",
 ];
 
-const HOTEL_MEN: GuardSpec[] = [
+export const HOTEL_MEN: GuardSpec[] = [
   { id: 'cousin1', role: 'room', ...HOTEL_FLOOR_GUARDS.dresser, facing: Math.PI / 2, kind: 'grunt', voice: 3, gun: 'pistol' },
   { id: 'cousin2', role: 'room', ...HOTEL_FLOOR_GUARDS.window, facing: Math.PI, kind: 'gunner', voice: 2, gun: 'pistol' },
   // The man in the hall (spec 0027) walks it end to end, with the maid's pass key in his pocket.
@@ -657,7 +657,7 @@ const HOTEL_MEN: GuardSpec[] = [
   },
 ];
 
-const LOOKOUTS: GuardSpec[] = [
+export const LOOKOUTS: GuardSpec[] = [
   {
     id: 'agency',
     role: 'lookout',
@@ -714,7 +714,7 @@ const LOOKOUTS: GuardSpec[] = [
   },
 ];
 
-const YARD_GUARDS: GuardSpec[] = [
+export const YARD_GUARDS: GuardSpec[] = [
   {
     id: 'gate',
     role: 'yard',
@@ -783,7 +783,7 @@ const YARD_GUARDS: GuardSpec[] = [
  * with their lights (spec 0042): two down its length, one round the manifest's crates, and the slip's man at the
  * river gate, between Thomas and the car.
  */
-const AMBUSH: GuardSpec[] = [
+export const AMBUSH: GuardSpec[] = [
   { id: 'amb1', role: 'ambush', x: 95.4, z: -1.7, facing: Math.PI / 2, kind: 'gunner', voice: 1, gun: 'tommy', patrol: [{ x: 84, z: -2.2 }, { x: 70, z: -7 }, { x: 58, z: -6 }, { x: 70, z: -3 }] },
   { id: 'amb2', role: 'ambush', x: 95.4, z: 1.7, facing: Math.PI / 2, kind: 'grunt', voice: 2, patrol: [{ x: 84, z: 2.2 }, { x: 72, z: 7 }, { x: 60, z: 6 }, { x: 72, z: 3 }] },
   { id: 'amb3', role: 'ambush', x: 98.2, z: -1.8, facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'tommy', patrol: [{ x: 86, z: -1 }, { x: 79, z: -8.4 }, { x: 76, z: 0 }, { x: 83, z: 3 }] },
@@ -925,11 +925,11 @@ export class Chapter1 implements Chapter {
         this.sinceSpotted = 0;
       },
       peaceBroken: () => this.thought('peaceBroken'),
-      litAt: (x, z) => host.litAt(x, z),
+      litAt: (x, z, y) => host.litAt(x, z, y),
     };
     host.setRain(1); // it rains all night, until the quay (spec 0042)
     this.guards = new GuardSystem(guardHost);
-    this.guards.nav = new Nav(BACKROOM_NAV, () => host.boxes, BACKROOM_BOUNDS);
+    this.guards.nav = new Nav(() => host.boxes, [STREET_FLOOR, BACKROOM_BOUNDS, TUNNEL_BOUNDS, HOTEL_FLOOR_BOUNDS]);
     for (const s of [...LOOKOUTS, ...YARD_GUARDS, ...BACKROOM_MEN, ...TUNNEL_MEN, ...HOTEL_MEN]) this.guards.spawn(s);
     this.buildInteractables();
     host.sounds.preload([...GUNSHOTS, ...TOMMY, ...PUNCHES.slice(0, 2), ...THUDS.slice(0, 2), DOORS[0]]);

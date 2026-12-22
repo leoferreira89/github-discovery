@@ -602,6 +602,9 @@ export const END_WALLS: readonly Aabb[] = [
   wall(QUAY_X, QUAY_X + 1, -RIVER_ROAD_HALF - 1, RIVER_ROAD_HALF + 1), // the quay's edge
 ];
 
+/** Where men walk outdoors (spec 0057 N1, story/nav.ts): Delancey and the river road, to the quay. */
+export const STREET_FLOOR = { minX: -END - 2, maxX: QUAY_X, minZ: -BACK, maxZ: BACK, y: 0 } as const;
+
 /** Every collision box of the map. */
 export function collisionBoxes(): Aabb[] {
   return [

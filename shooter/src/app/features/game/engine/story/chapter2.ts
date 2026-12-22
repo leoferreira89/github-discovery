@@ -5,7 +5,7 @@ import type { CaseNote, ClueView } from '../game-events';
 import type { Highlightable } from '../interact-highlight';
 import { lootView, rollLoot } from '../loot';
 import { SCRIPTED_SEDAN } from '../map/cars';
-import { DOCK_GATES, DOCK_ROCKS, DOCK_SHOT, DOCK_SPOTS, DOCK_ZONES, dx, SEARCHLIGHT, YAW } from '../map/dock/dock-layout';
+import { DOCK_GATES, DOCK_ROCKS, DOCK_SHOT, DOCK_SPOTS, DOCK_ZONES, dx, SEARCHLIGHT, YAW, DOCK_FLOOR, inWarehouse } from '../map/dock/dock-layout';
 import { mergeStatic } from '../map/static-batch';
 import { XP } from '../progression';
 import { ROCK } from '../rock-throw';
@@ -14,6 +14,7 @@ import { voiceSlug } from '../sound-bank';
 import type { Chapter, DockSaved, DockStart } from './chapter';
 import type { StoryHost } from './chapter1';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
+import { Nav } from './nav';
 import { choreographClear, TAKEDOWNS } from './takedowns';
 import { THOMAS, THOMAS_READS } from './thomas-lines';
 
@@ -276,9 +277,11 @@ export class Chapter2 implements Chapter {
       },
       peaceBroken: () => undefined,
       // A working lamp, or the searchlight's pool.
-      litAt: (x, z) => host.litAt(x, z) || this.inBeam(x, z),
+      litAt: (x, z, y) => host.litAt(x, z, y) || this.inBeam(x, z),
+      indoors: (at) => inWarehouse(at.x),
     };
     this.guards = new GuardSystem(guardHost);
+    this.guards.nav = new Nav(() => host.boxes, DOCK_FLOOR);
     host.setRain(0); // it stopped at the quay (spec 0042); it comes back with the tone
     host.setAtmosphere(FOG, this.dawn);
     host.player.setCoat(true);

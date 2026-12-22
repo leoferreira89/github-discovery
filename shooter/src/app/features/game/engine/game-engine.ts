@@ -91,6 +91,10 @@ const STEPS_HEARD = 4.5;
 /** Landing (spec 0057): off a jump, off a double jump; and how much further anything carries on bare iron. */
 const LANDING_HEARD = { soft: 5, hard: 7 } as const;
 const IRON_RINGS = 1.6;
+const GRAVEL_CRUNCHES = 1.3;
+const RAIN_HIDES = 0.3;
+/** Above this (m) there are only roofs (her rooms are at 10.5). */
+const ROOFS_FROM = 12;
 /** At the top of the subway stairs (spec 0021). */
 const SUBWAY_LINES = [
   'Delancey Street station. Hart took the train when his knee was bad.',
@@ -1209,7 +1213,7 @@ export class GameEngine {
       },
       openShop: () => this.openShop(),
       // A lamp's reach, or (indoors) enough of the room's own light there: the dark is where guards are near-blind.
-      litAt: (x, z) => this.arena.lights.litAt(x, z) || (this.arena.lightAt(x, 1.2, z) ?? 0) >= ROOM_LIT,
+      litAt: (x, z, y = this.player.position.y) => this.arena.lights.litAt(x, z, y) || (this.arena.lightAt(x, 1.2, z) ?? 0) >= ROOM_LIT,
       enterRoom: (room, at) => this.setRoom(room, at),
       indoors: () => this.indoors,
       apartment: this.arena.apartment,
@@ -1890,7 +1894,7 @@ export class GameEngine {
       mode: this.mode,
       prompt: this.story ? (this.dragPrompt() ?? this.story.prompt ?? (this.indoors || this.atDock ? null : this.pedestrians.talkPrompt(this.player.position))) : null,
       awareness: this.story?.guards.awareness() ?? 'hidden',
-      shadow: !!this.story && !this.indoors && !this.arena.lights.litAt(this.player.position.x, this.player.position.z),
+      shadow: !!this.story && !this.indoors && !this.story.guards.lit(), // (what the men go by)
       maxHealth: this.player.maxHealth,
       reserve: this.arsenal.current.reserve,
       money: this.inventory.money,
@@ -2220,7 +2224,7 @@ export class GameEngine {
       const p = this.player.position;
       const lux = this.arena.lightAt(p.x, p.y + 1.2, p.z);
       this.darkTarget =
-        lux === null ? (this.mode === 'story' && !this.arena.lights.litAt(p.x, p.z) ? DARK_EYES.street : 0) : THREE.MathUtils.smoothstep(DARK_EYES.bright - lux, 0, DARK_EYES.bright - DARK_EYES.dark);
+        lux === null ? (this.mode === 'story' && !this.arena.lights.litAt(p.x, p.z, p.y) ? DARK_EYES.street : 0) : THREE.MathUtils.smoothstep(DARK_EYES.bright - lux, 0, DARK_EYES.bright - DARK_EYES.dark);
     }
     const rate = this.darkTarget > this.post.adapt ? DARK_EYES.adapt : DARK_EYES.recover;
     this.post.adapt = THREE.MathUtils.damp(this.post.adapt, this.darkTarget, rate, dt);
@@ -2242,10 +2246,10 @@ export class GameEngine {
     this.stepNoise -= dt;
     if (this.story && this.player.running && !this.player.crouching && this.stepNoise <= 0) {
       this.stepNoise = 0.6;
-      this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD * this.rings(p), 'steps', p.y);
+      this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD * this.carries(p), 'steps', p.y);
     }
     const landed = this.player.consumeLanding();
-    if (landed && this.story) this.story.guards.hearNoise(p.x, p.z, LANDING_HEARD[landed] * this.rings(p), 'steps', p.y);
+    if (landed && this.story) this.story.guards.hearNoise(p.x, p.z, LANDING_HEARD[landed] * this.carries(p), 'steps', p.y);
   }
 
   /**
@@ -2281,13 +2285,17 @@ export class GameEngine {
     this.rockAiming = held;
   }
 
-  /** Iron underfoot (a fire escape, a car's roof) rings: what he does on it carries further. */
-  private rings(p: THREE.Vector3): number {
+  /** How far his feet are heard: further on iron (a fire escape, a car's roof) and on a roof's gravel, less in the rain. */
+  private carries(p: THREE.Vector3): number {
+    return this.underfoot(p) * (this.indoors ? 1 : 1 - RAIN_HIDES * this.rainLevel);
+  }
+
+  private underfoot(p: THREE.Vector3): number {
     if (p.y < 0.3) return 1;
     for (const b of this.arena.boxes) {
       if (b.surface === 'metal' && Math.abs(b.maxY - p.y) < 0.2 && p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ) return IRON_RINGS;
     }
-    return 1;
+    return p.y > ROOFS_FROM ? GRAVEL_CRUNCHES : 1;
   }
 
   private readonly rockDir = new THREE.Vector3();

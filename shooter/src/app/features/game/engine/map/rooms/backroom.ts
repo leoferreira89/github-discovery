@@ -154,23 +154,8 @@ export const BACKROOM_GUARDS = {
   foreman: [at(15, -9), at(15, 2.5), at(10.5, 2.5)],
 } as const;
 
-/**
- * The corners a man walks through to get round the walls in here (story/nav.ts): each side of every doorway, the ends
- * and middles of the lanes between the shelving, and a few in each room.
- */
-export const BACKROOM_NAV = [
-  // Doorways, both sides.
-  [-12.8, -10], [-11.2, -10], [-15.8, -5.8], [-15.8, -4.2], [-12.8, -0.9], [-11.2, -0.9], [-15, 2.2], [-15, 3.8],
-  [-5.9, 2.2], [-5.9, 3.8], [2.3, 2.2], [2.3, 3.8], [-9.8, 9.2], [-8.2, 9.2], [5.2, -10.6], [6.8, -10.6],
-  [5.2, -2.2], [6.8, -2.2], [5.2, 7.6], [6.8, 7.6],
-  // The lanes: north end, cross aisle, south end.
-  ...[-10.8, -7, -3, 1, 4.8].flatMap((x) => [[x, -10.4], [x, -4.3], [x, 1.8]]),
-  // The rooms.
-  [-15, -8], [-17, -3], [-17, 0.6], [-13, 7], [-12, 10], [-6, 7.5], [1.4, 6.5], [4.5, 9],
-  [8, -9.5], [8, 0.5], [8, 4], [15, -9], [15, 2.5], [10.8, -3.4], [11.4, 5.6], [15.5, 7],
-].map(([x, z]) => at(x, z));
 /** The house's footprint (world), for the nav and for anything that asks "is he in there". */
-export const BACKROOM_BOUNDS = { minX: BACKROOM_ORIGIN.x - W / 2, maxX: BACKROOM_ORIGIN.x + W / 2, minZ: BACKROOM_ORIGIN.z - D / 2, maxZ: BACKROOM_ORIGIN.z + D / 2 } as const;
+export const BACKROOM_BOUNDS = { minX: BACKROOM_ORIGIN.x - W / 2, maxX: BACKROOM_ORIGIN.x + W / 2, minZ: BACKROOM_ORIGIN.z - D / 2, maxZ: BACKROOM_ORIGIN.z + D / 2, y: 0 } as const;
 
 /** The back room, the card table's cash (hidden once Thomas takes it), and the spare key on its board. */
 export interface Backroom extends Room {

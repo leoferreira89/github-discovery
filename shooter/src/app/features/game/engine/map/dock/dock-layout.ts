@@ -246,6 +246,11 @@ export function dockBoxes(): Aabb[] {
     ...(DOCK_SIGHT[b.kind] ? { sight: DOCK_SIGHT[b.kind] } : {}),
   }));
 }
+/** Where the men walk (spec 0057 N1, story/nav.ts): the strip from the gate road to the pier's end, one floor. */
+export const DOCK_FLOOR = [{ minX: dx(-0.8), maxX: dx(205), minZ: -DOCK_HALF, maxZ: DOCK_HALF, y: 0 }] as const;
+/** Inside Warehouse Seven: dark but for its two bulbs, so its men have their flashlights on. */
+export const inWarehouse = (x: number): boolean => x > dx(150.3) && x < dx(180.3);
+
 /** What the guards see through (spec 0057 P1): the wire, the searchlight's lattice mast, and between a rack's goods. */
 const DOCK_SIGHT: Partial<Record<DockSolidKind, Aabb['sight']>> = { fence: 'see', tower: 'see', rack: 'part' };
 /** What the solids are made of, where it isn't iron. */

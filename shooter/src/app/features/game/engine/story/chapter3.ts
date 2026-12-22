@@ -20,7 +20,7 @@ import {
   WHITLOCK_ZONES,
   WX,
   wx,
-  YAW,
+  YAW, WHITLOCK_DROPS, WHITLOCK_FLOORS,
 } from '../map/whitlock/whitlock-layout';
 import { XP } from '../progression';
 import { ROCK } from '../rock-throw';
@@ -29,6 +29,7 @@ import { voiceSlug } from '../sound-bank';
 import type { Chapter, DockSaved, DockStart } from './chapter';
 import type { StoryHost } from './chapter1';
 import { Guard, GuardHost, GuardSpec, GuardSystem, yawTo } from './guards';
+import { Nav } from './nav';
 import { choreographClear, TAKEDOWNS } from './takedowns';
 import type { Diner } from '../map/whitlock/whitlock-diner';
 import { mergeStatic } from '../map/static-batch';
@@ -429,11 +430,12 @@ export class Chapter3 implements Chapter {
       removeEnemy: (e) => host.removeEnemy(e),
       spotted: (g) => this.onSpotted(g),
       peaceBroken: () => undefined,
-      litAt: (x, z) => this.litAt(x, z),
-      indoors: () => this.inHerRooms(),
+      litAt: (x, z, y) => this.litAt(x, z, y),
+      indoors: (at) => this.inHerRooms(at),
       ignores: (g) => this.police.has(g) && !this.offLimits(),
     };
     this.guards = new GuardSystem(guardHost);
+    this.guards.nav = new Nav(() => host.boxes, WHITLOCK_FLOORS, WHITLOCK_DROPS);
     host.setRain(RAIN);
     host.setAtmosphere(FOG, 0);
     host.player.setCoat(true);
@@ -656,16 +658,14 @@ export class Chapter3 implements Chapter {
     return restricted(p.x - WX, p.y, p.z);
   }
 
-  private inHerRooms(): boolean {
-    const p = this.host.player.position;
+  private inHerRooms(p: { x: number; y: number; z: number } = this.host.player.position): boolean {
     const lx = p.x - WX;
     return p.y > HER_FLOOR - 0.6 && p.y < ROOF - 0.5 && lx > 30 && lx < 50 && p.z > -20 && p.z < -6;
   }
 
-  /** In a working lamp's light, on the floor it lights (his own floor: the lamps are 2D in the arena's list). */
-  private litAt(x: number, z: number): boolean {
-    if (!this.host.litAt(x, z)) return false;
-    const y = this.host.player.position.y;
+  /** In a working lamp's light, on the floor it lights. */
+  private litAt(x: number, z: number, y: number): boolean {
+    if (!this.host.litAt(x, z, y)) return false;
     return WHITLOCK_LAMPS.some((l) => Math.abs(y - l.floor) < 2.6 && Math.hypot(l.x - x, l.z - z) < l.reach * 0.8);
   }
 

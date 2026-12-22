@@ -1,4 +1,4 @@
-import { Nav } from './nav';
+import type { Nav, NavPoint, NavSpot } from './nav';
 import * as THREE from 'three';
 import { Aabb, resolveAgainstWorld } from '../collision';
 import { CONFIG } from '../config';
@@ -23,6 +23,7 @@ import {
   canSee,
   coneShare,
   EYE_HEIGHT,
+  forwardOf,
   hears,
   KILL_SIGHT,
   noticeTime,
@@ -198,10 +199,21 @@ export class Guard {
   burst = 0;
   patrolIndex = 0;
   pause = 0;
-  /** The way round the walls he is walking (story/nav.ts), where it leads, and how long he has made no headway on it. */
-  path: { x: number; z: number }[] = [];
-  pathTo: { x: number; z: number } | null = null;
-  stuckOnPath = 0;
+  /** The way he is walking (story/nav.ts), where it was asked to lead, and seconds until he may ask again. */
+  path: (NavPoint & { y?: number })[] = [];
+  pathTo: NavSpot | null = null;
+  pathAge = 0;
+  /** The nearest he has come to the next corner, how long he has made no headway to it, and where that was (STUCK). */
+  wayBest = Infinity;
+  stuck = 0;
+  bad: NavPoint | null = null;
+  /** Seconds left of a step back (stuck, or letting another man by); of standing, having given up getting there. */
+  backing = 0;
+  holding = 0;
+  /** He has given up on where he was going (until he is asked to go anywhere again). */
+  gaveUp = false;
+  /** Seconds before a man who has just seen him can do anything about it (spec 0057 P12): he turns, and draws. */
+  react = 0;
   /** How sure he is that there is someone there, 0..1 (AWARE): 1 is sure. `roused`: he has been sure enough to go and see. */
   notice = 0;
   roused = false;
@@ -316,10 +328,10 @@ export interface GuardHost {
   spotted(guard: Guard): void;
   /** The street's truce ended (spec 0011: lookouts fight). */
   peaceBroken(): void;
-  /** Is (x, z) in a working lamp's light (spec 0025)? */
-  litAt(x: number, z: number): boolean;
-  /** Inside a building (spec 0045)? Only there do the men need flashlights; the street at night they see by. */
-  indoors?(): boolean;
+  /** Is a man standing at (x, y, z) in a working lamp's light (spec 0025), with nothing between (spec 0057 P9)? */
+  litAt(x: number, z: number, y: number): boolean;
+  /** Is that spot inside a building (spec 0045)? Only there do the men need flashlights; the street at night they see by. */
+  indoors?(at: { x: number; y: number; z: number }): boolean;
   /**
    * This man pays him no mind where he is now (spec 0055: a policeman on Linden Avenue sees a man on the pavement, not
    * a trespasser; only past the tape, in the alley or on the fire escape is he someone to stop).
@@ -369,6 +381,17 @@ const TAKEDOWN_RANGE = 1.7;
 /** Seconds between looks at where the loose props lie; and that a man who has just lost Thomas still knows which way he went. */
 const LOOSE_CHECK = 0.25;
 const KEEPS_TRACK = 0.5;
+/** Making no headway for so long (s): another way; a step back and another way; and that's that. (Up a kerb takes him up to 0.7.) */
+const STUCK = { reroute: 0.9, back: 2, backFor: 0.45, giveUp: 4 } as const;
+/** A way is worked out afresh when its end moves, no oftener than `least`, and every `most` s anyway (a door may open). */
+const REPATH = { least: 0.35, most: 2.5 } as const;
+/** Milliseconds a frame spent finding ways ahead of need, until they are all known. */
+const WARM_MS = 0.6;
+/** Men keep this far apart (m); and one letting another by steps back this long (s). */
+const APART = 1.25;
+const YIELD = 0.8;
+/** Seconds from sure of him to doing something: at once near, a little more far off; caught out close behind. */
+const REACT = { least: 0.35, more: 0.25, close: 3, startled: 0.8 } as const;
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -392,13 +415,15 @@ function markerTexture(char: string, color: string): THREE.CanvasTexture {
 }
 
 export class GuardSystem {
-  /** A way round the walls for the men in one place (spec 0053), if the chapter has mapped one. */
+  /** The ways round everything on this map (spec 0057 N1), if the chapter has mapped one. */
   nav: Nav | null = null;
   readonly guards: Guard[] = [];
   /** The street's truce: lookouts only watch while it holds. */
   peace = true;
   /** The yard's one warning has been given and heeded; next time they fight. */
   yardWarned = false;
+  /** Thomas is in a lamp's light, this frame. */
+  private lampLit = false;
   /** Seconds since Thomas's muzzle last lit him up. */
   private sinceFlash = 99;
   private readonly markerMats: Record<'warn' | 'alert', THREE.SpriteMaterial>;
@@ -498,7 +523,7 @@ export class GuardSystem {
     for (const g of this.guards) {
       if (!g.alive) continue;
       const d = Math.hypot(g.enemy.position.x - p.x, g.enemy.position.z - p.z);
-      if (d > radius || d > soundReach(viewerOf(g), p.x, p.y + 1, p.z, radius, this.world)) continue;
+      if (d > radius || !this.hearsFrom(g, d, p.x, p.y, p.z, radius)) continue;
       // Shots from the street don't bring the yard out unless they're close.
       if (g.role === 'yard' && inPublic && d >= STREET_TO_YARD) continue;
       if (g.state === 'warn') {
@@ -539,9 +564,9 @@ export class GuardSystem {
       // (One on his way to a body has something better to look at.)
       if (!g.alive || !(g.unaware || (g.state === 'search' && !g.investigating))) continue;
       const d = Math.hypot(g.enemy.position.x - x, g.enemy.position.z - z);
-      if (d > radius || d > soundReach(viewerOf(g), x, y ?? g.enemy.position.y, z, radius, this.world)) continue;
+      if (d > radius || !this.hearsFrom(g, d, x, y ?? g.enemy.position.y, z, radius)) continue;
       if (g.role === 'lookout' && !this.peace) continue;
-      g.lastSeen.set(x, 0, z);
+      g.lastSeen.set(x, y ?? g.enemy.position.y, z);
       g.setState('search');
       g.stateTime = 0;
       g.listening = false;
@@ -644,7 +669,9 @@ export class GuardSystem {
   update(dt: number): void {
     this.sinceFlash += dt;
     this.host.player.head(this.headAt);
-    const indoors = this.host.indoors?.() === true;
+    const p = this.host.player.position;
+    this.lampLit = this.host.litAt(p.x, p.z, p.y);
+    this.nav?.warm(this.guards.filter((g) => g.alive).map((g) => g.enemy.position), WARM_MS);
     this.looseIn -= dt;
     if (this.looseIn <= 0) {
       this.looseIn = LOOSE_CHECK;
@@ -670,7 +697,6 @@ export class GuardSystem {
       // Gun up and on him while he has him in sight (or had, a moment ago): he keeps the aim as he moves.
       e.model.setAiming?.(!e.disarmed && g.state === 'alert' && g.unseen < 1.2);
       const moved = Math.hypot(e.position.x - before.x, e.position.z - before.z);
-      g.stuckOnPath = dt > 0 && moved / dt < 0.3 ? g.stuckOnPath + dt : 0;
       e.stride += moved * 1.8;
       e.updateVisuals(dt, dt > 0 ? moved / dt : 0);
       this.updateMarker(g);
@@ -678,7 +704,7 @@ export class GuardSystem {
       g.torchCheck -= dt;
       if (g.torchCheck <= 0) {
         g.torchCheck = TORCH_CHECK;
-        g.torch = g.spec.torch === true || (indoors && !this.host.litAt(e.position.x, e.position.z));
+        g.torch = g.spec.torch === true || (this.host.indoors?.(e.position) === true && !this.host.litAt(e.position.x, e.position.z, e.position.y));
       }
     }
     this.torches.update(
@@ -833,7 +859,8 @@ export class GuardSystem {
         return;
       }
       case 'leave': {
-        if (g.target && this.walkTo(g, g.target.x, g.target.z, 3.2, dt)) g.target = null;
+        // (Shut in, he waits at the door.)
+        if (g.target && this.walkTo(g, g.target.x, g.target.z, 3.2, dt) && Math.hypot(g.target.x - e.position.x, g.target.z - e.position.z) < 1.5) g.target = null;
         return;
       }
     }
@@ -878,8 +905,9 @@ export class GuardSystem {
         if (thomas < DISARMED.guarded && thomas < far) this.giveUpGun(g);
         else if (far > DISARMED.reach || !gun.resting) {
           g.pickingUp = 0;
-          if (far > DISARMED.reach) this.move(g, gx / far, gz / far, DISARMED.run, dt);
-          this.turnToward(g, yawTo(gx, gz), dt, 7);
+          if (far > DISARMED.reach) this.walkTo(g, gun.object.position.x, gun.object.position.z, DISARMED.run, dt);
+          else this.turnToward(g, yawTo(gx, gz), dt, 7);
+          if (g.gaveUp) this.giveUpGun(g);
           return;
         } else {
           // Over it: a moment to stoop, and it is in his hand again.
@@ -910,7 +938,6 @@ export class GuardSystem {
         g.cornered = 0;
         g.fleeStuck = 0;
         g.fleeBest = 0;
-        e.detourSign = e.detourSign === 1 ? -1 : 1;
       }
       return;
     }
@@ -922,8 +949,10 @@ export class GuardSystem {
     // Now and then, over his shoulder, while Thomas is near enough to hear it.
     if (g.disarmLine <= 0 && g.disarmTalk <= 0 && dist < DISARMED.safe * 0.6) this.disarmSays(g, DISARM_LINES.flee);
     const away = dist > 0.01 ? 1 / dist : 0;
-    this.move(g, -dx * away, -dz * away, DISARMED.run, dt);
-    this.turnToward(g, yawTo(-dx, -dz), dt, 7);
+    // Away from him, bent round whatever stands there.
+    const way = this.openWay(g, -dx * away, -dz * away);
+    this.move(g, way.x, way.z, DISARMED.run, dt);
+    this.turnToward(g, yawTo(way.x, way.z), dt, 7);
     if (dist > g.fleeBest + 0.25) {
       g.fleeBest = dist;
       g.fleeStuck = 0;
@@ -1081,7 +1110,10 @@ export class GuardSystem {
     g.investigating = null;
     g.unseen = at ? GIVE_UP * 0.5 : 0;
     g.lastSeen.copy(at ?? this.host.player.position);
-    g.fireCooldown = Math.max(g.fireCooldown, 0.7 + Math.random() * 0.6);
+    // Sure of him, he still has to turn and draw (spec 0057 P12): longer when he is caught out close behind.
+    const far = Math.hypot(g.lastSeen.x - g.enemy.position.x, g.lastSeen.z - g.enemy.position.z);
+    if (wasCalm) g.react = far < REACT.close && !g.view.seen ? REACT.startled : REACT.least + REACT.more * Math.min(1, far / 20);
+    g.fireCooldown = Math.max(g.fireCooldown, g.react + 0.25 + Math.random() * 0.4);
     // Seen (not just told, or come on a body): counts for the chapter's "times spotted", with the shout. The car's
     // men come with their own lines ("Alive, he said!", spec 0031 #11): no generic shout over them.
     if (wasCalm && !at) {
@@ -1106,7 +1138,7 @@ export class GuardSystem {
   private witnesses(victim: Guard): void {
     const at = victim.enemy.position.clone();
     at.y += 1;
-    const range = this.host.litAt(at.x, at.z) ? KILL_SIGHT.lit : KILL_SIGHT.dark;
+    const range = this.host.litAt(at.x, at.z, at.y - 1) ? KILL_SIGHT.lit : KILL_SIGHT.dark;
     for (const o of this.guards) {
       if (o === victim || !o.alive) continue;
       if (!canSee(viewerOf(o), at, range, this.world)) continue;
@@ -1131,7 +1163,7 @@ export class GuardSystem {
     for (const b of this.guards) {
       if (b.enemy.alive || b === g || g.noticed.has(b)) continue;
       const at = tmpB.set(b.enemy.position.x, b.enemy.position.y + BODY_HEIGHT, b.enemy.position.z);
-      const range = this.host.litAt(at.x, at.z) ? BODY_SIGHT.lit : BODY_SIGHT.dark;
+      const range = this.host.litAt(at.x, at.z, b.enemy.position.y) ? BODY_SIGHT.lit : BODY_SIGHT.dark;
       if (!canSee(me, at, range, this.world)) continue;
       g.noticed.add(b);
       g.investigating = b;
@@ -1167,7 +1199,7 @@ export class GuardSystem {
     if (dist > far) return false;
     let lit = this.lit();
     const beam = g.torch ? torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1) : 0;
-    const indoors = this.host.indoors?.() === true;
+    const indoors = this.host.indoors?.(p.position) === true;
     if (lit) v.range = far;
     // The street at night (spec 0045): they see by what light there is, only not as far. A dark room hides him
     // (2026-12-18): a man right there, or what a flashlight falls on.
@@ -1198,7 +1230,7 @@ export class GuardSystem {
   private litBehind(from: THREE.Vector3, dx: number, dz: number, dist: number): boolean {
     for (const past of SILHOUETTE) {
       const k = (dist + past) / (dist || 1);
-      if (this.host.litAt(from.x + dx * k, from.z + dz * k)) return true;
+      if (this.host.litAt(from.x + dx * k, from.z + dz * k, this.host.player.position.y)) return true;
     }
     return false;
   }
@@ -1220,10 +1252,8 @@ export class GuardSystem {
   }
 
   /** Thomas is near a lamp that still works, or his own muzzle flash just lit him up. */
-  private lit(): boolean {
-    if (this.sinceFlash < 0.4) return true;
-    const p = this.host.player.position;
-    return this.host.litAt(p.x, p.z);
+  lit(): boolean {
+    return this.sinceFlash < 0.4 || this.lampLit;
   }
 
   private fight(g: Guard, dt: number, sees: boolean, dist: number, dx: number, dz: number): void {
@@ -1242,28 +1272,47 @@ export class GuardSystem {
         return;
       }
     }
-    // To Thomas while he sees him; else to where he last did, round the walls if the place has a way mapped.
-    const goal = sees ? p.position : this.via(g, g.lastSeen.x, g.lastSeen.z);
-    const tx = goal.x;
-    const tz = goal.z;
-    const nx = (tx - e.position.x) / (Math.hypot(tx - e.position.x, tz - e.position.z) || 1);
-    const nz = (tz - e.position.z) / (Math.hypot(tx - e.position.x, tz - e.position.z) || 1);
-    if (!sees && Math.hypot(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z) < 0.6) {
-      // Where he last had him, and he isn't there: he looks about.
-      this.turnToward(g, e.facing + 1, dt, 2.6);
-      return;
-    }
-
     if (g.role === 'ambush') {
       g.engaged += dt;
       if (!g.lethal && ambushIntent(g.engaged, e.health / e.stats.health, this.sinceFlash) === 'kill') g.lethal = true;
-      if (!g.lethal) return this.subdue(g, dt, sees, dist, dx, dz, nx, nz);
     }
+    if (g.react > 0) {
+      g.react -= dt;
+      g.fireCooldown -= dt;
+      this.turnToward(g, yawTo(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z), dt, 7);
+      return;
+    }
+    // Where he last had him, or as near as he can get, and he isn't there: he looks about.
+    const end = g.path.length === 1 && g.pathTo && g.pathTo.x === g.lastSeen.x && g.pathTo.z === g.lastSeen.z ? g.path[0] : g.lastSeen;
+    if (!sees && Math.min(Math.hypot(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z), Math.hypot(end.x - e.position.x, end.z - e.position.z)) < 0.6) {
+      this.turnToward(g, e.facing + 1, dt, 2.6);
+      return;
+    }
+    // He keeps his distance with a clear shot; else he goes for him, round whatever is between (spec 0057 N6).
+    const pref = 11;
+    const shooter = e.kind !== 'grunt' && !(g.role === 'ambush' && !g.lethal);
+    const goes = !sees || !shooter || !g.view.clear || dist >= pref + 3;
+    let nx = dx / (dist || 1);
+    let nz = dz / (dist || 1);
+    if (goes) {
+      const to = this.follow(g, sees ? p.position : g.lastSeen, dt);
+      const d = Math.hypot(to.x - e.position.x, to.z - e.position.z);
+      nx = d > 0.15 ? (to.x - e.position.x) / d : 0;
+      nz = d > 0.15 ? (to.z - e.position.z) / d : 0;
+      if (g.holding > 0) {
+        g.holding -= dt;
+        nx = nz = 0;
+      }
+    }
+    // Which way he faces: Thomas if he sees him, else where he is going.
+    const face = sees ? yawTo(dx, dz) : nx || nz ? yawTo(nx, nz) : e.facing;
+
+    if (g.role === 'ambush' && !g.lethal) return this.subdue(g, dt, sees, dist, face, nx, nz);
 
     if (e.kind === 'grunt') {
       // The knife man: straight at him, and slash up close.
       if (dist > 1.4 || !sees) this.move(g, nx, nz, 5.2, dt);
-      this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
+      this.turnToward(g, face, dt, 7);
       g.fireCooldown -= dt;
       if (sees && g.view.clear && dist < 1.6 && g.fireCooldown <= 0 && Math.abs(p.position.y - e.position.y) < 1.5) {
         g.fireCooldown = 1.2;
@@ -1274,27 +1323,31 @@ export class GuardSystem {
     }
 
     // Gunmen keep their distance, side-step, and fire when they have a line.
-    const pref = 11;
     let mx = nx;
     let mz = nz;
-    g.pause -= dt;
-    if (g.pause <= 0) {
-      e.strafeSign = Math.random() < 0.5 ? 1 : -1;
-      g.pause = 1.4 + Math.random() * 1.6;
+    if (!goes) {
+      g.pause -= dt;
+      if (g.pause <= 0) {
+        e.strafeSign = Math.random() < 0.5 ? 1 : -1;
+        g.pause = 1.4 + Math.random() * 1.6;
+      }
+      if (dist < pref - 3) {
+        mx = -nx;
+        mz = -nz;
+      } else {
+        mx = -nz * e.strafeSign;
+        mz = nx * e.strafeSign;
+      }
+      // Never into a wall or off an edge: the other way, or he stands his ground.
+      if (!this.open(g, mx, mz)) {
+        if (dist >= pref - 3) e.strafeSign = e.strafeSign === 1 ? -1 : 1;
+        mx = -nz * e.strafeSign;
+        mz = nx * e.strafeSign;
+        if (!this.open(g, mx, mz)) mx = mz = 0;
+      }
     }
-    if (sees && !g.view.clear && dist < pref + 3) {
-      // He sees him, but a wire fence stands between them: along it, looking for the way round.
-      mx = -nz * e.strafeSign;
-      mz = nx * e.strafeSign;
-    } else if (sees && dist < pref - 3) {
-      mx = -nx;
-      mz = -nz;
-    } else if (sees && dist < pref + 3) {
-      mx = -nz * e.strafeSign;
-      mz = nx * e.strafeSign;
-    }
-    this.move(g, mx, mz, sees ? 2 : 3.4, dt); // in sight he steps (gun up); out of it he runs to where he saw him
-    this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
+    if (mx || mz) this.move(g, mx, mz, sees ? 2 : 3.4, dt); // in sight he steps (gun up); out of it he runs to where he saw him
+    this.turnToward(g, face, dt, 7);
 
     g.fireCooldown -= dt;
     if (!sees || !g.view.clear || g.fireCooldown > 0 || dist > 38) return;
@@ -1330,11 +1383,11 @@ export class GuardSystem {
    * The car's men taking him alive (spec 0031 #11): straight at him to use a sap or fists, and a gunman still out of
    * reach puts a round low, at his legs. Little damage, and none of it can kill him: it can only bring him down.
    */
-  private subdue(g: Guard, dt: number, sees: boolean, dist: number, dx: number, dz: number, nx: number, nz: number): void {
+  private subdue(g: Guard, dt: number, sees: boolean, dist: number, face: number, nx: number, nz: number): void {
     const p = this.host.player;
     const e = g.enemy;
     if (dist > AMBUSH.sap.reach - 0.3 || !sees) this.move(g, nx, nz, AMBUSH.closeSpeed, dt);
-    this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
+    this.turnToward(g, face, dt, 7);
     g.fireCooldown -= dt;
     if (!sees || !g.view.clear || g.fireCooldown > 0 || !p.alive) return;
     if (dist <= AMBUSH.sap.reach && Math.abs(p.position.y - e.position.y) < 1.5) {
@@ -1381,32 +1434,117 @@ export class GuardSystem {
     this.turnToward(g, looking ? gl.facing : g.post.facing, dt, 1.5);
   }
 
-  /** Walks toward (x, z); true once there. */
+  /** Walks to (x, z), round what is in the way; true once there, or as near as he can get, or he has given up. */
   private walkTo(g: Guard, x: number, z: number, speed: number, dt: number): boolean {
     const e = g.enemy;
     if (Math.hypot(x - e.position.x, z - e.position.z) < 0.5) return true;
-    // Round the walls, where the place has a way mapped (spec 0053).
-    const via = this.via(g, x, z);
-    const dx = via.x - e.position.x;
-    const dz = via.z - e.position.z;
-    const d = Math.hypot(dx, dz) || 1;
-    this.move(g, dx / d, dz / d, speed, dt);
+    const to = this.follow(g, { x, y: this.floorOf(g, x, z), z }, dt);
+    if (g.gaveUp) return true;
+    const dx = to.x - e.position.x;
+    const dz = to.z - e.position.z;
+    const d = Math.hypot(dx, dz);
+    // As near as he can get, by a way that was meant for here.
+    if (g.path.length === 1 && d < 0.5 && g.pathTo && Math.hypot(g.pathTo.x - x, g.pathTo.z - z) < 0.6) return true;
+    if (d < 0.01) return false;
+    // He faces where he walks, and slows for a sharp corner until he has turned.
+    const f = forwardOf(e.facing);
+    const ahead = (f.x * dx + f.z * dz) / d;
+    this.move(g, dx / d, dz / d, speed * THREE.MathUtils.clamp((ahead + 0.6) / 1.2, 0.2, 1), dt);
     this.turnToward(g, yawTo(dx, dz), dt, 6);
     return false;
   }
 
-  /** Where to step next to get to (x, z): the spot itself, or the next corner of the way round to it. */
-  private via(g: Guard, x: number, z: number): { x: number; z: number } {
+  /** How high the spot he is going to is: where he last saw Thomas, or his own floor. */
+  private floorOf(g: Guard, x: number, z: number): number {
+    return g.lastSeen.x === x && g.lastSeen.z === z ? g.lastSeen.y : g.enemy.position.y;
+  }
+
+  /**
+   * Where to step next to get to `to` (spec 0057 N3, N5): the next corner of the way there. Making no headway, he tries
+   * another way, then a step back and another, then gives it up.
+   */
+  private follow(g: Guard, to: NavSpot, dt: number): NavPoint {
     const nav = this.nav;
     const e = g.enemy.position;
-    if (!nav || !nav.inside(e.x, e.z) || !nav.inside(x, z)) return { x, z };
-    if (!g.pathTo || Math.hypot(g.pathTo.x - x, g.pathTo.z - z) > 0.75 || g.stuckOnPath > 1.5) {
-      g.path = nav.route({ x: e.x, z: e.z }, { x, z });
-      g.pathTo = { x, z };
-      g.stuckOnPath = 0;
+    if (!nav?.knows(e)) return to;
+    g.gaveUp = false;
+    g.pathAge += dt;
+    const was = g.pathTo;
+    const elsewhere = !was || Math.hypot(was.x - to.x, was.z - to.z) > 0.6 || Math.abs(was.y - to.y) > 1;
+    // Somewhere else altogether (the next leg of his beat): the old way is no use to him.
+    const anew = elsewhere && (!was || Math.hypot(was.x - to.x, was.z - to.z) > 2);
+    if (anew) g.stuck = 0;
+    if (anew || (elsewhere && g.pathAge > REPATH.least) || g.pathAge > REPATH.most) this.repath(g, nav, to);
+    while (g.path.length > 1 && (Math.hypot(g.path[0].x - e.x, g.path[0].z - e.z) < 0.35 || nav.clear(e, g.path[1]))) {
+      g.path.shift();
+      g.wayBest = Infinity;
     }
-    while (g.path.length > 1 && Math.hypot(g.path[0].x - e.x, g.path[0].z - e.z) < 0.45) g.path.shift();
-    return g.path[0] ?? { x, z };
+    const next = g.path[0] ?? to;
+    const d = Math.hypot(next.x - e.x, next.z - e.z);
+    if (d < g.wayBest - 0.04) {
+      g.wayBest = d;
+      g.stuck = 0;
+      if (g.bad && g.pathAge > 1) g.bad = null;
+    } else if (g.state === 'alert' && Math.hypot(to.x - e.x, to.z - e.z) < 2.5) {
+      g.stuck = 0; // (upon him, or waiting behind the others who are)
+    } else if (g.backing <= 0 && d > 0.5) {
+      const before = g.stuck;
+      g.stuck += dt;
+      const past = (s: number): boolean => before < s && g.stuck >= s;
+      if (past(STUCK.reroute) || past(STUCK.back)) {
+        const k = Math.min(1, 0.7 / d);
+        g.bad = { x: e.x + (next.x - e.x) * k, z: e.z + (next.z - e.z) * k };
+        if (g.stuck >= STUCK.back) g.backing = STUCK.backFor;
+        this.repath(g, nav, to);
+        g.wayBest = Math.hypot((g.path[0] ?? to).x - e.x, (g.path[0] ?? to).z - e.z);
+      } else if (past(STUCK.giveUp)) {
+        g.stuck = 0;
+        g.gaveUp = true;
+        g.holding = 1.5;
+        g.pathTo = null;
+      }
+    }
+    return g.path[0] ?? to;
+  }
+
+  private repath(g: Guard, nav: Nav, to: NavSpot): void {
+    g.path = nav.route(g.enemy.position, to, g.bad);
+    g.pathTo = { x: to.x, y: to.y, z: to.z };
+    g.pathAge = 0;
+    g.wayBest = Infinity;
+  }
+
+  /** Could he take a step that way: no wall there, and a floor? */
+  private open(g: Guard, mx: number, mz: number, far = 0.7): boolean {
+    const e = g.enemy.position;
+    if (this.nav?.knows(e) && !this.nav.clear(e, { x: e.x + mx * far, z: e.z + mz * far })) return false;
+    return !this.offEdge(g, mx, mz);
+  }
+
+  /** Up on a roof or a landing: is there nothing to stand on that way? */
+  private offEdge(g: Guard, mx: number, mz: number): boolean {
+    const e = g.enemy;
+    if (e.position.y < 1 || !e.character) return false;
+    // Already over it, on his way down: nothing to keep him from.
+    if (e.character.floorUnder(e.position.x, e.position.y, e.position.z) === null) return false;
+    return e.character.floorUnder(e.position.x + mx * 0.5, e.position.y, e.position.z + mz * 0.5) === null;
+  }
+
+  /** The way nearest to (mx, mz) that is open for a few steps: how a man running from Thomas gets round a corner. */
+  private openWay(g: Guard, mx: number, mz: number): NavPoint {
+    for (const a of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6]) {
+      const s = g.enemy.detourSign * a;
+      const x = mx * Math.cos(s) - mz * Math.sin(s);
+      const z = mx * Math.sin(s) + mz * Math.cos(s);
+      if (this.open(g, x, z, 1.8)) return { x, z };
+    }
+    return { x: mx, z: mz };
+  }
+
+  /** Does he hear it: straight, less what the walls take, or round by the doorways (spec 0057 P11)? */
+  private hearsFrom(g: Guard, d: number, x: number, y: number, z: number, radius: number): boolean {
+    if (d <= soundReach(viewerOf(g), x, y, z, radius, this.world)) return true;
+    return !!this.nav && Math.abs(y - g.enemy.position.y) < 2 && this.nav.distance({ x, y, z }, g.enemy.position) <= radius;
   }
 
   /** Knocked off his aim by a bullet: he gives ground the way it shoved him, and his next shot waits. */
@@ -1424,21 +1562,45 @@ export class GuardSystem {
     e.facing += THREE.MathUtils.clamp(diff, -rate * dt, rate * dt);
   }
 
-  /** Steps along (mx, mz) at `speed`, sliding round cover (as the arena's enemies do). */
+  /** Steps along (mx, mz) at `speed`, sliding along what he touches, and keeping out of the others' way (spec 0057 N4). */
   private move(g: Guard, mx: number, mz: number, speed: number, dt: number): void {
     const e = g.enemy;
-    if (e.detourTimer > 0) {
-      e.detourTimer -= dt;
-      const px = -mz * e.detourSign;
-      const pz = mx * e.detourSign;
-      mx = mx * 0.3 + px;
-      mz = mz * 0.3 + pz;
-      const l = Math.hypot(mx, mz) || 1;
-      mx /= l;
-      mz /= l;
+    if (g.backing > 0) {
+      g.backing -= dt;
+      if (!this.open(g, -mx, -mz)) return;
+      mx = -mx;
+      mz = -mz;
+      speed = Math.min(speed, 1.3);
+    } else {
+      const ax = mx;
+      const az = mz;
+      for (const o of this.guards) {
+        if (o === g || !o.enemy.alive) continue;
+        const ox = o.enemy.position.x - e.position.x;
+        const oz = o.enemy.position.z - e.position.z;
+        const d = Math.hypot(ox, oz);
+        if (d > APART || d < 0.01 || Math.abs(o.enemy.position.y - e.position.y) > 1) continue;
+        const ahead = (ax * ox + az * oz) / d;
+        const push = ((APART - d) / APART) * (ahead > 0 ? 1 : 0.35);
+        mx -= (ox / d) * push;
+        mz -= (oz / d) * push;
+        // Coming the other way: each keeps to his right.
+        if (ahead > 0.5) {
+          mx -= az * 0.7;
+          mz += ax * 0.7;
+          // No room to pass: the later of the two steps back.
+          if (g.state !== 'alert' && g.stuck > 0.4 && this.guards.indexOf(g) > this.guards.indexOf(o)) g.backing = YIELD;
+        }
+      }
+      const l = Math.hypot(mx, mz);
+      if (l > 1) {
+        mx /= l;
+        mz /= l;
+      }
     }
+    // Not off a roof, unless that is the way he means to go.
+    if (g.path[0]?.y === undefined && this.offEdge(g, mx, mz)) return;
     const step = speed * dt;
-    const before = { x: e.position.x, z: e.position.z };
     const pos = { x: e.position.x + mx * step, z: e.position.z + mz * step };
     if (e.character) {
       const res = e.character.move({ x: mx * step, y: -0.05, z: mz * step });
@@ -1450,17 +1612,6 @@ export class GuardSystem {
     }
     e.position.x = pos.x;
     e.position.z = pos.z;
-    const moved = Math.hypot(pos.x - before.x, pos.z - before.z);
-    if (step > 0 && moved < step * 0.35) {
-      e.stuckTime += dt;
-      if (e.stuckTime > 0.3) {
-        e.detourTimer = 1.2;
-        e.stuckTime = 0;
-        if (Math.random() < 0.3) e.detourSign = e.detourSign === 1 ? -1 : 1;
-      }
-    } else {
-      e.stuckTime = 0;
-    }
   }
 
   private updateMarker(g: Guard): void {

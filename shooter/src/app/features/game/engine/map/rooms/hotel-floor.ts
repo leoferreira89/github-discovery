@@ -53,6 +53,9 @@ const WIN309 = { from: 10.0, to: 11.0, y0: 0.9, y1: 2.4 };
 const at = (x: number, z: number) => ({ x: HOTEL_FLOOR_ORIGIN.x + x, z: HOTEL_FLOOR_ORIGIN.z + z });
 
 /** Where things are, in world coordinates. */
+/** The floor's footprint (world), for the ways round it (story/nav.ts). */
+export const HOTEL_FLOOR_BOUNDS = { minX: HOTEL_FLOOR_ORIGIN.x - W / 2, maxX: HOTEL_FLOOR_ORIGIN.x + W / 2, minZ: HOTEL_FLOOR_ORIGIN.z - D / 2, maxZ: HOTEL_FLOOR_ORIGIN.z + D / 2, y: 0 } as const;
+
 export const HOTEL_FLOOR_SPOTS = {
   /** Out of the elevator, looking down the corridor (east). */
   fromElevator: { ...at(WW + 1.0, CC), yaw: -Math.PI / 2 },

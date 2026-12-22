@@ -53,6 +53,7 @@ import { buildTunnel, buildYardHatch } from './map/rooms/tunnel';
 import type { RoomId } from './map/rooms';
 import type { Room } from './map/rooms/room-kit';
 import { Lamp, PropFactory } from './map/props';
+import { SightGrid } from './story/sight-grid';
 import { Rain, RAIN_CLOCK } from './map/rain';
 import { createRoad } from './map/road';
 import { addStoryDressing, RIVER_FERRY } from './map/story-dressing';
@@ -456,6 +457,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
   const outdoorBoxes = [...collisionBoxes(), ...dockBoxes(), ...whitlockBoxes(), ...herBoxes(), ...dinerBoxes()];
   const boxes = [...outdoorBoxes, ...office.boxes, ...roomList.flatMap((r) => r.boxes), ...hatch.boxes];
+  lights.world = new SightGrid(() => boxes);
   const proxyMat = bag.track(new THREE.MeshBasicMaterial());
   const streetProxies: THREE.Object3D[] = [];
   const colliders: THREE.Object3D[] = [ground, ...dock.ground, ...whitlock.ground, ...office.colliders, ...lightHitboxes, ...roomList.flatMap((r) => r.colliders)];

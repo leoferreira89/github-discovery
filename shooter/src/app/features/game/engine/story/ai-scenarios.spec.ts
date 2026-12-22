@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aabb } from '../collision';
 import { dockBoxes, dx } from '../map/dock/dock-layout';
-import { LANDINGS, whitlockBoxes, wx } from '../map/whitlock/whitlock-layout';
+import { LANDINGS, ROOF2, ROOF3, WHITLOCK_DROPS, WHITLOCK_FLOORS, whitlockBoxes, wx } from '../map/whitlock/whitlock-layout';
 import { segmentBlocked } from '../enemy';
 import type { Player } from '../player';
 import type { ThugLibrary } from '../thug-model';
 import { Guard, GuardHost, GuardSpec, GuardSystem } from './guards';
+import { Nav } from './nav';
 import { noticeTime } from './perception';
 
 // What the enemies should and shouldn't notice, on the maps' own boxes (spec 0057, 3.4): the user's reports as tests.
@@ -100,6 +101,66 @@ describe('what they notice (spec 0057)', () => {
     s.until(1.2, () => false);
     expect(g.view.clear).toBe(false);
     expect(s.host.shoot).not.toHaveBeenCalled();
+  });
+
+  /** The dock's ways, moved west with its boxes. */
+  const dockNav = (boxes: Aabb[]): Nav => new Nav(() => boxes, [{ minX: at(-0.8), maxX: at(205), minZ: -11, maxZ: 11, y: 0 }]);
+
+  it('3: a rock in the first lane: the man in the second walks round to it, never stuck', () => {
+    const boxes = dock();
+    const s = stage(boxes, { x: at(40), z: 0 }, false);
+    s.sys.nav = dockNav(boxes);
+    const g = s.man(at(96), -8, WEST);
+    // Far down the first lane, two blocks between: he doesn't hear it.
+    expect(s.sys.hearNoise(at(68), 8, 14, 'rock')).not.toContain(g);
+    // By the crossing he does, and gets there.
+    expect(s.sys.hearNoise(at(87), 1, 16, 'rock')).toContain(g);
+    let stuck = 0;
+    expect(s.until(14, () => ((stuck = Math.max(stuck, g.stuck)), Math.hypot(g.enemy.position.x - at(87), g.enemy.position.z - 1) < 0.8))).toBeLessThan(14);
+    expect(stuck).toBeLessThan(1);
+  });
+
+  it('a man walks his beat end to end, again and again', () => {
+    vi.restoreAllMocks();
+    const s = stage([], { x: 0, z: 40 }, false);
+    s.sys.nav = new Nav(() => [], [{ minX: -20, maxX: 20, minZ: -10, maxZ: 10, y: 0 }]);
+    const g = s.man(-5, 0, EAST, { patrol: [{ x: -5, z: 0 }, { x: 5, z: 0 }] });
+    for (const side of [1, -1, 1, -1]) expect(s.until(16, () => g.enemy.position.x * side > 4)).toBeLessThan(16);
+  });
+
+  it('two men meeting in a lane get by each other', () => {
+    const walls: Aabb[] = [-1.3, 1.3].map((z) => ({ minX: -20, maxX: 20, minY: 0, maxY: 3, minZ: z - 0.2, maxZ: z + 0.2 }));
+    const s = stage(walls, { x: 0, z: 40 }, false);
+    s.sys.nav = new Nav(() => walls, [{ minX: -20, maxX: 20, minZ: -10, maxZ: 10, y: 0 }]);
+    const a = s.man(-6, 0, EAST, { id: 'a' });
+    const b = s.man(6, 0, WEST, { id: 'b' });
+    s.sys.sendTo(a, 6, 0, 'room');
+    s.sys.sendTo(b, -6, 0, 'room');
+    let nearest = Infinity;
+    const t = s.until(20, () => {
+      nearest = Math.min(nearest, a.enemy.position.distanceTo(b.enemy.position));
+      return a.enemy.position.x > 4.5 && b.enemy.position.x < -4.5;
+    });
+    expect(t).toBeLessThan(20);
+    expect(nearest).toBeGreaterThan(0.4);
+  });
+
+  it('9: a man on a roof goes for him by the roof, and stops at its edge', () => {
+    const boxes = whitlockBoxes();
+    const nav = new Nav(() => boxes, WHITLOCK_FLOORS, WHITLOCK_DROPS);
+    const way = nav.route({ x: wx(77), y: ROOF3, z: -11 }, { x: wx(56), y: ROOF2, z: -13 });
+    for (const q of way) expect(q.x > wx(64) && q.x < wx(80) && q.z > -20 && q.z < -6).toBe(true);
+  });
+
+  it('a man takes a moment to turn and draw before he fires (P12)', () => {
+    vi.restoreAllMocks();
+    for (const z of [-3, -12]) {
+      const s = stage([], { x: 0, z, moving: true }, true);
+      const g = s.man(0, 0, NORTH);
+      s.until(8, () => g.state === 'alert');
+      expect(s.until(6, () => s.host.shoot.mock.calls.length > 0)).toBeGreaterThanOrEqual(0.5);
+      expect(s.host.shoot).toHaveBeenCalled();
+    }
   });
 
   it('4: a second rock moves a searching man', () => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SightGrid } from '../story/sight-grid';
 
 /**
  * Lights a bullet can put out (spec 0025): the street lamps, and the bare bulbs in the Eye's back room. A shot lamp
@@ -32,6 +33,13 @@ export function lightHitbox(l: ShootableLight, centre: THREE.Vector3, size: THRE
   m.userData['light'] = l;
   return m;
 }
+
+/** Right under a lamp (m) he is lit, whatever holds it up. */
+const UNDER = 1;
+const OUT_OF_GLASS = 0.45;
+const CHEST = 1.1;
+const lampPos = new THREE.Vector3();
+const chestPos = new THREE.Vector3();
 
 export class LightSet {
   readonly list: ShootableLight[] = [];
@@ -70,9 +78,20 @@ export class LightSet {
     }
   }
 
-  /** Is a man at (x, z) in a working light's reach? */
-  litAt(x: number, z: number): boolean {
-    for (const l of this.list) if (!l.broken && !l.off && Math.hypot(l.x - x, l.z - z) < l.reach) return true;
+  /** What stands in the lamps' light (spec 0057 P9): a wall or a crate throws a shadow. Set with the map's boxes. */
+  world: SightGrid | null = null;
+
+  /** Is a man standing at (x, y, z) in a working light's reach, with nothing solid between it and his chest? */
+  litAt(x: number, z: number, y = 0): boolean {
+    for (const l of this.list) {
+      const d = Math.hypot(l.x - x, l.z - z);
+      if (l.broken || l.off || d >= l.reach) continue;
+      if (!this.world || d < UNDER) return true;
+      // From a little way out of the glass, so that its own post or shade isn't in its way.
+      const at = l.light.getWorldPosition(lampPos);
+      chestPos.set(x, y + CHEST, z);
+      if (this.world.sight(at.lerp(chestPos, Math.min(0.5, OUT_OF_GLASS / d)), chestPos) > 0) return true;
+    }
     return false;
   }
 

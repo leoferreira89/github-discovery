@@ -1,7 +1,10 @@
 # 0057 — Enemy AI roadmap: what they see, what they hear, where they walk
 
 **Status:** Phase 1 built 2026-12-22 (P1-P8, B3, the straight-line half of P11, P13 v1; scenarios 1, 2, 4-8 in
-`story/ai-scenarios.spec.ts`). Phases 2 and 3 are not started. Where it differs from the plan below:
+`story/ai-scenarios.spec.ts`). Phase 2 built 2026-12-22 (N1-N7, P9-P12; scenarios 3 and 9, and every man's beat on every
+map in `story/nav.spec.ts`). Phase 3 is not started.
+
+Where phase 1 differs from the plan below:
 - A wire fence or a shut wire gate is seen through, but stops the guards' bullets: a man who only sees Thomas through
   wire doesn't fire, he walks along it.
 - The meter's distance comes from `noticeTime` alone (0.5 s at 2 m, 2.4 at 10, 3.5 far off); a second falloff on top
@@ -10,7 +13,18 @@
   is sure; outside the yard he only watches. Policemen use the same meter, and still never fight.
 - Sounds: a thin partition x0.5, a wall x0.35; what carries 30 m or more loses less (the square root).
 - Bodies and kills on a roof are looked for at the roof's height (they were looked for at the street's).
-- Still open from phase 1: rain and gravel (P11), the box/model audit (A7). The numbers are in `AWARE` (perception.ts).
+- Still open from phase 1: the box/model audit (A7). The numbers are in `AWARE` (perception.ts).
+
+Where phase 2 differs:
+- The floors are listed in each map's layout (`STREET_FLOOR`, `DOCK_FLOOR`, `WHITLOCK_FLOORS`); a dock's gate or a door is a
+  box with `moves`, asked about each time, so one graph serves all the dock. A man's width there is the widest capsule's.
+- The only way between floors is the drop from the Whitlock's roof to the Linden Arms (`WHITLOCK_DROPS`). No man climbs the
+  fire escape or a ladder; a man with no way to Thomas goes as near as his own floor lets him.
+- Another way after 0.9 s without headway, not 0.6: a kerb takes up to 0.7. Loose props aren't in the graph: he pushes them.
+- Light (P9) is still yes or no, not a level: in a lamp's reach with nothing solid between it and his chest, for the men and
+  for the HUD's IN SHADOW alike. Rooms go by the summed lamps as before, without shadows.
+- The rain hides up to 30% of his footsteps outdoors (every outdoor map); landings and steps on a roof's gravel carry 30% further.
+- The overlay draws each man's way (blue; red while he is stuck), not the whole graph.
 
 The plan was drawn 2026-12-20 by the technical director from a read of the guard code. The
 user: "The enemies are too stupid. Some times they see/hear you when they shouldn't, some times they don't see/hear you

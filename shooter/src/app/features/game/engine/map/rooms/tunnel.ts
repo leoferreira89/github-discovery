@@ -49,6 +49,9 @@ export const TUNNEL_SPOTS = {
   tally: at(15.5, S - 0.5),
 } as const;
 
+/** The tunnel's floor (world), for the ways round it (story/nav.ts). */
+export const TUNNEL_BOUNDS = { minX: TUNNEL_ORIGIN.x - W / 2, maxX: TUNNEL_ORIGIN.x + W / 2, minZ: TUNNEL_ORIGIN.z - D / 2, maxZ: TUNNEL_ORIGIN.z + D / 2, y: 0 } as const;
+
 /** The two men down here: one by the telephone, one walking the track. */
 export const TUNNEL_GUARDS = {
   phone: { ...at(1.2, S - 0.7), facing: Math.PI / 2 },

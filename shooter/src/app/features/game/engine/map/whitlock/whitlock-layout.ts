@@ -353,6 +353,18 @@ export function whitlockBoxes(): Aabb[] {
     ...(SIGHT[b.kind] && b.tag !== 'boards' && b.tag !== 'brick' ? { sight: SIGHT[b.kind] } : {}),
   }));
 }
+/** Where the men walk (spec 0057 N1, story/nav.ts): the avenue, the alley, her rooms, and each roof. */
+export const WHITLOCK_FLOORS = [
+  { minX: wx(-1), maxX: wx(89), minZ: -6, maxZ: 6, y: 0 },
+  { minX: wx(-1), maxX: wx(89), minZ: -25, maxZ: -20, y: 0 },
+  { minX: wx(30), maxX: wx(50), minZ: -20, maxZ: -6, y: HER_FLOOR },
+  { minX: wx(30), maxX: wx(50), minZ: -20, maxZ: -6, y: ROOF },
+  { minX: wx(50), maxX: wx(64), minZ: -20, maxZ: -6, y: ROOF2 },
+  { minX: wx(64), maxX: wx(80), minZ: -20, maxZ: -6, y: ROOF3 },
+] as const;
+/** Through the gap in the Whitlock's parapet and down onto the Linden Arms: the one roof a man can follow him to. */
+export const WHITLOCK_DROPS = [{ from: { x: wx(49.4), y: ROOF, z: -13 }, to: { x: wx(51.3), y: ROOF2, z: -13 } }] as const;
+
 /** What the guards see through (spec 0057 P1): iron railings and grating, wire, the sawhorses, a tank's legs. */
 const SIGHT: Partial<Record<WhitlockSolidKind, Aabb['sight']>> = { rail: 'see', landing: 'see', step: 'see', fence: 'see', tank: 'part' };
 
