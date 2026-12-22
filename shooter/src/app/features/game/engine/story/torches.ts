@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BEAM_GLSL, BEAM_UNIFORMS } from '../map/beam-mist';
+import { softLayer } from '../soft-layer';
 
 /**
  * The guards' flashlights (2026-12-18). A man standing in the dark has his on: held in the left hand, which on a Tommy
@@ -65,7 +66,7 @@ const BeamShader = {
       float face = pow(abs(dot(normalize(vNormalView), normalize(-vViewPos))), 1.4);
       // Gone as the camera comes into it (a wall of glare otherwise).
       float near = smoothstep(0.6, 3.0, length(vViewPos));
-      float mist = beamMistAt(vBeamWorld * 1.6) * beamLand(vBeamWorld.y, vFloor, 0.7);
+      float mist = beamMistAt(vBeamWorld * 1.6) * beamLand(vBeamWorld.y, vFloor, 0.7) * softFade(-vViewPos.z, 0.5);
       gl_FragColor = vec4(vec3(1.0, 0.88, 0.66) * opacity * along * face * near * mist, 1.0);
     }
   `,
@@ -149,7 +150,8 @@ export class GuardTorches {
   forget(h: Holder): void {
     const lamp = this.lamps.get(h);
     if (!lamp) return;
-    this.scene.remove(lamp.beam, lamp.lens);
+    softLayer.remove(lamp.beam);
+    this.scene.remove(lamp.lens);
     this.lamps.delete(h);
   }
 
@@ -168,7 +170,8 @@ export class GuardTorches {
       const beam = new THREE.Mesh(this.beamGeo, this.beamMat);
       beam.renderOrder = 2;
       const lens = new THREE.Mesh(this.lensGeo, this.lensMat);
-      this.scene.add(beam, lens);
+      softLayer.add(beam); // drawn after the scene: it fades into the wall it meets
+      this.scene.add(lens);
       lamp = { beam, lens, hand: undefined };
       this.lamps.set(h, lamp);
     }

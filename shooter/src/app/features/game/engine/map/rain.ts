@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FOG_UNIFORMS } from '../height-fog';
+import { LIT_GLSL, PARTICLE_LIGHT } from '../particles';
 
 const COUNT = 2600;
 /** Low (spec 0056 P1): half the streaks. */
@@ -23,6 +24,17 @@ const ROOF_UP = 70;
 export const ROOF_DEPTH = 160;
 /** The layer only the roof camera looks at: what can keep the rain off (opaque, still scenery). */
 const ROOF_LAYER = 6;
+
+/** How fast the world goes for the rain: 1, less in slow motion, 0 while it is paused (the engine sets it). */
+export const RAIN_CLOCK = { scale: 1 };
+
+/** The splashes (spec 0056 P2): this many at most, in this square round him (m), each spot's drop falling this often (s). */
+export const SPLASHES = 420;
+const SPLASH_SPAN = 22;
+const SPLASH_EVERY = 0.62;
+/** Of that, how long one is seen; how wide and high it is (m). */
+const SPLASH_SHOWN = 0.4;
+const SPLASH_SIZE = 0.16;
 
 /** What the roof map is drawn from. */
 export interface RoofSource {
@@ -61,6 +73,9 @@ export class Rain {
   private level = 1;
   private count = COUNT;
   private time = 0;
+  /** The drops breaking on whatever is open to the sky (a child of the streaks: hidden with them). */
+  readonly splash: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  private splashes = SPLASHES;
 
   constructor() {
     // position: the streak's place (x, z in 0..1 of the wrap) and which end (y: 0 foot, 1 top); its phase in the fall.
@@ -125,6 +140,8 @@ export class Rain {
     };
     this.mesh = new THREE.LineSegments(this.geometry, this.material);
     this.mesh.frustumCulled = false;
+    this.splash = splashMesh(u);
+    this.mesh.add(this.splash);
   }
 
   /** The roof map and where it lies (x0, z0, the camera's height): the wet ground reads it too (spec 0056 M5). */
@@ -138,10 +155,13 @@ export class Rain {
     this.level = Math.min(1, Math.max(0, level));
     this.material.opacity = 0.32 * this.level;
     this.geometry.setDrawRange(0, Math.round(this.count * this.level) * 2);
+    this.splash.geometry.instanceCount = Math.round(this.splashes * this.level);
+    this.splash.visible = this.splash.geometry.instanceCount > 0;
   }
 
-  /** The Graphics setting: all the streaks (High) or half (Low). */
-  setDetail(high: boolean): void {
+  /** The Graphics setting: all the streaks (High) or half (Low), and how many splashes. */
+  setDetail(high: boolean, splashes = SPLASHES): void {
+    this.splashes = Math.min(SPLASHES, splashes);
     this.count = high ? COUNT : COUNT_LOW;
     this.setLevel(this.level);
   }
@@ -153,7 +173,7 @@ export class Rain {
    */
   update(dt: number, focus: THREE.Vector3, roofs?: RoofSource): void {
     if (!this.mesh.visible) return; // indoors (spec 0035 #9)
-    this.time = (this.time + dt) % 600;
+    this.time = (this.time + dt * RAIN_CLOCK.scale) % 600;
     const u = this.uniforms;
     u.rainTime.value = this.time;
     u.rainFocus.value.copy(focus);
@@ -174,6 +194,8 @@ export class Rain {
   dispose(): void {
     this.geometry.dispose();
     this.material.dispose();
+    this.splash.geometry.dispose();
+    this.splash.material.dispose();
     this.roofTarget.depthTexture?.dispose();
     this.roofTarget.dispose();
     this.roofMaterial.dispose();
@@ -186,8 +208,8 @@ export class Rain {
       if (!o.visible || o === this.mesh || skip?.has(o)) return;
       const m = o as THREE.Mesh;
       if (m.isMesh && !(o as THREE.SkinnedMesh).isSkinnedMesh) {
-        const mat = m.material as THREE.Material;
-        const solid = !Array.isArray(m.material) && !mat.transparent && mat.depthWrite && mat.visible && mat.colorWrite !== false;
+        // (A car's body has several materials, some of them glass: the solid ones are enough.)
+        const solid = [m.material].flat().some((mat) => !mat.transparent && mat.depthWrite && mat.visible && mat.colorWrite !== false);
         if (solid) o.layers.enable(ROOF_LAYER);
         else o.layers.disable(ROOF_LAYER);
       }
@@ -217,4 +239,137 @@ export class Rain {
     scene.background = prevBg;
     this.uniforms.rainRoofAt.value.set(focus.x - ROOF_SPAN / 2, focus.z - ROOF_SPAN / 2, focus.y + ROOF_UP);
   }
+}
+
+/**
+ * The drops breaking (spec 0056 P2): a few droplets thrown up where one lands, all of it in the vertex shader. Each spot
+ * takes a new place in the square round him every time its drop falls, fixed in the world while it is seen. It lies on
+ * whatever the roof map has there: the street, a roof, a car's hood; nothing under them. The road and the walks have
+ * their rings in their own shader (wetness.ts), so a ring is drawn only on what stands off the ground.
+ */
+function splashMesh(rain: Record<string, THREE.IUniform>): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial> {
+  const geo = new THREE.InstancedBufferGeometry();
+  // Two quads: the droplets, turned to the eye (z 0), and the ring, flat (z 1).
+  const quad = (z: number): number[] => [-0.5, -0.5, z, 0.5, -0.5, z, 0.5, 0.5, z, -0.5, 0.5, z];
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([...quad(0), ...quad(1)]), 3));
+  geo.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
+  const seeds = new Float32Array(SPLASHES * 3);
+  for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
+  geo.setAttribute('splashSeed', new THREE.InstancedBufferAttribute(seeds, 3));
+  geo.instanceCount = SPLASHES;
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog]);
+  Object.assign(uniforms, rain, PARTICLE_LIGHT); // shared, not copied
+  const span = SPLASH_SPAN.toFixed(1);
+  const material = new THREE.ShaderMaterial({
+    name: 'rain-splashes',
+    uniforms,
+    vertexShader: /* glsl */ `
+      uniform vec3 rainFocus;
+      uniform float rainTime;
+      uniform sampler2D rainRoof;
+      uniform vec3 rainRoofAt;
+      uniform vec4 rainDry[4];
+      uniform float rainDryY[4];
+      attribute vec3 splashSeed;
+      varying vec2 vAt;
+      varying vec3 vLit;
+      varying vec3 vDrop; // how far through it is, its own number, 1 the ring
+      #include <fog_pars_vertex>
+      ${LIT_GLSL}
+      float roofTexel( vec2 cell ) {
+        float d = texture2D( rainRoof, ( vec2( cell.x, ${ROOF_TEXELS.toFixed(1)} - 1.0 - cell.y ) + 0.5 ) / ${ROOF_TEXELS.toFixed(1)} ).r;
+        return d < 0.9999 ? rainRoofAt.z - mix( 0.1, ${ROOF_DEPTH.toFixed(1)}, d ) : -1e4;
+      }
+      void main() {
+        float beat = rainTime / ${SPLASH_EVERY.toFixed(3)} + splashSeed.z;
+        float turn = floor( beat );
+        float k = ( beat - turn ) / ${SPLASH_SHOWN.toFixed(2)};
+        vec4 mvPosition = vec4( 0.0, 0.0, 1.0, 1.0 );
+        vAt = position.xy * 2.0;
+        vLit = vec3( 0.0 );
+        vDrop = vec3( k, fract( splashSeed.z * 7.31 + turn * 0.6180 ), position.z );
+        gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+        if ( k < 1.0 ) {
+          vec2 spot = fract( splashSeed.xy + turn * vec2( 0.754877, 0.569840 ) ) * ${span};
+          vec2 xz = rainFocus.xz + mod( spot - rainFocus.xz + 0.5 * ${span}, ${span} ) - 0.5 * ${span};
+          // How high the open-to-the-sky surface is there: between the map's four nearest texels. Where they disagree is
+          // an edge: only right by a texel's middle is it known (a car's hood is hardly wider than two of them).
+          vec2 c = ( xz - rainRoofAt.xy ) / ${ROOF_SPAN.toFixed(1)} * ${ROOF_TEXELS.toFixed(1)} - 0.5;
+          vec2 f = fract( c );
+          c -= f;
+          float a00 = roofTexel( c );
+          float a10 = roofTexel( c + vec2( 1.0, 0.0 ) );
+          float a01 = roofTexel( c + vec2( 0.0, 1.0 ) );
+          float a11 = roofTexel( c + vec2( 1.0, 1.0 ) );
+          float lo = min( min( a00, a10 ), min( a01, a11 ) );
+          float hi = max( max( a00, a10 ), max( a01, a11 ) );
+          float high = mix( mix( a00, a10, f.x ), mix( a01, a11, f.x ), f.y );
+          bool ok = lo > -1e3;
+          if ( hi - lo > 0.2 ) {
+            vec2 mid = abs( f - step( 0.5, f ) );
+            high = f.y < 0.5 ? ( f.x < 0.5 ? a00 : a10 ) : ( f.x < 0.5 ? a01 : a11 );
+            ok = high > -1e3 && max( mid.x, mid.y ) < 0.3;
+          }
+          vec3 at = vec3( xz.x, high, xz.y );
+          for ( int i = 0; i < 4; i ++ ) {
+            vec4 b = rainDry[ i ];
+            if ( at.x > b.x && at.x < b.y && at.z > b.z && at.z < b.w && at.y < rainDryY[ i ] ) ok = false;
+          }
+          bool ring = position.z > 0.5;
+          if ( ring && at.y < 0.3 ) ok = false;
+          if ( ok ) {
+            vLit = litAtPoint( at + vec3( 0.0, 0.05, 0.0 ) );
+            float size = ${SPLASH_SIZE.toFixed(3)} * ( 0.7 + 0.6 * vDrop.y );
+            if ( ring ) mvPosition = viewMatrix * vec4( at + vec3( position.x, 0.0, position.y ) * size + vec3( 0.0, 0.012, 0.0 ), 1.0 );
+            else {
+              mvPosition = viewMatrix * vec4( at + vec3( 0.0, size * 0.42, 0.0 ), 1.0 );
+              mvPosition.xy += position.xy * size;
+            }
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        }
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vAt;
+      varying vec3 vLit;
+      varying vec3 vDrop;
+      #include <fog_pars_fragment>
+      void main() {
+        float k = vDrop.x;
+        float a = 0.0;
+        // As wide as a pixel at least, and as much fainter for it: far drops are a glimmer, not a flicker.
+        float px = max( fwidth( vAt.x ), fwidth( vAt.y ) );
+        if ( vDrop.z > 0.5 ) {
+          float w = max( 0.07, px );
+          float r = 0.15 + 0.75 * k;
+          a = ( 1.0 - smoothstep( 0.0, w, abs( length( vAt ) - r ) ) ) * ( 1.0 - k ) * 0.5 * 0.07 / w;
+        } else {
+          float r = 0.075;
+          float w = max( r, px * 0.8 );
+          for ( int i = 0; i < 4; i ++ ) {
+            float n = fract( vDrop.y * 5.7 + float( i ) * 0.381966 );
+            vec2 p = vec2( ( float( i ) - 1.5 + n - 0.5 ) * 0.52 * k, -0.85 + ( 2.2 + 1.5 * n ) * k - ( 2.5 + 1.2 * n ) * k * k );
+            a += 1.0 - smoothstep( w * 0.4, w, length( ( vAt - p ) * vec2( 1.0, 0.75 ) ) );
+          }
+          a = min( a, 1.0 ) * ( r * r ) / ( w * w ) * ( 1.0 - k * k );
+        }
+        if ( a < 0.01 ) discard;
+        gl_FragColor = vec4( vec3( 0.75, 0.83, 0.95 ) * ( vLit * 2.6 + 0.05 ), 1.0 );
+        #include <fog_fragment>
+        gl_FragColor.a = min( a, 1.0 ) * 0.9;
+      }
+    `,
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'rain-splashes';
+  mesh.frustumCulled = false;
+  mesh.raycast = () => undefined;
+  mesh.userData['noBatch'] = true;
+  return mesh;
 }

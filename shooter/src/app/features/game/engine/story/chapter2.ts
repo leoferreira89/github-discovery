@@ -6,6 +6,7 @@ import type { Highlightable } from '../interact-highlight';
 import { lootView, rollLoot } from '../loot';
 import { SCRIPTED_SEDAN } from '../map/cars';
 import { DOCK_GATES, DOCK_ROCKS, DOCK_SHOT, DOCK_SPOTS, DOCK_ZONES, dx, SEARCHLIGHT, YAW } from '../map/dock/dock-layout';
+import { mergeStatic } from '../map/static-batch';
 import { XP } from '../progression';
 import { ROCK } from '../rock-throw';
 import { pick, SFX, STREET } from '../sfx';
@@ -1000,6 +1001,7 @@ export class Chapter2 implements Chapter {
         m.rotation.set(a, a * 1.7, a * 0.6);
         pile.add(m);
       }
+      mergeStatic(pile); // one draw, not five (spec 0056 E5)
       pile.position.set(at.x, 0, at.z);
       this.host.scene.add(pile);
       this.rockMeshes.push(pile);

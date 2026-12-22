@@ -1,19 +1,22 @@
+import { SOFT_GLSL, SOFT_UNIFORMS } from '../soft-layer';
+
 /**
  * Light shafts that land and carry mist (spec 0056 A2), shared by the dock's searchlight and the guards' torches:
  * slow drifting 3D noise through the beam (dust and mist rolling through it), and a soft fade where the beam meets
  * the ground it falls on, so it lands instead of cutting into it.
  *
- * Not done with the scene's depth (A1): the beams are drawn in the main pass, whose depth is the buffer being drawn
- * into, and WebGL won't sample that (a feedback loop: INVALID_OPERATION, measured). They land on the ground plane
- * under them instead, which is where the searchlight and a torch tilted down meet anything. Low: no mist (`beamMist`).
+ * Against a wall, a crate or a man they fade by the scene's depth (`softFade`): they are drawn after the scene, in the
+ * soft layer (soft-layer.ts). Low: no mist (`beamMist`).
  */
 export const BEAM_UNIFORMS = {
   beamTime: { value: 0 },
   /** 1: the mist moves through the beams (High); 0: plain (Low). */
   beamMist: { value: 1 },
+  ...SOFT_UNIFORMS,
 };
 
 export const BEAM_GLSL = /* glsl */ `
+${SOFT_GLSL}
 uniform float beamTime;
 uniform float beamMist;
 float beamHash( vec3 p ) {

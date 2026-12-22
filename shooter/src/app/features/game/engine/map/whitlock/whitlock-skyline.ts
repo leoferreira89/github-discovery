@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { ResourceBag } from '../kit';
-import { BRIDGE, cityLamps, EL, EW, FOG_K, groundAt, LAMP_H, lin, NS, O, R, RING, RIVER, rng, streetPieces, subtract, TAKEN, X } from './whitlock-city-plan';
+import { BRIDGE, cityLamps, EL, EW, FOG_K, groundAt, LAMP_H, lin, NS, O, R, RIVER, rng, streetPieces, subtract, TAKEN, X } from './whitlock-city-plan';
 import { buildCityStreets, type CityStreets } from './whitlock-city-streets';
+import { buildFarCity } from './whitlock-far-city';
 
 export { groundAt } from './whitlock-city-plan';
 
@@ -20,7 +21,7 @@ export { groundAt } from './whitlock-city-plan';
  *   the frustum culls the quarters behind him; the faces nobody on the map can see are never built;
  * - the windows (and the shops under them) are drawn by that shader from the wall's own position (no textures, no
  *   lights): thousands of them, a few going on and off, a few flickering;
- * - the horizon past the last blocks is one ring card (a skyline drawn in its shader);
+ * - the city past the last blocks, out to a kilometre, is one draw of cards (whitlock-far-city.ts, 2026-12-22);
  * - what moves is moved in the vertex shaders from one clock: the cars' lamps on the bridge, the beams, the smoke, the
  *   washing, the birds;
  * - the signs, washing, smoke and birds, every glowing point (the lamps, the bridge's string, the El's sparks) and the
@@ -81,7 +82,8 @@ ${FOG_K}
 void main() {
   vec3 n = normalize(vN);
   float kind = vWin.x;
-  float seed = vWin.y;
+  // (Whole again: a hair off, as it comes between the vertices, and the dice below speckle inside a window.)
+  float seed = floor(vWin.y + 0.5);
   float litK = vWin.z;
   float y = vWorld.y - vWin.w;
   float top = vGrid.w - vWin.w;
@@ -113,6 +115,11 @@ void main() {
     float m = (1.0 - smoothstep(-fw.x, fw.x, d.x)) * (1.0 - smoothstep(-fw.y, fw.y, d.y));
     // No windows under the first floor's sill, nor in the cornice.
     m *= step(fh * 0.95, y) * step(y, top - 1.0);
+    // Close enough to show: a stone sill under each window and a lintel over it; on the tall ones piers running up between.
+    float close = clamp(1.4 - fwidth(g.x) * 7.0, 0.0, 1.0);
+    float trim = step(abs(f.x), ww * 0.5 + 0.05) * step(abs(abs(f.y) - wh * 0.5 - 0.04), 0.028);
+    if (kind > 1.5) trim = 0.55 * step(0.41, abs(f.x));
+    col *= 1.0 + 1.6 * trim * close * step(fh * 0.95, y) * step(y, top - 1.0);
     float h = h31(vec3(cell, seed));
     float slow = h31(vec3(cell, seed + 7.0));
     float lit = step(h, litK);
@@ -173,71 +180,6 @@ void main() {
   float fk = fogK();
   col = mix(col, fogTint(), fk);
   glow *= 1.0 - fk * 0.82;
-  gl_FragColor = vec4(col + glow, 1.0);
-}
-`;
-
-/**
- * The ring past the last blocks: the far city's skyline drawn on a cylinder. aUv.x the angle round (0..1), y the
- * height. Taller over the river (midtown), lower round the rest; its windows a fine grid, about one in six lit.
- */
-const RING_VERT = /* glsl */ `
-attribute vec2 aUv;
-varying vec2 vUv;
-varying vec3 vWorld;
-#include <fog_pars_vertex>
-void main() {
-  vUv = aUv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorld = wp.xyz;
-  vec4 mvPosition = viewMatrix * wp;
-  gl_Position = projectionMatrix * mvPosition;
-  #include <fog_vertex>
-}
-`;
-
-const RING_FRAG = /* glsl */ `
-uniform float uTime;
-uniform float uMid;
-varying vec2 vUv;
-varying vec3 vWorld;
-${FOG_K}
-void main() {
-  // Round the ring in metres (its circumference), buildings 9..26 m wide.
-  float s = vUv.x * ${(2 * Math.PI * RING).toFixed(1)};
-  float y = vUv.y;
-  float b = floor(s / 14.0);
-  float w = h21(vec2(b, 3.0));
-  float bs = floor((s + w * 9.0) / (9.0 + w * 17.0));
-  float hb = h21(vec2(bs, 1.0));
-  // Midtown's quarter (over the river, west): towers with setbacks and spires; elsewhere tenements and a few towers.
-  float a = vUv.x * 6.2831853;
-  float mid = smoothstep(0.55, 0.95, cos(a - uMid));
-  float hBase = 4.0 + 14.0 * hb * hb + mid * (10.0 + 26.0 * pow(hb, 3.0));
-  float lx = fract((s + w * 9.0) / (9.0 + w * 17.0));
-  // Setbacks: the top narrows in steps; the tallest end in a spire.
-  float step1 = step(abs(lx - 0.5), 0.32);
-  float step2 = step(abs(lx - 0.5), 0.16);
-  float hTop = hBase + step1 * hBase * 0.12 * mid + step2 * hBase * 0.1 * mid;
-  float spire = mid * step(0.9, hb) * step(abs(lx - 0.5), 0.03) * 10.0;
-  // A water tank here and there on the low roofs.
-  float tank = (1.0 - mid) * step(0.7, h21(vec2(bs, 9.0))) * step(abs(lx - 0.3), 0.06) * 2.2;
-  float sky = hTop + spire + tank;
-  if (y > sky) discard;
-  vec3 col = vec3(0.008, 0.008, 0.01);
-  vec2 g = vec2(s / 2.1, y / 2.9);
-  vec2 f = abs(fract(g) - 0.5);
-  float win = step(f.x, 0.22) * step(f.y, 0.2) * step(y, hBase - 1.0) * step(1.5, y);
-  float lit = step(h21(floor(g) + bs * 7.0), 0.16 + 0.1 * mid);
-  float tw = 1.0;
-  float hh = h21(floor(g) + 3.3);
-  if (hh > 0.97) tw = step(0.5, h21(vec2(floor(uTime * 0.05 + hh * 30.0), hh)));
-  vec3 glow = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.78, 0.5), hh) * win * lit * tw * 0.55;
-  // A red lamp on the spires.
-  glow += vec3(1.0, 0.08, 0.04) * step(sky - 0.9, y) * step(0.5, spire) * (0.6 + 0.4 * sin(uTime * 2.0)) * 2.0;
-  float fk = fogK() * 0.9;
-  col = mix(col, fogTint(), fk);
-  glow *= 1.0 - fk * 0.75;
   gl_FragColor = vec4(col + glow, 1.0);
 }
 `;
@@ -372,7 +314,7 @@ void main() {
   }
   if (kind > 4.5) {
     float v = vCorner.y;
-    a = 0.05 * vRim * vRim * (1.0 - v) * smoothstep(0.0, 0.05, v) * (1.0 - fk * 0.6);
+    a = 0.036 * vRim * vRim * (1.0 - v) * smoothstep(0.0, 0.05, v) * (1.0 - fk * 0.6);
     gl_FragColor = vec4(vec3(0.75, 0.8, 1.0) * a, 0.0);
     return;
   }
@@ -465,7 +407,9 @@ class Walls {
       this.win.push(w.kind, w.seed, w.lit, w.base);
       this.grid.push(w.su, w.fh, w.ww, w.top);
     }
-    this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    this.idx.push(i, i + 1, i + 2);
+    // (A lid's slice comes to a point, c and d the same: its other half would be nothing.)
+    if (c !== d) this.idx.push(i, i + 2, i + 3);
   }
 
   /** A box x0..x1 × y0..y1 × z0..z1 (world): its sides and its top (no bottom). */
@@ -994,6 +938,8 @@ export interface Skyline {
    * the street level goes (nothing of it shows over the back row from there), the blocks and the rest stay.
    */
   setLanding(on: boolean): void;
+  /** All of the far city (High), or its rows thinned (Low). */
+  setFull(on: boolean): void;
   /** The streets and their life (whitlock-city-streets.ts). */
   streets: CityStreets;
 }
@@ -1174,10 +1120,8 @@ export function buildSkyline(bag: ResourceBag, opts: { models?: boolean } = {}):
     [84, 12.85, 11],
   ] as const)
     cards.smoke(X(lx), y, z, 1.2, 8 + r() * 4, 0.7 + r() * 0.4, 0x4a4644);
-  // Steam out of the manholes: on the avenue, the cross streets, the streets beyond.
+  // Steam out of the manholes: the cross streets, the streets beyond (the avenue's own is real puffs: smoke-sources.ts).
   for (const [lx, z] of [
-    [19, 0.6],
-    [67, -1.4],
     [-7.5, 22],
     [95.5, -32],
     [-38, -60],
@@ -1222,19 +1166,9 @@ export function buildSkyline(bag: ResourceBag, opts: { models?: boolean } = {}):
     group.add(m);
   });
 
-  const ringMat = bag.track(
-    new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uMid: { value: Math.PI } }]),
-      vertexShader: RING_VERT,
-      fragmentShader: RING_FRAG,
-      fog: true,
-      side: THREE.DoubleSide,
-    }),
-  );
-  ringMat.uniforms['uTime'] = time;
-  const ring = new THREE.Mesh(bag.track(ringGeometry()), ringMat);
-  ring.name = 'whitlock-city-ring';
-  group.add(ring);
+  // Past the last blocks: whitlock-far-city.ts.
+  const far = buildFarCity(bag, time);
+  group.add(far.mesh);
 
   const atlas = atlasTexture();
   if (atlas) bag.track(atlas);
@@ -1292,6 +1226,7 @@ export function buildSkyline(bag: ResourceBag, opts: { models?: boolean } = {}):
   return {
     group,
     streets,
+    setFull: far.setFull,
     update: (dt, camera) => {
       time.value = (time.value + dt) % 3600;
       eye = camera ?? null;
@@ -1468,28 +1403,6 @@ function sparks(glows: Glows): void {
       for (const sz of [z0 + 2.5, z1 - 2.5]) glows.add([X(tx + 1.1), EL.deck + 0.15, sz], [1.6, 1.8, 2.6], 1.6, 3, phase, Math.random(), [dir, 0, 0]);
     }
   }
-}
-
-/** The ring's cylinder: open, 96 sides, from under the bluff to over the towers. */
-function ringGeometry(): THREE.BufferGeometry {
-  const n = 96;
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i <= n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const x = X(O.x) + Math.cos(a) * RING;
-    const z = O.z + Math.sin(a) * RING;
-    pos.push(x, -30, z, x, 60, z);
-    uv.push(i / n, -30, i / n, 60);
-  }
-  for (let i = 0; i < n; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aUv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeBoundingSphere();
-  return g;
 }
 
 /** The high bridge: its two towers, the deck on its approach piers, the cables strung with lamps, the cars over it. */

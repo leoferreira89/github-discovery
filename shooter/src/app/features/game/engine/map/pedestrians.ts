@@ -3,7 +3,9 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { dressCharacter } from '../character-look';
+import { BODY_FAR } from '../character-lod';
+import { dressCharacter, ownLight } from '../character-look';
+import { farModels, loadLods, lodName } from '../index-lod';
 import { Aabb, Vec2 } from '../collision';
 import { voiceSlug } from '../sound-bank';
 import { collisionBoxes, CURB, FRONT, SIDE_STREET, SUBWAY, SUBWAY_BOX, streetFloorY } from './layout';
@@ -293,6 +295,8 @@ interface Ped {
   current?: THREE.AnimationAction;
   meshes: THREE.Mesh[];
   ember?: THREE.MeshStandardMaterial;
+  /** Lets go of his own light (map/probes.ts). */
+  unlight: () => void;
   mode: Mode;
   /** Walkers: their route, which way they go along it, how far along, and their offset across it. */
   route?: Route;
@@ -313,6 +317,9 @@ interface Ped {
   pending: number;
   /** Smokers: where in the smoke loop they were last frame, to breathe out once a drag. */
   smokeT: number;
+  /** The end of the cigarette (a vertex of its ember), and the seconds until its next wisp. */
+  tip?: { mesh: THREE.Mesh; vertex: number };
+  wisp: number;
   /** Walkers: metres since the last footstep (spec 0033). */
   stepDist: number;
   head?: THREE.Object3D;
@@ -323,6 +330,9 @@ interface Ped {
 const UMBRELLAS = [0x3a3a40, 0x6e1c1c, 0x23305a, 0x24432c, 0x6a5a40];
 
 const tmp = { x: 0, z: 0, dx: 0, dz: 0 };
+const tmp3 = new THREE.Vector3();
+/** A lit cigarette smokes this often (s), seen from this near (m). */
+const CIGARETTE = { every: 0.16, near: 13 } as const;
 const sphere = new THREE.Sphere(new THREE.Vector3(), 1.4);
 
 export class Pedestrians {
@@ -348,7 +358,8 @@ export class Pedestrians {
   onStep?: (x: number, z: number, heavy: boolean) => void;
   /** The camera, as of this frame's update (for the footsteps). */
   private readonly camAt = new THREE.Vector3();
-  private readonly puffs: { sprite: THREE.Sprite; life: number; vx: number; vz: number }[] = [];
+  /** A smoker's smoke (particles.ts draws it): a breath from the mouth, pushed (vx, vz), or off the end of the cigarette. */
+  onSmoke?: (kind: 'breath' | 'cigarette', x: number, y: number, z: number, vx: number, vz: number) => void;
   enabled = false;
 
   constructor(private readonly scene: THREE.Scene) {
@@ -366,7 +377,11 @@ export class Pedestrians {
       specs.map((s) =>
         loader
           .loadAsync(s.url)
-          .then((gltf) => this.add(s, gltf))
+          .then((gltf) => {
+            this.add(s, gltf);
+            if (!s.indoor) return loadLods(gltf.scene, lodName(s.url));
+            return 0;
+          })
           .catch(() => console.warn(`Pedestrian ${s.name} (${s.role}) failed to load; they stay home tonight.`)),
       ),
     ).then(() => {
@@ -462,7 +477,6 @@ export class Pedestrians {
     for (let i = this.peds.length - 1; i >= 0; i--) {
       if (this.peds[i].gone) this.remove(i);
     }
-    this.updatePuffs(dt);
     this.remarkOnGun(dt, from, scared);
   }
 
@@ -605,13 +619,6 @@ export class Pedestrians {
 
   dispose(): void {
     this.clear();
-    for (const s of this.puffs) {
-      this.scene.remove(s.sprite);
-      s.sprite.material.dispose();
-    }
-    this.puffs.length = 0;
-    sharedPuff?.dispose();
-    sharedPuff = null;
     for (const { gltf } of this.ready.values()) {
       gltf.scene.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -700,6 +707,7 @@ export class Pedestrians {
     const root = cloneSkinned(prep.gltf.scene);
     const meshes: THREE.Mesh[] = [];
     let ember: THREE.MeshStandardMaterial | undefined;
+    let tip: Ped['tip'];
     root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       meshes.push(o);
@@ -712,11 +720,18 @@ export class Pedestrians {
         return m;
       };
       const e = mats.findIndex((m) => m.name === 'Ember');
-      if (e >= 0) ember = own(e); // each cigarette glows on its own drag
+      if (e >= 0) {
+        ember = own(e); // each cigarette glows on its own drag
+        const start = Array.isArray(o.material) ? ((o.geometry as THREE.BufferGeometry).groups.find((g) => g.materialIndex === e)?.start ?? 0) : 0;
+        tip = { mesh: o, vertex: o.geometry.index ? o.geometry.index.getX(start) : start };
+      }
       const c = mats.findIndex((m) => m.name === 'UmbrellaCloth');
       if (c >= 0) own(c).color.setHex(UMBRELLAS[Math.floor(Math.random() * UMBRELLAS.length)]);
     });
+    // His own light from where he is (spec 0056 L5); after his cigarette and umbrella have their own copies.
+    const unlight = ownLight(root);
     this.scene.add(root);
+    farModels.add(root, BODY_FAR);
     const p: Ped = {
       spec,
       root,
@@ -724,6 +739,7 @@ export class Pedestrians {
       actions: new Map(),
       meshes,
       ember,
+      unlight,
       mode: 'stand',
       dir: 1,
       s: 0,
@@ -737,6 +753,8 @@ export class Pedestrians {
       yaw: 0,
       pending: 0,
       smokeT: 0,
+      tip,
+      wisp: 0,
       stepDist: 0,
       head: root.getObjectByName('head') ?? root.getObjectByName('mixamorigHead'),
       gone: false,
@@ -750,7 +768,9 @@ export class Pedestrians {
     p.mixer.stopAllAction();
     p.mixer.uncacheRoot(p.root);
     this.scene.remove(p.root);
+    farModels.remove(p.root);
     p.ember?.dispose();
+    p.unlight();
     this.peds.splice(i, 1);
   }
 
@@ -897,37 +917,12 @@ export class Pedestrians {
 
   /** A breath of smoke from the mouth, drifting up and out in the rain. */
   private puff(p: Ped): void {
-    const head = (p.head as THREE.Object3D).getWorldPosition(new THREE.Vector3());
+    const head = (p.head as THREE.Object3D).getWorldPosition(tmp3);
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
     for (let i = 0; i < 3; i++) {
-      let s = this.puffs.find((q) => q.life <= 0);
-      if (!s) {
-        if (this.puffs.length >= 18) return;
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false, opacity: 0 }));
-        this.scene.add(sprite);
-        s = { sprite, life: 0, vx: 0, vz: 0 };
-        this.puffs.push(s);
-      }
-      s.life = PUFF_LIFE - i * 0.25;
-      s.sprite.position.set(head.x + fx * (0.12 + i * 0.05), head.y - 0.06, head.z + fz * (0.12 + i * 0.05));
-      s.vx = fx * 0.25 + (Math.random() - 0.5) * 0.1;
-      s.vz = fz * 0.25 + (Math.random() - 0.5) * 0.1;
-      s.sprite.visible = true;
-    }
-  }
-
-  private updatePuffs(dt: number): void {
-    for (const s of this.puffs) {
-      if (s.life <= 0) continue;
-      s.life -= dt;
-      const age = 1 - s.life / PUFF_LIFE;
-      s.sprite.position.x += s.vx * dt;
-      s.sprite.position.z += s.vz * dt;
-      s.sprite.position.y += 0.18 * dt;
-      s.sprite.scale.setScalar(0.12 + age * 0.55);
-      (s.sprite.material as THREE.SpriteMaterial).opacity = Math.max(0, 0.32 * Math.sin(Math.PI * Math.min(1, age)));
-      if (s.life <= 0) s.sprite.visible = false;
+      const push = 0.75 - i * 0.18;
+      this.onSmoke?.('breath', head.x + fx * (0.13 + i * 0.05), head.y - 0.05, head.z + fz * (0.13 + i * 0.05), fx * push + (Math.random() - 0.5) * 0.12, fz * push + (Math.random() - 0.5) * 0.12);
     }
   }
 
@@ -954,6 +949,12 @@ export class Pedestrians {
         // Breathing out, once the hand is down.
         if (clip === 'smoke' && p.smokeT < 0.58 && t >= 0.58 && p.head && d < NEAR) this.puff(p);
         p.smokeT = t;
+        p.wisp -= p.pending;
+        if (clip === 'smoke' && p.tip && p.wisp <= 0 && d < CIGARETTE.near) {
+          p.wisp = CIGARETTE.every;
+          const at = p.tip.mesh.getVertexPosition(p.tip.vertex, tmp3).applyMatrix4(p.tip.mesh.matrixWorld);
+          this.onSmoke?.('cigarette', at.x, at.y, at.z, 0, 0);
+        }
       }
     }
     p.mixer.update(p.pending);
@@ -968,27 +969,8 @@ export function streetVoice(name: string, text: string): string {
   return `audio/vo/street/${name}_${voiceSlug(text)}.ogg`;
 }
 
-const PUFF_LIFE = 2.6;
 /** Each passer-by's prompt, made once (it is asked for every frame). */
 const talkPrompts = new Map<string, string>();
-let sharedPuff: THREE.Texture | null = null;
-
-/** A soft grey blot for smoke, drawn once. */
-function puffTexture(): THREE.Texture {
-  if (sharedPuff) return sharedPuff;
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  if (g) {
-    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(210,210,215,1)');
-    grad.addColorStop(1, 'rgba(210,210,215,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
-  }
-  sharedPuff = new THREE.CanvasTexture(c);
-  return sharedPuff;
-}
 
 function key(s: PedSpec): string {
   return `${s.name}:${s.role}`;

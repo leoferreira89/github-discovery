@@ -26,6 +26,7 @@ function cameraAt(p: { x: number; y: number; z: number }, yaw: number, back = 4)
 const isDraw = (o: THREE.Object3D): boolean => (o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite;
 
 function shown(o: THREE.Object3D): boolean {
+  if (!o.layers.isEnabled(0)) return false; // for the moon's shadow alone (whitlock-cull.ts)
   for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false;
   return true;
 }

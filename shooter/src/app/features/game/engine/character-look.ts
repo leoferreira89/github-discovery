@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Aabb } from './collision';
+import { followPerson, forgetPerson, NO_LIGHT, type PersonLight } from './map/probes';
 
 /**
  * How the people are shaded (spec 0056 C1–C4), on their own MeshStandardMaterials: a patch to the shader, no new
@@ -15,12 +16,17 @@ import type { Aabb } from './collision';
  *   and dry slowly once he's under a roof. The faces only gloss a little.
  * - Eyes (C4): a small feature inside the skin (the eyes, the lips) is glossy, so a lamp leaves a glint in it.
  *
+ * - Where he stands (L5): the lamps the pool isn't showing, and what the ground gives back, as nine numbers a person
+ *   (map/probes.ts); and a little less of the sky's light between walls and under roofs.
+ *
  * Low: no pores and no glints (the wrap, sheen and wet stay: they're a few multiplies).
  */
 
 /** A character's wetness, 0..1: shared by its materials (a uniform). */
 export interface Wetness {
   value: number;
+  /** What falls on him where he stands (L5), for whoever has a place of his own. */
+  light?: PersonLight;
 }
 
 /** Seconds to soak through in a downpour; to dry out under a roof. */
@@ -46,6 +52,8 @@ const at = new THREE.Vector3();
 
 const PARS = /* glsl */ `
 uniform float charWet;
+uniform vec3 charSh[ 9 ];
+uniform float charSky;
 float charSkinG;
 float charClothG;
 vec3 charSheenG;
@@ -135,16 +143,26 @@ const DIRECT_TO = /* glsl */ `
   reflectedLight.directSpecular += charSheenG * directLight.color * saturate( ( charNL + 0.4 ) / 1.4 ) * charRim * charRim * charRim;
 `;
 
+/** With the sky's light: his own from the probes (L5). */
+const AMBIENT = /* glsl */ `
+#include <lights_fragment_begin>
+irradiance = irradiance * charSky + max( shGetIrradianceAt( transformNormalByInverseViewMatrix( geometryNormal, viewMatrix ), charSh ), vec3( 0.0 ) );
+`;
+
 function patch(m: THREE.MeshStandardMaterial, wet: Wetness): void {
+  const light = wet.light ?? NO_LIGHT;
   m.onBeforeCompile = (shader) => {
     if (!enabled) return;
     shader.uniforms['charWet'] = wet;
+    shader.uniforms['charSh'] = light.sh;
+    shader.uniforms['charSky'] = light.sky;
     if (detail) shader.defines = { ...shader.defines, CHAR_DETAIL: '' };
     const pars = THREE.ShaderChunk.lights_physical_pars_fragment;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}`)
       .replace('#include <map_fragment>', MASKS)
       .replace('#include <normal_fragment_maps>', SURFACE)
+      .replace('#include <lights_fragment_begin>', AMBIENT)
       .replace('#include <lights_physical_pars_fragment>', pars.replace(DIRECT_FROM, DIRECT_TO));
   };
   m.customProgramCacheKey = () => (!enabled ? 'char-look-off' : detail ? 'char-look-1' : 'char-look-0');
@@ -169,7 +187,7 @@ export function dressCharacter(root: THREE.Object3D, wet: Wetness = street): voi
 
 /** A wetness of his own for a man who goes in and out (Thomas, a guard): wet as where `at` stands. */
 export function wetAt(at: THREE.Object3D): Wetness {
-  const wet: Wetness = { value: 0 };
+  const wet: Wetness = { value: 0, light: followPerson(at) };
   placed.push({ at, wet, exposed: true });
   return wet;
 }
@@ -178,6 +196,39 @@ export function wetAt(at: THREE.Object3D): Wetness {
 export function forgetWet(wet: Wetness): void {
   const i = placed.findIndex((p) => p.wet === wet);
   if (i >= 0) placed.splice(i, 1);
+  if (wet.light) forgetPerson(wet.light);
+}
+
+/**
+ * A light of his own (L5) for one of the street's people, whose clones share their materials: `root` gets copies of
+ * them (the same textures and the same program), as wet as the street. Returns what lets go of them.
+ */
+export function ownLight(root: THREE.Object3D): () => void {
+  const wet: Wetness = {
+    get value() {
+      return street.value;
+    },
+    light: followPerson(root),
+  };
+  const own = new Map<THREE.Material, THREE.Material>();
+  const copy = (m: THREE.Material): THREE.Material => {
+    if (!(m instanceof THREE.MeshStandardMaterial) || !dressed.has(m)) return m;
+    let c = own.get(m);
+    if (!c) {
+      const mine = m.clone();
+      patch(mine, wet);
+      own.set(m, (c = mine));
+    }
+    return c;
+  };
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh;
+    if (mesh.isSkinnedMesh) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(copy) : copy(mesh.material);
+  });
+  return () => {
+    if (wet.light) forgetPerson(wet.light);
+    for (const c of own.values()) c.dispose();
+  };
 }
 
 /** The diner's people: they don't go out. */

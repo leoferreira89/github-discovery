@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AVENUE, SIDE_STREET, STREET_LANE } from './layout';
-import { CAR_MODELS } from './cars';
+import { farModels } from '../index-lod';
+import { CAR_FAR, CAR_MODELS } from './cars';
 
 /**
  * Traffic (spec 0018): cars on the avenue across Delancey's open west end, coming over the bridge or up from the south
@@ -329,6 +330,7 @@ export class Traffic {
     }
     root.visible = false;
     this.group.add(root);
+    farModels.add(model, CAR_FAR, 2.6);
     return { root, front: -box.min.z, rear: box.max.z, halfW: Math.max(-box.min.x, box.max.x), head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, waited: 0, honked: false, leaned: false, hornCd: 0, brakeCd: 0, x: 0, z: 0, heading: 0 };
   }
 
@@ -514,6 +516,7 @@ export class Traffic {
     this.group.removeFromParent();
     this.glow.dispose();
     for (const c of this.cars) {
+      for (const o of c.root.children) farModels.remove(o);
       c.head.dispose();
       c.brake.dispose();
     }

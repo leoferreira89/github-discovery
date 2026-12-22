@@ -19,8 +19,8 @@ export interface Boat {
   lines: THREE.Group;
   /** The accommodation ladder from the pier to her rail: taken in once she moves. */
   gangway: THREE.Group;
-  /** Moves the funnel's smoke on, to the dock's clock `t` (s). */
-  update(t: number): void;
+  /** The top of her funnel, moored (world): the smoke out of it is particles.ts's (spec 0056 P3). */
+  funnel: THREE.Vector3;
 }
 
 const WHITE = 0xa8a598;
@@ -216,18 +216,9 @@ export function buildBoat(kit: DockKit): Boat {
   tagInteractable('dockHatch', hatch);
 
   // ---------------------------------------------------------------- smoke
-  const smoke: THREE.Sprite[] = [];
-  const smokeTop = new THREE.Vector3(fx - Math.sin(rake) * fh, by + fh + 0.3, MID);
-  for (let i = 0; i < 5; i++) {
-    const mat = kit.bag.track(new THREE.SpriteMaterial({ map: kit.t.mist, color: 0x2c2e31, transparent: true, depthWrite: false, opacity: 0.5 }));
-    const sp = new THREE.Sprite(mat);
-    sp.position.copy(smokeTop);
-    group.add(sp);
-    smoke.push(sp);
-  }
+  const funnel = new THREE.Vector3(fx - Math.sin(rake) * fh, by + fh + 0.1, MID);
 
   // Merge her own static parts (she moves as one).
-  for (const sp of smoke) keep.add(sp);
   keep.add(hatch);
   mergeStatic(group, { keep, bag: kit.bag });
 
@@ -243,18 +234,7 @@ export function buildBoat(kit: DockKit): Boat {
   // No gangway: the hatch is her only way in (the empty group keeps the Dock interface).
   const gangway = new THREE.Group();
 
-  const update = (t: number): void => {
-    for (let i = 0; i < smoke.length; i++) {
-      const age = (t * 0.12 + i / smoke.length) % 1;
-      const sp = smoke[i];
-      sp.position.set(smokeTop.x - age * 5.5 + Math.sin(t * 0.4 + i) * 0.3, smokeTop.y + age * 6, smokeTop.z + age * 1.2);
-      const s = 1.4 + age * 5;
-      sp.scale.set(s * 1.6, s, 1);
-      (sp.material as THREE.SpriteMaterial).opacity = 0.42 * Math.min(1, age * 6) * (1 - age);
-    }
-  };
-  update(0);
-  return { group, lines, gangway, update };
+  return { group, lines, gangway, funnel };
 }
 
 /**

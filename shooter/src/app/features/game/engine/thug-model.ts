@@ -6,7 +6,8 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { characterView, cullSkinned } from './character-lod';
+import { BODY_FAR, characterView, cullSkinned } from './character-lod';
+import { farModels, loadLods, lodName } from './index-lod';
 import { dressCharacter, forgetWet, wetAt } from './character-look';
 import { Humanoid, Motion, MotionState } from './humanoid';
 import { EnemyKind } from './waves';
@@ -75,6 +76,7 @@ export class ThugLibrary {
           .then((gltf) => {
             if (s.turned) gltf.scene.rotation.y += Math.PI;
             this.add(s.name, gltf);
+            return loadLods(gltf.scene, lodName(s.url));
           })
           .catch((err: unknown) => console.warn(`Thug model ${s.name} failed to load; that variant stays primitive.`, err)),
       ),
@@ -228,6 +230,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   for (const child of h.root.children) child.visible = false;
   h.root.add(model);
   cullSkinned(model);
+  farModels.add(model, BODY_FAR);
   h.sway = undefined;
   const muzzle = model.getObjectByName('muzzle');
   if (muzzle) h.muzzle = muzzle;
@@ -514,6 +517,7 @@ export function attachThugModel(h: Humanoid, thug: Prepared): void {
   const baseDispose = h.dispose;
   h.dispose = () => {
     h.materials = baseMaterials;
+    farModels.remove(model);
     baseDispose();
     mixer.stopAllAction();
     mixer.uncacheRoot(model);

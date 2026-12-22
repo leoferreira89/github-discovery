@@ -3,7 +3,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { createArena, Arena } from './arena';
-import { Aabb, resolveAgainstWorld } from './collision';
+import { Aabb, resolveAgainstWorld, type Surface } from './collision';
 import { CONFIG } from './config';
 import { Effects, wallToBleedOn } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
@@ -14,7 +14,7 @@ import { ContactShadows } from './map/contact-shadows';
 import { DynamicResolution, GpuTimer } from './dynamic-res';
 import { InteractHighlight } from './interact-highlight';
 import { characterView } from './character-lod';
-import { graphicsPreset, onGraphicsChange, pixelRatio, setGpuName } from './graphics';
+import { graphicsPreset, motionBlur, onGraphicsChange, pixelRatio, setGpuName } from './graphics';
 import { DRY, dressCharacter, roofOver, setCharacterDetail, setCharacterLook, updateWetness } from './character-look';
 import { BAR_SFX, BAR_SFX_LEVEL, BEDS, EFFORT_LEVEL, pick, SFX, DOG_BARK, DOG_BARK_LEVEL, STREET, STREET_LEVEL } from './sfx';
 import { SoundBank } from './sound-bank';
@@ -27,6 +27,8 @@ import { HOTEL_FLOOR_PEOPLE } from './map/rooms/hotel-floor';
 import { RoomPeople } from './map/rooms/room-people';
 import type { ShootableLight } from './map/lights';
 import { STORY_SPOTS } from './map/story-dressing';
+import { smokeSources } from './map/smoke-sources';
+import { RAIN_CLOCK } from './map/rain';
 import { AVENUE, BOUNDARY_WALLS, streetFloorY, SUBWAY_BOX, YARD_X } from './map/layout';
 import { DOCK_GATES } from './map/dock/dock-layout';
 
@@ -101,6 +103,7 @@ import { Chapter2 } from './story/chapter2';
 import { Chapter3 } from './story/chapter3';
 import type { Carry, Chapter, DockStart } from './story/chapter';
 import { THOMAS, thomasSays } from './story/thomas-lines';
+import { depthOf, easeBlur, faceInView, focusWanted, motionWanted } from './camera-blur';
 import { DetectiveView, detectiveLevel, type Trace } from './detective';
 import { InputController } from './input';
 import { IntroCamera, type IntroShot } from './intro-camera';
@@ -131,6 +134,7 @@ const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
 const tmpD = new THREE.Vector3();
 const tmpHole = new THREE.Vector3();
+const tmpFace = new THREE.Vector3();
 const tmpRight = new THREE.Vector3();
 const tmpUp = new THREE.Vector3();
 /** Played when switching guns. */
@@ -327,7 +331,7 @@ export class GameEngine {
     this.renderer.setPixelRatio(pixelRatio(window.devicePixelRatio, graphicsPreset()));
     setGpuName(gpuOf(this.renderer));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // (what three makes of PCFSoft at the first frame: asked for late, every warmed shader is built twice)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.3; // spec 0034
@@ -390,6 +394,13 @@ export class GameEngine {
     for (const { kind, root } of this.arena.looseProps) this.propKinds.set(root, kind);
     loads.track(this.loadPhysics());
     this.effects = new Effects(this.scene);
+    this.effects.setDetail(graphicsPreset());
+    this.effects.setSources(smokeSources(this.arena.dock.funnel));
+    this.effects.floorAt = (x, y, z) => this.physics?.floorBelow(x, y, z, 30) ?? (this.indoors ? this.player.position.y : streetFloorY(x, z));
+    this.effects.ejectPort = (at, along, right) => this.gunModels.ejectPort(at, along, right);
+    // The spent case rings on the pavement where it comes down (nobody but Thomas hears it).
+    this.effects.onCasing = (x, _y, z) => this.sounds.playAt(pick(SFX.casing), x, z, 0.2, 14, 0.1);
+    this.pedestrians.onSmoke = (kind, x, y, z, vx, vz) => this.effects.smoke(kind, x, y, z, vx, vz);
     this.rockThrow = new RockThrow(this.scene);
     this.scene.add(this.camera, this.darkFill);
     this.input = new InputController(canvas, (locked) => this.onLockChange(locked));
@@ -421,6 +432,7 @@ export class GameEngine {
     this.contact.setDetail(preset.groundDetail);
     setCharacterDetail(preset.characterDetail);
     this.post.antialias = preset.antialias;
+    this.effects.setDetail(preset);
     this.warmUp();
   }
 
@@ -439,13 +451,15 @@ export class GameEngine {
       for (const room of [null, ...this.arena.roomIds]) {
         this.arena.setRoom(room);
         for (const root of [...this.arena.warmupRoots(room), ...others]) {
-          const job = this.renderer.compileAsync(root, this.camera, this.scene).catch(() => undefined);
+          const job = this.post.warm(root).catch(() => undefined);
           jobs.push(job.then(() => done?.(++finished, jobs.length)));
         }
       }
     } finally {
       this.arena.setRoom(this.room);
     }
+    jobs.push(this.post.warmSoft().catch(() => undefined).then(() => done?.(++finished, jobs.length)));
+    if (graphicsPreset().cameraBlur) jobs.push(this.post.warmBlur().catch(() => undefined).then(() => done?.(++finished, jobs.length)));
     return Promise.all(jobs).then(() => undefined);
   }
 
@@ -701,6 +715,8 @@ export class GameEngine {
   /** Chapter → engine: the talk over the paused street, or over (the chapter then goes back to the street). */
   private showTalk(view: TalkView | null): void {
     this.sink.event({ type: 'talk', talk: view });
+    if (!view) this.talkFace = null;
+    else if (this.currentStatus !== 'reading') this.talkFace = faceInView(this.scene, this.camera, this.player.model.root, this.player.position);
     if (view && this.currentStatus !== 'reading') {
       this.setStatus('reading');
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -1393,14 +1409,18 @@ export class GameEngine {
 
     this.gunModels.equip(this.player.model, this.unarmed ? null : this.arsenal.current.spec.id);
     characterView.update(this.camera);
+    // How fast the world goes: slower in slow motion, still behind a pause, a page or a cover (the rain and every particle).
+    const world = s === 'playing' ? (this.covered ? 0 : this.slowMo.timeScale) : s === 'paused' || s === 'reading' ? 0 : 1;
+    RAIN_CLOCK.scale = world;
     this.arena.update(dt, this.player.position, this.camera, characterView.viewFrustum);
-    this.effects.update(dt);
+    this.effects.update(dt * world, this.camera.position);
     this.updateAmbience(dt);
     this.updateDetective(dt);
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
     this.post.slowmo = THREE.MathUtils.damp(this.post.slowmo, slowLook, 8, dt);
     this.updateDarkEyes(dt);
     this.updateContactShadows();
+    this.updateBlur(dt);
     // Wet coats out in the rain, dry under a roof (spec 0056 C3).
     updateWetness(dt, this.rainLevel, this.indoors, (x, y, z) => roofOver(this.arena.boxes, x, y, z));
     this.gpuTimer?.begin();
@@ -1410,6 +1430,48 @@ export class GameEngine {
     if (s === 'playing' && !this.covered && this.post.setScale(this.dynamicRes.sample(dt * 1000, this.gpuTimer?.last ?? null) ?? this.post.renderScale)) {
       this.dynamicRes.scale = this.post.renderScale;
     }
+  }
+
+  /** Who he is talking to (the head in focus), and real seconds since slow motion came on. */
+  private talkFace: THREE.Object3D | null = null;
+  private sinceSlow = Infinity;
+
+  /**
+   * The camera's blurs (spec 0056 X4, X5): depth of field in a talk and on the opening flights, motion blur in a dive, a
+   * takedown, as slow motion comes on and (barely) in a run. Off, they cost nothing.
+   */
+  private updateBlur(dt: number): void {
+    const blur = this.post.blur;
+    const on = graphicsPreset().cameraBlur;
+    const status = this.currentStatus;
+    const p = this.player;
+    // A flight that has him behind it still, or right under it, has nothing to be in focus.
+    const ahead = status === 'intro' && this.intro.active ? depthOf(p.model.root, this.camera) : 0;
+    const flight = ahead > 2 ? this.intro.progress : null;
+    if (status !== 'reading') this.talkFace = null;
+    const deep = focusWanted({ on, talking: this.talkFace !== null, flight });
+    // Back in control it goes quickly, and at once if he aims or fires.
+    blur.focus = status === 'playing' && (this.input.aiming || this.input.firing) ? 0 : easeBlur(blur.focus, deep, dt);
+    if (this.talkFace) blur.focusAt = depthOf(this.talkFace, this.camera);
+    else if (flight !== null) blur.focusAt = ahead;
+
+    this.sinceSlow = this.slowMo.active ? (this.sinceSlow === Infinity ? 0 : this.sinceSlow + dt) : Infinity;
+    const want = motionWanted({
+      playing: status === 'playing' && !this.covered,
+      on: on && motionBlur(),
+      diving: p.diving !== null && (p.divePhase === 'air' || p.divePhase === 'wind'),
+      takedown: p.takingDown,
+      sinceSlow: this.sinceSlow,
+      sprinting: p.running,
+      aim: this.tps.aimBlend,
+    });
+    blur.motion = easeBlur(blur.motion, want.amount, dt, 10, 8);
+    blur.push = easeBlur(blur.push, want.push, dt, 10, 8);
+    if (!blur.motion && !blur.push) return;
+    // From his head, down through his hips, to his heels: whichever way up he is.
+    p.head(blur.bodyA);
+    blur.bodyB.copy(p.position).setY(p.position.y + 0.1);
+    if (p.diving !== null) blur.bodyB.sub(blur.bodyA).multiplyScalar(1.7).add(blur.bodyA);
   }
 
   /** Under everyone on their feet near the view: Thomas, the living, the street's walkers (spec 0056 L1). */
@@ -2195,7 +2257,7 @@ export class GameEngine {
   private shootLight(l: ShootableLight, at: THREE.Vector3): void {
     this.effects.spark(at, 0xfff0c0);
     if (!this.arena.lights.shoot(l)) return;
-    for (let i = 0; i < 3; i++) this.effects.spark(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, -Math.random() * 0.5, (Math.random() - 0.5) * 0.4)), 0xffe2a0);
+    this.effects.impact(at, tmpHole.set(0, -0.4, 0), 'glass', 1.5);
     this.sounds.playAt(pick(SFX.glass), at.x, at.z, 0.7, 40);
     // Indoors, only a man close by or with a line to the glass hears it (spec 0041 E3); on the street, all within reach.
     this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch', this.indoors ? { y: at.y } : undefined);
@@ -2281,25 +2343,24 @@ export class GameEngine {
         if (prop) this.physics?.shove(prop, end, shotDir, impulse);
         // An invisible wall (a map's edge) gives nothing away: no spark, no ricochet.
         const seen = wallToBleedOn(hit.object);
-        if (seen) this.effects.spark(end);
+        const surface = this.surfaceOf(hit, prop);
+        if (seen) this.effects.impact(end, faceOf(hit, shotDir), surface, spec.pellets > 1 ? 0.4 : 1);
         // A hole that stays, only in what is drawn there (the street, a floor): not in a hit box round a wall or a car,
         // where it could hang in the air (spec 0056 M6).
         if (seen && !prop && hit.object.visible && hit.face) this.effects.bulletHole(end, tmpHole.copy(hit.face.normal).transformDirection(hit.object.matrixWorld));
         // What the bullet hit: wood, metal, or brick and asphalt. One sound per shot, not per pellet.
         if (i === 0 && seen) {
-          const kind = prop ? this.propKinds.get(prop) : undefined;
-          const set = kind === 'crate' ? SFX.hitWood : kind === 'drum' || kind === 'trashCan' ? SFX.hitMetal : SFX.impact;
+          const set = surface === 'wood' ? SFX.hitWood : surface === 'metal' ? SFX.hitMetal : SFX.impact;
           this.sounds.playAt(pick(set), end.x, end.z, 0.4, 40);
         }
       }
     }
 
-    this.effects.muzzleFlash(muzzle, spec.flash);
+    this.effects.muzzleFlash(muzzle, spec.flash, forward, spec.id === 'thompson', this.player.muzzle);
     this.tps.kick(spec.kick);
     this.player.model.recoil?.(spec.id);
     this.gunAudio.play(spec.sounds, spec.volume);
-    // The spent case rings on the pavement a moment later (the shotgun's on the pump).
-    setTimeout(() => this.sounds.play(pick(SFX.casing), 0.18, (Math.random() - 0.5) * 0.4, 0.1), 260 + Math.random() * 180);
+    this.effects.eject(spec.id === 'shotgun');
 
     // Pellets add up: one hit marker per shot.
     let kill = false;
@@ -2596,7 +2657,7 @@ export class GameEngine {
     const end = wall ? wall.point : tmpA.copy(from).addScaledVector(dir, MISS_RANGE);
     this.effects.tracer(from, end, 0xffe2a0);
     if (wall && wallToBleedOn(wall.object)) {
-      this.effects.spark(end);
+      this.effects.impact(end, faceOf(wall, dir), this.surfaceOf(wall));
       this.sounds.playAt(pick(Math.random() < 0.3 ? SFX.hitMetal : SFX.impact), end.x, end.z, 0.35, 30);
     }
     // How close it came to his ear (the camera's, near enough), if it got that far.
@@ -2608,6 +2669,16 @@ export class GameEngine {
     if (near > WHIZZ_WITHIN) return;
     tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
     this.sounds.whizz(THREE.MathUtils.clamp(off.dot(tmpRight) / WHIZZ_WITHIN, -1, 1), 0.5 * (1 - near / (WHIZZ_WITHIN * 1.6)));
+  }
+
+  /** What a bullet struck, for what flies off it and how it sounds: only that. */
+  private surfaceOf(hit: THREE.Intersection, prop?: THREE.Object3D): Surface {
+    if (prop) return this.propKinds.get(prop) === 'crate' ? 'wood' : 'metal';
+    const made = hit.object.userData['surface'] as Surface | undefined;
+    const flat = Math.abs(faceOf(hit, tmpD).y) > 0.6;
+    if (made && !(made === 'brick' && flat)) return made;
+    if (this.indoors) return flat ? 'wood' : 'plaster';
+    return flat ? 'stone' : 'brick';
   }
 
   /**
@@ -2647,6 +2718,11 @@ export class GameEngine {
       this.sounds.play(pick(SFX.thomasPain), EFFORT_LEVEL.pain, 0, 0.04, 'thomas-body', undefined, 'sfx');
     }
   }
+}
+
+/** The way the struck face looks (world), or back along the shot where there is none. A shared vector: use it at once. */
+function faceOf(hit: THREE.Intersection, shot: THREE.Vector3): THREE.Vector3 {
+  return hit.face ? tmpFace.copy(hit.face.normal).transformDirection(hit.object.matrixWorld) : tmpFace.copy(shot).negate();
 }
 
 /** What the renderer runs on (WEBGL_debug_renderer_info), or null if the browser won't say. */

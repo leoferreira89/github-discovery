@@ -1,15 +1,19 @@
 import * as THREE from 'three';
+import { farModels } from './index-lod';
 
 /**
  * Skinned characters (spec 0035 #4): culled by the frustum on a sphere that holds every pose, and animated less often
  * the less they're seen. The engine moves `characterView` to the camera once a frame; a character asks it whether its
  * mixer runs this frame, and saves the skipped time for the next run (so it never falls out of step).
+ * Past BODY_FAR he is drawn with three tenths of his triangles, over his own vertices (spec 0056 C7: index-lod.ts).
  */
 
 /** Closer than this, in view: every frame. */
 export const ANIM_NEAR = 30;
 /** Beyond this the animation freezes out of view, and runs at a few frames a second in view (the fog has them). */
 export const ANIM_FAR = 60;
+/** Beyond this he is drawn with his far mesh (near again a little closer in: index-lod.ts). */
+export const BODY_FAR = 25;
 
 /**
  * Every how many frames a character's animation runs; 0: frozen (it keeps its pose and saves the time).
@@ -43,6 +47,7 @@ export class CharacterView {
     camera.getWorldPosition(this.cam);
     this.frame++;
     this.live = true;
+    farModels.update(camera);
   }
 
   /** Whether `root` (a character, `radius` round its middle) animates this frame. */

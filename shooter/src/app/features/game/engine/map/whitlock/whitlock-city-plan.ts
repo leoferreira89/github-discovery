@@ -119,13 +119,19 @@ export const lin = (hex: number): [number, number, number] => {
   return [c.r, c.g, c.b];
 };
 
-/** The scene's fog, as a share (0 clear, 1 all fog), and its colour; two hashes. For every shader of the city. */
+/**
+ * The scene's fog, as a share (0 clear, 1 all fog), and its colour; two hashes. For every shader of the city.
+ * Near by it is the scene's own; past 80 m it thickens ever slower (spec 0056 A6), so there is still something of the
+ * city left to see at a kilometre (three's squared fog has all of it gone by 250 m). Its colour is the night sky's at
+ * that height, not the horizon's all the way up: a far tower goes into the sky behind it, never paler than it.
+ */
 export const FOG_K = /* glsl */ `
 #include <fog_pars_fragment>
 float fogK() {
   #ifdef USE_FOG
     #ifdef FOG_EXP2
-      return 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+      float d = vFogDepth > 80.0 ? 80.0 * (1.0 + 0.6 * log(vFogDepth / 80.0)) : vFogDepth;
+      return 1.0 - exp(-fogDensity * fogDensity * d * d);
     #else
       return smoothstep(fogNear, fogFar, vFogDepth);
     #endif
@@ -135,7 +141,8 @@ float fogK() {
 }
 vec3 fogTint() {
   #ifdef USE_FOG
-    return fogColor;
+    float up = normalize(vFogWorld - cameraPosition).y;
+    return fogColor * mix(vec3(1.0), vec3(0.42, 0.44, 0.58), smoothstep(0.04, 0.38, up));
   #else
     return vec3(0.0);
   #endif

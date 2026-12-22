@@ -130,7 +130,7 @@ export const HER_SOLIDS: readonly [number, number, number, number, number][] = [
 
 /** Her new pieces' collision boxes (world), for the arena to add to the layout's. */
 export function herBoxes(): Aabb[] {
-  return HER_SOLIDS.map(([x0, x1, z0, z1, h]) => ({ minX: X(x0), maxX: X(x1), minZ: z0, maxZ: z1, minY: F, maxY: F + h }));
+  return HER_SOLIDS.map(([x0, x1, z0, z1, h]) => ({ minX: X(x0), maxX: X(x1), minZ: z0, maxZ: z1, minY: F, maxY: F + h, surface: 'wood' }));
 }
 
 export function buildRooms(w: WKit): Rooms {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BEAM_GLSL, BEAM_UNIFORMS } from '../beam-mist';
+import { softLayer } from '../../soft-layer';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { isHighlightTagged } from '../../interact-highlight';
 import type { ResourceBag } from '../kit';
@@ -37,7 +38,7 @@ import {
  * for the static batcher, and in `keep` all that moves, glows additively or is looked up.
  *
  * Real lights: one non-shadow PointLight per lamp, and the searchlight's spot (its shadow drawn only near it) and bounce. Per frame: the searchlight, the water's
- * ripples, the mist, the funnel's smoke, one lamp's flicker, the crane's beacon and hook, three gulls; no allocations.
+ * ripples, the mist, one lamp's flicker, the crane's beacon and hook, three gulls; no allocations.
  * The scenery is batched in 20 m slabs along the strip, and a slab wholly past the fog is hidden (dock-cull.ts).
  */
 
@@ -61,6 +62,10 @@ export interface Dock {
   searchlight: { x: number; z: number; on: boolean; light: THREE.PointLight; spot: THREE.SpotLight };
   setGate(i: number, shut: number): void;
   setBoat(sailed: number): void;
+  /** The searchlight's beam, in the soft layer: whoever stops the dock's clock hides it. */
+  beam: THREE.Mesh;
+  /** The top of the boat's funnel now (world): what smokes is particles.ts's. */
+  funnel: THREE.Vector3;
   setDawn(k: number): void;
   /** 0 .. 1: how dense the fog is (height-fog.ts): the lamps' halos and the mist banks with it. */
   setFog(k: number): void;
@@ -222,7 +227,10 @@ export function buildDock(
   beam.position.set(SEARCHLIGHT.head.x, SEARCHLIGHT.head.y, SEARCHLIGHT.head.z);
   beam.frustumCulled = false;
   beam.renderOrder = 2;
-  group.add(beam);
+  // Drawn after the scene, so it fades into what it meets (soft-layer.ts); shown only while the dock's clock runs.
+  beam.visible = false;
+  softLayer.add(beam);
+  bag.track({ dispose: () => softLayer.remove(beam) });
   // Its pool: a wide soft disc and a fainter core, baked into one mesh (one draw; additive, so their order is no matter).
   // The spot does the lighting now: the discs are the glow of the wet ground and the low mist, faint enough that a
   // crate's shadow reads through them.
@@ -330,8 +338,7 @@ export function buildDock(
   let flickerTimer = 1.5;
   let cull: DockCull | null = null;
   const mistHalf = new THREE.Vector3();
-  // Room round her for the funnel smoke, which drifts some metres off as it rises.
-  const boatBox = new THREE.Box3().setFromObject(boat.group).expandByScalar(6);
+  const boatBox = new THREE.Box3().setFromObject(boat.group).expandByScalar(1);
   const boatCentre = boatBox.getCenter(new THREE.Vector3());
   const boatHalf = boatBox.getSize(new THREE.Vector3()).multiplyScalar(0.5);
   const boatAt = new THREE.Vector3();
@@ -349,10 +356,11 @@ export function buildDock(
     searchlight.z = pool.z;
     if (searchlight.on !== shown) {
       shown = searchlight.on;
-      beam.visible = slPool.visible = shown;
+      slPool.visible = shown;
       slLight.intensity = shown ? SL_BOUNCE : 0;
       slSpot.intensity = shown ? SL_SPOT : 0;
     }
+    beam.visible = shown;
     if (shown) {
       slLight.position.set(pool.x, 1.6, pool.z);
       slPool.position.set(pool.x, 0.03, pool.z);
@@ -398,7 +406,6 @@ export function buildDock(
       boatAt.copy(boatCentre).setX(boatCentre.x + boat.group.position.x);
       boat.group.visible = cull.shows(boatAt, boatHalf, boat.group.visible);
     }
-    if (boat.group.visible) boat.update(time);
     // One lamp on the car park's quay side flickers (not once it is shot: its glass is no longer ours).
     flickerTimer -= dt;
     if (flickerTimer <= 0 && flicker.glass.material === flickerGlass) {
@@ -469,8 +476,10 @@ export function buildDock(
   // As they stand when the chapter opens: every gate ahead open.
   for (let i = 0; i < DOCK_GATES.length; i++) setGate(i, 0);
 
+  const funnel = boat.funnel.clone();
   const setBoat = (sailed: number): void => {
     boat.group.position.x = sailed;
+    funnel.set(boat.funnel.x + sailed, boat.funnel.y, boat.funnel.z);
     shell.foam.hullX.value = sailed; // her waterline's foam goes with her
     const moored = sailed <= 0;
     boat.lines.visible = moored;
@@ -497,7 +506,7 @@ export function buildDock(
   keep.push(...cull.groups);
   void loadTrucks(kit, trucks);
 
-  return { group, lamps, ground, water: shell.water, keep, searchlight, setGate, setBoat, setDawn, setFog, update };
+  return { group, lamps, ground, water: shell.water, keep, searchlight, setGate, setBoat, beam, funnel, setDawn, setFog, update };
 }
 
 // ---------------------------------------------------------------- lamps
@@ -630,6 +639,7 @@ function beamMaterial(): THREE.ShaderMaterial {
       varying float vV;
       varying float vRim;
       varying vec3 vBeamWorld;
+      varying float vBeamDepth;
       #include <fog_pars_vertex>
       void main() {
         vV = uv.y;
@@ -637,6 +647,7 @@ function beamMaterial(): THREE.ShaderMaterial {
         vec3 n = normalize(normalMatrix * normal);
         vRim = abs(dot(n, normalize(-mvPosition.xyz)));
         vBeamWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        vBeamDepth = -mvPosition.z;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
@@ -646,11 +657,12 @@ function beamMaterial(): THREE.ShaderMaterial {
       varying float vV;
       varying float vRim;
       varying vec3 vBeamWorld;
+      varying float vBeamDepth;
       #include <fog_pars_fragment>
       ${BEAM_GLSL}
       void main() {
         float a = uOpacity * vRim * vRim * mix(1.0, 0.4, vV);
-        a *= beamMistAt(vBeamWorld) * beamLand(vBeamWorld.y, 0.0, 1.6);
+        a *= beamMistAt(vBeamWorld) * beamLand(vBeamWorld.y, 0.0, 1.6) * softFade(vBeamDepth, 1.2);
         #ifdef USE_FOG
           #ifdef FOG_EXP2
             float f = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);

@@ -1,5 +1,5 @@
 import { Component, computed, signal } from '@angular/core';
-import { type GraphicsQuality, gpuName, graphicsQuality, isWeakGpu, setGraphicsQuality } from '../engine/graphics';
+import { type GraphicsQuality, gpuName, graphicsQuality, isWeakGpu, motionBlur, setGraphicsQuality, setMotionBlur } from '../engine/graphics';
 
 /**
  * The Graphics setting (spec 0035 #6): High or Low, kept between visits, and what the game is drawn on, with a word
@@ -18,6 +18,10 @@ import { type GraphicsQuality, gpuName, graphicsQuality, isWeakGpu, setGraphicsQ
           </label>
         }
       </div>
+      <label class="blur" [class.on]="blur()">
+        <input type="checkbox" [checked]="blur()" [disabled]="quality() === 'low'" (change)="toggleBlur()" />
+        <span>Motion blur{{ quality() === 'low' ? ' (High only)' : '' }}</span>
+      </label>
       <p class="gpu">GPU: {{ gpu() ?? 'unknown' }}</p>
       @if (weak()) {
         <p class="warn" role="note">This looks like an integrated GPU. Choose Low, or set the browser to your discrete GPU (Windows: Settings → Display → Graphics → High performance).</p>
@@ -55,6 +59,9 @@ import { type GraphicsQuality, gpuName, graphicsQuality, isWeakGpu, setGraphicsQ
       letter-spacing: 0.05em;
       cursor: pointer;
     }
+    .blur {
+      margin-top: 0.5rem;
+    }
     label.on {
       border-color: rgb(199 51 51);
     }
@@ -87,6 +94,13 @@ export class GraphicsSettings {
   protected readonly quality = signal(graphicsQuality());
   protected readonly gpu = signal(gpuName());
   protected readonly weak = computed(() => isWeakGpu(this.gpu()));
+
+  protected readonly blur = signal(motionBlur());
+
+  protected toggleBlur(): void {
+    setMotionBlur(!this.blur());
+    this.blur.set(motionBlur());
+  }
 
   protected choose(q: GraphicsQuality): void {
     setGraphicsQuality(q);

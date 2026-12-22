@@ -1,4 +1,4 @@
-import type { Aabb, Vec2 } from '../../collision';
+import type { Aabb, Surface, Vec2 } from '../../collision';
 
 /**
  * The Whitlock (spec 0055), the third map: night two, Linden Avenue in Ashgrove Heights, a quiet street on the hill,
@@ -330,6 +330,12 @@ export const WHITLOCK_SOLIDS: readonly WhitlockSolid[] = [
   s('vent', 65.7, 66.1, -8.2, -7.8, ROOF3, ROOF3 + 0.81, 'stack'),
 ];
 
+/** What the solids are made of, where a bullet should show it (the rest is brick, and stone from above). */
+const SURFACE: Partial<Record<WhitlockSolidKind, Surface>> = {
+  wall: 'plaster', kerb: 'stone', tree: 'wood', car: 'metal', policeCar: 'metal', landing: 'metal', step: 'metal', rail: 'metal', tank: 'wood', skylight: 'glass',
+  vent: 'metal', furniture: 'wood', bins: 'metal', dumpster: 'metal', fence: 'wood', busStop: 'metal', hydrant: 'metal', bench: 'wood',
+};
+
 /** The collision boxes (world coordinates), for movement, bullets and sight. */
 export function whitlockBoxes(): Aabb[] {
   // The invisible walls, and the alley's two ends, go up out of his reach (2026-12-20: map-bounds.ts has the rest).
@@ -341,6 +347,7 @@ export function whitlockBoxes(): Aabb[] {
     minY: b.y0,
     maxY: b.y1,
     ...(b.kind === 'edge' ? { unseen: true, sky: true } : {}),
+    ...(SURFACE[b.kind] ? { surface: b.tag === 'icebox' ? 'metal' : b.tag === 'brick' ? 'brick' : SURFACE[b.kind] } : {}),
     ...(b.kind === 'fence' && (b.tag === 'boards' || b.tag === 'brick') ? { sky: true } : {}),
   }));
 }

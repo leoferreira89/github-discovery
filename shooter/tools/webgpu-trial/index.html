@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WebGPU trial (spec 0056)</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ccc;
+        font: 13px/1.4 monospace;
+      }
+      canvas {
+        display: block;
+        max-width: 100vw;
+        height: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <pre id="out"></pre>
+    <script type="module">
+      // ?v=probe loads nothing: it is for asking the browser what it has, and for running the variants one after the
+      // other, each in a fresh page of its own (a frame): `await one('v=webgpu&post=0', (trial) => trial.bench())`.
+      const v = new URLSearchParams(location.search).get('v') ?? 'webgl';
+      if (v !== 'probe') await import(v === 'webgl' ? '/webgl.js' : '/webgpu.js');
+      window.one = async (query, fn) => {
+        const f = document.createElement('iframe');
+        f.style.cssText = 'width:1200px;height:700px;border:0';
+        f.src = `/?${query}`;
+        // It says when it is ready: no timers here, a hidden page's are held to one a second, then one a minute.
+        const ready = new Promise((r) =>
+          addEventListener('message', (e) => e.source === f.contentWindow && r(), { once: false }),
+        );
+        document.body.append(f);
+        await new Promise((r) => (f.onload = r));
+        const w = f.contentWindow;
+        const said = new Set();
+        let fail;
+        const broken = new Promise((r) => (fail = r));
+        w.addEventListener('error', (e) => fail(said.add(e.message)));
+        w.addEventListener('unhandledrejection', (e) =>
+          fail(said.add(String(e.reason?.stack ?? e.reason).slice(0, 400))),
+        );
+        for (const k of ['info', 'warn', 'error'])
+          w.console[k] = (...a) => said.add(`${k}: ${a.join(' ').slice(0, 300)}`);
+        if (!w.trial) await Promise.race([ready, broken]);
+        const t = w.trial;
+        let got;
+        try {
+          got = t ? JSON.parse(JSON.stringify(await fn(t))) : { failed: true };
+        } catch (e) {
+          got = { failed: String(e.stack ?? e) };
+        }
+        t?.side.renderer.getContext?.()?.getExtension?.('WEBGL_lose_context')?.loseContext();
+        t?.side.renderer.backend?.device?.destroy?.();
+        f.remove();
+        return said.size ? { ...got, said: [...said] } : got;
+      };
+    </script>
+  </body>
+</html>

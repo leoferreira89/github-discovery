@@ -1,4 +1,4 @@
-import type { Aabb, Vec2 } from '../../collision';
+import type { Aabb, Surface, Vec2 } from '../../collision';
 
 /**
  * Dock Seven (spec 0043), the second map: one straight strip, 205 m west to east and 22 m wide, the harbour along its
@@ -240,9 +240,12 @@ export function dockBoxes(): Aabb[] {
     // The water's invisible walls; and every edge of the strip (the wall, the shut gate behind him, the zones' fences,
     // the warehouse, the boat) goes up out of reach for his capsule (2026-12-20: "jump above the invisible wall").
     ...(b.kind === 'edge' ? { unseen: true } : {}),
+    surface: DOCK_SURFACE[b.kind] ?? 'metal',
     ...(SKY_KINDS.has(b.kind) ? { sky: true } : {}),
   }));
 }
+/** What the solids are made of, where it isn't iron. */
+const DOCK_SURFACE: Partial<Record<DockSolidKind, Surface>> = { wall: 'brick', quay: 'stone', hut: 'wood', crates: 'wood', pallets: 'wood', bench: 'wood', spool: 'wood', tyres: 'soft' };
 const SKY_KINDS = new Set<DockSolidKind>(['edge', 'wall', 'fence', 'shed', 'hull']);
 
 // ---------------------------------------------------------------- lamps

@@ -31,6 +31,7 @@ import type { StoryHost } from './chapter1';
 import { Guard, GuardHost, GuardSpec, GuardSystem, yawTo } from './guards';
 import { choreographClear, TAKEDOWNS } from './takedowns';
 import type { Diner } from '../map/whitlock/whitlock-diner';
+import { mergeStatic } from '../map/static-batch';
 import { DINER_CLUES, LindenDiner } from './linden-diner';
 import { THOMAS, THOMAS_READS } from './thomas-lines';
 
@@ -1306,6 +1307,7 @@ export class Chapter3 implements Chapter {
         m.rotation.set(a, a * 1.7, a * 0.6);
         pile.add(m);
       }
+      mergeStatic(pile); // one draw, not five (spec 0056 E5)
       pile.position.set(at.x, at.y, at.z);
       this.host.scene.add(pile);
       this.rockMeshes.push(pile);

@@ -532,6 +532,11 @@ export class Player {
     return this.rise !== null;
   }
 
+  /** In a takedown (not just getting up). */
+  get takingDown(): boolean {
+    return !!this.rise?.state.startsWith('takedown');
+  }
+
   /**
    * Seated on a bed's edge at (x, z), facing `facing`, he gets up (spec 0037: the stand_up clip, `seconds` long, played
    * once; no input until it ends). The clip's root motion ends him `forward` metres ahead: he's moved there after it.

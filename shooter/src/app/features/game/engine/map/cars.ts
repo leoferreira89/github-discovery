@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadLods } from '../index-lod';
 import { ResourceBag } from './kit';
 
+/** Past this (m, to its near side) a car is drawn with about a sixth of its triangles (spec 0056 E2: index-lod.ts). */
+export const CAR_FAR = 30;
 /** Built by tools/blender/cars.py (pnpm model cars). */
 export const CARS_MODEL_URL = 'models/cars.glb';
 /**
@@ -95,7 +98,7 @@ export function loadCarModels(
   const draco = new DRACOLoader().setDecoderPath('draco/');
   const loader = new GLTFLoader().setDRACOLoader(draco);
   // Each painted car replaces its scripted one; a missing file keeps the scripted car (or none, for the new types).
-  const painted = Promise.all(HY_CARS.map((name) => loader.loadAsync(hyCarUrl(name)).catch(() => null)));
+  const painted = Promise.all(HY_CARS.map((name) => loader.loadAsync(hyCarUrl(name)).then((gltf) => loadLods(gltf.scene, name).then(() => gltf)).catch(() => null)));
   return Promise.all([loader.loadAsync(CARS_MODEL_URL), painted])
     .then(([gltf, hy]) => {
       if (isDisposed()) return null;

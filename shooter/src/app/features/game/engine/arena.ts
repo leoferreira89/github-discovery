@@ -5,8 +5,9 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { Aabb, Vec2 } from './collision';
 import { FOG_UNIFORMS, heightFogFor } from './height-fog';
 import { createBuildings } from './map/buildings';
-import { loadCarModels } from './map/cars';
-import { applyInteriors, tickInteriors } from './map/interiors';
+import { farModels, lowOf } from './index-lod';
+import { CAR_FAR, loadCarModels } from './map/cars';
+import { applyInteriors, mergeInteriors, tickInteriors } from './map/interiors';
 import { resignModel } from './map/resign';
 import { buildAvenue, buildSideStreet } from './map/avenue';
 import { holedPlane, place, ResourceBag } from './map/kit';
@@ -51,12 +52,13 @@ import { buildTunnel, buildYardHatch } from './map/rooms/tunnel';
 import type { RoomId } from './map/rooms';
 import type { Room } from './map/rooms/room-kit';
 import { Lamp, PropFactory } from './map/props';
-import { Rain } from './map/rain';
+import { Rain, RAIN_CLOCK } from './map/rain';
 import { createRoad } from './map/road';
-import { addStoryDressing } from './map/story-dressing';
+import { addStoryDressing, RIVER_FERRY } from './map/story-dressing';
 import { buildDock, type Dock } from './map/dock/dock';
 import { DOCK_LAMPS, DOCK_X, dockBoxes } from './map/dock/dock-layout';
 import { buildWhitlock, type Whitlock } from './map/whitlock/whitlock';
+import { lightParticles } from './particles';
 import { WHITLOCK_LAMPS, whitlockBoxes, WX } from './map/whitlock/whitlock-layout';
 import { fogLift } from './map/whitlock/whitlock-skyline';
 import { herBoxes } from './map/whitlock/whitlock-rooms';
@@ -65,9 +67,12 @@ import { addStreetDogs, type StreetDogs } from './map/street-dogs';
 import { FireLadder } from './map/fire-ladder';
 import { asphaltTexture, chainLinkTexture, sidewalkTexture } from './map/textures';
 import { LightPool } from './map/light-pool';
+import { ProbeField, type ProbeMap } from './map/probes';
 import { mergeStatic } from './map/static-batch';
+import { PlainFold } from './map/plain-batch';
+import { shareMaterials } from './map/share-materials';
 import type { GraphicsPreset } from './graphics';
-import { MOON, MOON_DIR, snapToTexel } from './map/moon-shadow';
+import { MOON, MOON_CASTERS, MOON_DIR, snapToTexel } from './map/moon-shadow';
 import { createNightSky, SKY_HORIZON } from './map/night-sky';
 import { GlowLamp, Halos } from './map/halos';
 import { WaterStreaks, WaterRect } from './map/water-streaks';
@@ -109,6 +114,8 @@ export interface Arena {
   hotel: Hotel;
   /** Thomas's apartment (spec 0037: the drawer, the keys, the machine's light). */
   apartment: Apartment;
+  /** What the lamps give the people where they stand (spec 0056 L5): laid behind the title, read each frame. */
+  probes: ProbeField;
   /** Lamps a bullet can put out (spec 0025), the street's and the rooms'; and whether a spot is in their light. */
   lights: LightSet;
   /**
@@ -151,6 +158,12 @@ export interface Arena {
 export const STREET_SHADOW_MIN = 1.5;
 /** Faster than this (m/s: a run, a fall) and the moon's shadow is drawn every frame (spec 0056 L3). */
 const MOON_EVERY_FRAME_SPEED = 4.5;
+/** The light probes' grids (spec 0056 L5). The warehouse's roof stops the sky and has no collision box. */
+const PROBE_MAPS: readonly ProbeMap[] = [
+  { name: 'street', x0: -112, x1: 178, z0: -44, z1: 44, step: 4, top: 12 },
+  { name: 'dock', x0: DOCK_X - 6, x1: DOCK_X + 206, z0: -12, z1: 12, step: 3, top: 4, also: [{ minX: DOCK_X + 150, maxX: DOCK_X + 180.6, minZ: -11.6, maxZ: 11.6, minY: 8, maxY: 8.4 }] },
+  { name: 'whitlock', x0: WX - 1, x1: WX + 89, z0: -25, z1: 19, step: 2, top: 16 },
+];
 /** Merge cell (m): the street's static meshes are merged per material within each cell, so far cells still cull. */
 const STREET_CELL = 60;
 
@@ -161,6 +174,8 @@ const TRAIN = { cars: 4, carLength: 13, gap: 0.8, speed: 16, span: 170 };
 export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Arena {
   setPropRenderer(renderer); // the props' KTX2 textures (spec 0056 M1)
   const bag = new ResourceBag();
+  // The street's plain materials in one draw a cell (spec 0056 E5): nothing here changes them once built.
+  const fold = bag.track(new PlainFold());
   const group = new THREE.Group();
   let disposed = false;
 
@@ -198,6 +213,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // The same world-space bias as the old 4096² over ±110 m (a texel is now 4.4 cm, it was 5.4).
   moonLight.shadow.bias = -0.0006;
   moonLight.shadow.normalBias = 0.03;
+  moonLight.shadow.camera.layers.enable(MOON_CASTERS); // the scenery's casters, merged for it alone (spec 0056 E5)
   group.add(hemi, moonLight, moonLight.target);
   const moonTexel = (MOON.half * 2) / MOON.map;
   const moonCentre = new THREE.Vector3();
@@ -255,7 +271,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // The avenue across the open west end, and its bridge (spec 0018).
   buildAvenue(group, bag, { asphalt: groundMat, road: roadMat, walk: walkMat, chainLink: bag.track(chainLinkTexture()), sidewalkY: SIDEWALK_Y });
   buildSideStreet(group, bag, { asphalt: groundMat, road: roadMat, walk: walkMat, sidewalkY: SIDEWALK_Y });
-  const subway = buildSubwayEntrance(group, bag, envMap);
+  const subway = buildSubwayEntrance(group, bag, envMap, fold);
 
   // ---------------------------------------------------------------- buildings, fences, lamps, props
   const placeholders = createBuildings(group, bag);
@@ -288,6 +304,8 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
 
   const riverFlow = addStoryDressing(group, bag, link, roadMat, envMap);
   let riverClock = 0;
+  // The ferry, her ramp and her lines each move as a whole: a draw or two each.
+  for (const n of [RIVER_FERRY.name, RIVER_FERRY.ramp, RIVER_FERRY.lines]) mergeStatic(group.getObjectByName(n) as THREE.Object3D, { bag, fold });
   const dogs = addStreetDogs(group, bag, SIDEWALK_Y);
   const fireLadder = new FireLadder(bag);
   group.add(fireLadder.group);
@@ -340,7 +358,12 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // 90s cars (spec 0010) replace the procedural placeholders once loaded.
   const carModels = loadCarModels(cars, envMap, bag, () => disposed);
   void carModels.then((scene) => {
-    if (scene && !disposed) mergeStatic(parked, { cell: STREET_CELL, ignoreNames: true, bag });
+    if (!scene || disposed) return;
+    mergeStatic(parked, { cell: STREET_CELL, ignoreNames: true, bag });
+    parked.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (g && lowOf(g)) farModels.add(o, CAR_FAR, g.boundingSphere?.radius ?? 2.6);
+    });
   });
 
   // ---------------------------------------------------------------- elevated railway + train (spec 0004 D-5)
@@ -428,6 +451,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   for (const b of outdoorBoxes) {
     const proxy = new THREE.Mesh(unit, proxyMat);
     proxy.visible = false; // raycasts still hit invisible meshes
+    if (b.surface) proxy.userData['surface'] = b.surface; // what a bullet knocks off it (effects.ts)
     if (b.unseen) proxy.userData['unseen'] = true; // nothing drawn there: no blood sticks to it (effects.ts)
     proxy.scale.set(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
     proxy.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
@@ -481,6 +505,8 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   // Six real lights on High, three on Low (spec 0056 L6): the lamps past them light their walls with cards.
   const pool = new LightPool(streetLights, 6);
   group.add(pool.group);
+  // The people's light from every lamp the pool leaves out (spec 0056 L5); the searchlight's moves, and is always real.
+  const probes = new ProbeField(PROBE_MAPS, streetLights.filter((l) => l !== dock.searchlight.light), (l) => pool.weightOf(l), outdoorBoxes);
   const cards = new LightCards(
     [...streetGlows, ...whitlockGlows, ...dockGlows].map((g) => ({ ...g, real: () => pool.weightOf(g.light) })),
     outdoorBoxes,
@@ -508,7 +534,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     ...lamps.flatMap((l) => [l.lantern, l.pool]),
     ...colliders,
   ]);
-  mergeStatic(group, { keep, cell: STREET_CELL, shadowMinRadius: STREET_SHADOW_MIN, bag });
+  mergeStatic(group, { keep, cell: STREET_CELL, shadowMinRadius: STREET_SHADOW_MIN, bag, fold, casterLayer: MOON_CASTERS });
   // Wet ground, rain rings, moving water, grit close up (spec 0056 M5, W2, W3, W6, M3): put on the marked materials
   // now they are merged (a patched material isn't batched).
   const wet = new Wetness();
@@ -539,8 +565,13 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       if (--pending === 0) {
         draco.dispose();
         ktx2.dispose();
-        // All in: one mesh per material per cell, small parts no shadow (spec 0035 #3, #6).
-        if (!disposed) mergeStatic(models, { cell: STREET_CELL, ignoreNames: true, shadowMinRadius: STREET_SHADOW_MIN, bag });
+        // All in: one mesh per material per cell, small parts no shadow (spec 0035 #3, #6), the files' copies of the
+        // same brass and stone made one first (spec 0056 E5).
+        if (!disposed) {
+          shareMaterials(models);
+          mergeInteriors(models, STREET_CELL, bag);
+          mergeStatic(models, { cell: STREET_CELL, ignoreNames: true, shadowMinRadius: STREET_SHADOW_MIN, bag, fold, casterLayer: MOON_CASTERS });
+        }
       }
     };
     for (const [def, placeholder] of list) {
@@ -597,6 +628,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     looseProps,
     spawnPoints: SPAWN_POINTS,
     lights,
+    probes,
     setRain: (level) => {
       rain.setLevel(level);
       wet.setRain(level);
@@ -689,8 +721,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     setQuality: (preset) => {
       moonLight.castShadow = preset.moonShadow;
       sky.setDetail(preset.skyDrift);
-      rain.setDetail(preset.rainFull);
+      rain.setDetail(preset.rainFull, preset.splashes);
       streaks.enabled = preset.groundDetail;
+      whitlock.setFarCity(preset.farCityFull);
       wet.setDetail(preset.groundDetail);
       BEAM_UNIFORMS.beamMist.value = preset.groundDetail ? 1 : 0;
       if (pool.size !== preset.lightPool) pool.resize(preset.lightPool);
@@ -717,6 +750,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         focusWas.copy(focus);
         pool.update(dt, moonCentre.copy(focus).add(moonAhead.multiplyScalar(0.5)).setY(2), frustum ?? null);
       }
+      probes.update(dt, !inRoom, camera);
       if (!inRoom) sky.update(dt);
       FOG_UNIFORMS.fogTime.value = (FOG_UNIFORMS.fogTime.value + dt) % 2000;
       BEAM_UNIFORMS.beamTime.value = (BEAM_UNIFORMS.beamTime.value + dt) % 1000; // the mist in the beams (spec 0056 A2)
@@ -725,7 +759,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       if (!inRoom && focus.x > 60 && focus.x < DOCK_X - 60) riverFlow((riverClock += dt));
       // The rain stops under what is overhead (spec 0056 P1): its roof map is drawn from the scenery here, not the sky.
       rain.update(dt, focus, { renderer, scene, root: group, skip: rainSkip });
-      wet.update(dt, rain.roof);
+      wet.update(dt * RAIN_CLOCK.scale, rain.roof);
+      // What smoke, steam and the rain's splashes are lit by (particles.ts): the pool outdoors, the room's own lamps in it.
+      lightParticles(inRoom ? (roomLamps.get(inRoom) ?? []) : pool.group.children, focus, (scene.fog as THREE.FogExp2).color);
       if (!inRoom) {
         const density = (scene.fog as THREE.FogExp2).density;
         halos.update(density);
@@ -738,13 +774,13 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         dock.update(dt, camera);
         const sl = dock.searchlight.light;
         pool.move(sl, sl.position.x, sl.position.y, sl.position.z);
-      }
+      } else dock.beam.visible = false; // (it is in the soft layer, not the dock's group)
       // The Whitlock's clock (the patrol car's lamp, its windows) only while he is there.
       if (!inRoom && focus.x > WX - 120) {
         whitlock.update(dt, camera);
         // Over its roofs the street's fog thins, so the city carries to the horizon (whitlock-skyline.ts).
         if (camera) (scene.fog as THREE.FogExp2).density = outdoorFog * fogLift(camera.position.y);
-      }
+      } else if (!inRoom) whitlock.group.visible = false; // (the warm-up shows it all; its far city would stand over the dock)
       office.update(dt);
       fireLadder.update(dt);
       for (const r of roomList) r.update(dt);
@@ -761,6 +797,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
     },
     dispose: () => {
       disposed = true;
+      parked.traverse((o) => farModels.remove(o));
       scene.remove(group);
       rain.dispose();
       wet.dispose();
@@ -768,6 +805,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       streaks.dispose();
       cards.dispose();
       pool.dispose();
+      probes.dispose();
       bag.dispose();
     },
   };

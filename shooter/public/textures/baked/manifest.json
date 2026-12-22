@@ -246,5 +246,13 @@
   "wrapT": 1001,
   "anisotropy": 4,
   "mips": true
+ },
+ "wl:farCity": {
+  "file": "whitlock_far_city.ktx2",
+  "srgb": false,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 2,
+  "mips": true
  }
 }

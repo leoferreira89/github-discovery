@@ -43,6 +43,7 @@ import { subdueOutcome } from './perception';
 import type { WhitlockProps } from './chapter3';
 import type { Chapter, DockSaved } from './chapter';
 import type { Dock } from '../map/dock/dock';
+import { mergeStatic } from '../map/static-batch';
 import { choreographClear, TAKEDOWNS } from './takedowns';
 import { spokenChoice, THOMAS, THOMAS_READS, thomasSays } from './thomas-lines';
 
@@ -1444,6 +1445,7 @@ export class Chapter1 implements Chapter {
         m.rotation.set(a, a * 1.7, a * 0.6);
         pile.add(m);
       }
+      mergeStatic(pile); // one draw, not five (spec 0056 E5)
       pile.position.set(at.x, at.y, at.z);
       this.host.scene.add(pile);
       this.rockMeshes.push(pile);

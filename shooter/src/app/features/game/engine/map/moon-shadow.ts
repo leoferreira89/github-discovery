@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 /** The moon's shadow (spec 0035 #3): a 2048² map ±45 m round the view, following it in whole texels. */
 export const MOON = { map: 2048, half: 45, distance: 156, ahead: 15 } as const;
+/** The layer of what only the moon's shadow map sees: the still casters of each cell as one mesh (static-batch.ts). */
+export const MOON_CASTERS = 8;
 /** Where the moon is, seen from the street. */
 export const MOON_DIR = new THREE.Vector3(-60, 120, -80).normalize();
 

@@ -352,3 +352,247 @@ Left over:
 - The wet chunk's own cost was not isolated (toggling it needs a recompile); all the A/Bs above are within the noise.
 - Drying was checked in the unit test, not watched in game.
 - `story-dressing.ts`'s river offset animation is now unused (left in).
+
+## As built (2026-12-22): WebGPU trial
+
+**Verdict: not yet.** WebGPU runs in the pane, and Draco, KTX2 and skinning work there unchanged. But for the same scene
+it costs about three times the CPU of `WebGLRenderer`, compiles more slowly and gives the GPU no gain worth having. The
+port has also grown since §4. Nothing in the game was changed.
+
+The trial is in `tools/webgpu-trial/` (plain JS, outside the game's build, tsc and lint; bundles built in memory). Run
+`node tools/webgpu-trial/server.mjs`, then open `http://localhost:4310/?v=webgl`, `webgpu` or `fallback`.
+The scene is the game's own `buildDock` (read-only) from the apron's start: 12 skinned men at about 40k triangles each, six
+pool lights, the moon's 2048² map, FogExp2, then bloom, a grade and SMAA. That is **176 draws and 1.03 M triangles** in
+every variant: more than the 140 draws aimed for, and far more skinned triangles than the real apron. Left out on every
+side: the `onBeforeCompile` patches, the raw ShaderMaterials and the searchlight's shadow.
+
+**What the browser has.** Pane: Electron, Chromium 156, `navigator.gpu` present, adapter NVIDIA "blackwell" (the RTX
+5070 Ti), with timestamp queries and BC textures. **The AMD 610M can't be reached**: `low-power` returns the RTX for WebGPU
+and for WebGL, in the pane and in the user's Chrome 158. Chromium logs that it ignores the hint for WebGPU on Windows
+(crbug.com/369219127). Reaching it would take the Windows per-app graphics setting, which is the user's to change.
+
+**Frame times** (ms, 1920×1080, DPR 1; medians of 3 to 4 page loads, each 3 sets of 120 to 150 frames):
+
+| | WebGLRenderer | WebGPU | WebGPURenderer on WebGL2 |
+|---|---|---|---|
+| Script in the draw call (`performance.now`, 5 µs steps) | 0.75 | 1.8 | 1.7 |
+| Frames sent back to back, wall time each (animation included) | 1.2 | 3.5 | 2.1 |
+| CPU of page + GPU process, all threads (process times, 2 runs of 3 s) | 2.3–2.5 | 7.1–7.7 | 5.0–5.2 |
+| GPU, timestamps | 0.81 | 0.72 | not usable |
+| Back to back at 320×180 / 3840×2160 (one load) | 1.2 / 2.5 | 3.5 / 3.4 | 1.8 / 3.7 |
+| GPU at 3840×2160 (one load) | 2.5 | 2.4 | not usable |
+
+- WebGPU's back-to-back time doesn't move with the resolution, so the CPU is the limit, much of it in the GPU process.
+- The GPU gap is too small to claim: WebGL is one query round the frame, WebGPU a sum of passes in 0.07 ms steps.
+- The fallback's timestamps (4–6 ms) exceed its own whole frame, so they are discarded.
+- Render bundles over 82 still meshes: script 1.7 → 1.6, back to back unchanged (one load, within noise).
+- WebGPU at 3.5 ms still fits 60 fps here. The concern is a weaker CPU and the game's own work on top.
+
+**First frame** (shader compile included; medians of 4 loads. Cold: a tiny constant, new each load, in every scene
+material and the grade, so the shader cache misses; the bloom, SMAA and WebGL shadow shaders could still be cached):
+
+| | WebGLRenderer | WebGPU | WebGPURenderer on WebGL2 |
+|---|---|---|---|
+| Cold | 1.9 s (one run 3.0) | 2.9 s | 3.7 s |
+| Warm | 0.26 s | 1.5 s | 0.47 s |
+| Cold, with `compileAsync` first, as the game does (3 loads) | 0.6 s | 3.5 s | not measured |
+| Creating the renderer | 0.02 s | 0.3 s | 0.01 s |
+| Bundle, minified | 0.95 MB | 1.21 MB | same file |
+
+**The picture** (`0056-shots/p3g-webgl`, `-webgpu`, `-fallback`): the men, textures, shadow, fog and grade match by eye.
+**One real difference: `Points` are 1 pixel on both WebGPURenderer backends**, so the lamp halos and the far shore's
+lights vanish; they would have to become instanced sprites. Skinning was compared on one frame, not watched in motion.
+
+**The port today:**
+- 11 `onBeforeCompile` patches (§4 said 6): `character-look`, `effects`, `height-fog` (on the Material prototype),
+  `interact-highlight`, `contact-shadows`, `interiors`, `plain-batch` (added today), `rain`, `wetness`, `whitlock-diner` ×2.
+  WebGPURenderer ignores them without a word.
+- 18 `ShaderMaterial`s (§4 said 5): `bloom-chain` ×2, `noir-post` ×3, `dock`, `halos`, `light-cards`, `night-sky`, `road`,
+  `street-view`, `water-streaks`, `whitlock-city-streets` ×2, `whitlock-skyline` ×3, `torches`.
+- About 1,600 lines of GLSL (a pattern count, so approximate), plus the EffectComposer chain, `GpuTimer`, the WebGL
+  probe in `baked-textures.ts`, and the `Points`. `three/webgpu` has no `ShaderChunk`, `UniformsLib` or `UniformsUtils`,
+  so `height-fog.ts` and `dock.ts` can't run as they are.
+- Estimate: **25–35 days** to parity (a judgement from those counts; §4 said 15–25). It grows with each new patch.
+
+**What would change the answer:** a three release where this page's WebGPU column comes within about 1.2× of WebGL's; or a
+feature the game must have that needs compute (thousands of simulated particles, tiled lights); and, either way, a 610M
+number. Until then, keep new effects in small shared GLSL helpers, and re-run this page at each three upgrade.
+
+**Not measured:** the 610M; the fallback's `compileAsync` (it polls with `requestAnimationFrame`, which doesn't fire while
+the pane is hidden); frame pacing on screen (frames were stepped by hand, pane hidden); the game's own patched shaders.
+
+## As built (2026-12-22): speed savings and C7
+
+The brief: fewer draws and triangles, nothing a player can see. The street (Delancey) turned out to be far the worst
+map, so most of the work went there. Measured on the RTX 5070 Ti, 1024×768, the old build (311ca74, served beside the
+new one) and the new at the same camera spots, one after the other. The weak machine (Radeon 610M) was **not** measured.
+
+**E5, the street's batches.** `map/static-batch.ts` now also:
+- takes boxes with a material a face apart (they were left out of every batch: 210 draws);
+- folds the plain colours into one draw a cell (`map/plain-batch.ts`: three's own standard material, its numbers looked
+  up in a small table by a vertex attribute). Numbers are copied when folded: a material something changes later must be
+  in `keep` (the flickering lantern and the subway's bulb are, checked by watching 673 materials over 900 frames);
+- casts with one positions-only mesh a cell, on a layer only the moon's shadow camera sees (`MOON_CASTERS`).
+
+`map/share-materials.ts` makes the seventeen storefront files' copies of the same brass, stone and iron one material
+(byte-equal textures only); `mergeInteriors` does the same for their lit windows. The ferry, the subway entrance and
+every rock pile (5 draws each, all three maps) are batched too.
+
+**E4, the Whitlock.** `map/whitlock/whitlock-cull.ts`: inside her flat the avenue, the alley and the neighbours' roofs
+are drawn only while one of the windows on that side is in view (what goes still casts: the back wall keeps the moon
+off her floors); from the fire escape the avenue only where a back window and a front one line up. The whole map is
+hidden from Delancey and the dock. The diner goes from the back half of the roofs.
+Checked by drawing each zone in a flat colour, everything shown, and counting the pixels of any zone the rules had
+hidden, 15,888 views (flat, landings, alley, mouth, avenue, three roofs; 12 turns, two pitches). It also found
+holes the old rules had, now shut: roof dressing missing from the upper landings (up to 3.6% of the picture) and the
+alley missing down its mouth (1.4%). Left: at most 0.13% of a view (a tank's tip from the avenue).
+The roofs otherwise need every zone at some turn: no gain there. The street got no distance cull: not needed now.
+
+**C7 and E2, far models.** `index-lod.ts`, `tools/index_lods.cjs`: a far model is only a second list of triangles over
+the near one's **own vertices** (`public/models/lod/*.lod`, 2 MB for them all, made with meshopt). Same skeleton, bind
+matrices, weights, UVs, material: skinning can't differ, nothing recompiles, no GLB is touched. If a model is
+exported again its .lod no longer matches (three vertices and the count are checked) and it is drawn in full: run the tool.
+- Thugs, the patrolman, the pedestrians out of doors: 40k → 12k past 25 m (`BODY_FAR`), near again at 23 m; counted by
+  the lens, so aiming down a long one brings the near model back. Thomas, the dogs and indoor people: untouched.
+- Cars on Delancey: 24k → 4–6k past 30 m (`CAR_FAR`).
+Compared side by side at 4 m, near and far (`p2s-c7-*`): idle, walk, run, death clip, a ragdoll, a sitter, a car.
+Not done: her furniture (60k of radiators, 60k of chairs) is never 30 m away; the shops' ironwork.
+
+| main draws / main triangles / all draws / CPU ms / CPU+GPU ms | before | after |
+|---|---|---|
+| street, west end | 1080 / 896k / 1353 / 7.3 / 9.3 | 497 / 763k / 551 / 3.8 / 5.2 |
+| street, middle, east | 751 / 450k / 1076 / 5.0 / 7.0 | 334 / 593k / 406 / 2.9 / 4.8 |
+| street, middle, west | 672 / 655k / 1014 / 5.2 / 7.1 | 328 / 562k / 404 / 3.2 / 4.8 |
+| street, east end | 987 / 879k / 1289 / 6.4 / 7.9 | 465 / 705k / 540 / 3.7 / 5.0 |
+| street, middle, north | 284 / 238k / 611 / 3.0 / 4.0 | 181 / 494k / 259 / 2.0 / 3.8 |
+| dock, road | 194 / 265k / 234 / 1.8 / 2.8 | 158 / 237k / 198 / 1.7 / 2.9 |
+| dock, lanes | 167 / 151k / 213 / 1.6 / 3.4 | 139 / 151k / 185 / 1.7 / 2.8 |
+| dock, apron | 144 / 155k / 200 / 1.9 / 3.2 | 132 / 155k / 188 / 1.8 / 2.9 |
+| dock, apron looking west | 183 / 273k / 236 / 2.1 / 3.6 | 155 / 245k / 208 / 2.0 / 3.1 |
+| Whitlock, avenue east | 120 / 296k / 145 / 1.6 / 2.8 | 104 / 268k / 129 / 1.7 / 3.1 |
+| Whitlock, alley east | 80 / 158k / 101 / 1.2 / 2.0 | 64 / 130k / 85 / 1.1 / 2.1 |
+| Whitlock, top landing west | 103 / 402k / 131 / 1.4 / 2.4 | 87 / 341k / 110 / 1.3 / 2.5 |
+| Whitlock, living room west | 118 / 524k / 147 / 1.3 / 2.4 | 110 / 524k / 139 / 1.4 / 2.6 |
+| Whitlock, bedroom, turned to the back | 97 / 366k | 70 / 316k |
+| Whitlock, roof south | 95 / 220k / 125 / 1.5 / 2.6 | 95 / 220k / 125 / 1.6 / 2.8 |
+| Whitlock, Mercantile roof west | 153 / 268k / 183 / 1.8 / 2.8 | 133 / 240k / 163 / 1.8 / 3.0 |
+
+In the middle of the street more triangles are drawn than before (bigger batches are culled less finely): the draws
+saved are worth more, on this machine. **The Whitlock's and the dock's frame times did not improve**
+(noise, ±0.3 ms): fewer draws there buy room, not speed, on this card.
+Stalls: walking every Whitlock zone for the first time compiles 8 programs late, four or five of them 200–480 ms, **much
+the same ones before and after**: not from this work, and worth a look in the warm-up.
+
+Budgets: unchanged. The spec's worst Whitlock views did not get enough cheaper to tighten its limits (not tried in detail); a bigger
+skyline should watch the landings and the avenue's ends first (whitlock.spec's 160k triangles, 110 draws).
+
+## As built (2026-12-22): particles (P2 to P5)
+
+Code: `particles.ts` (pools, atlas, light), `soft-layer.ts` (the pass), `effects.ts`, `map/rain.ts`, `map/smoke-sources.ts`.
+Shots: `0056-shots/p2p-*`.
+
+- **Soft layer**: smoke, flashes, sparks, tracers, the searchlight's and the torches' beams are drawn after the scene, into
+  its colour, reading its depth (no depth bound while they draw, so no copy and no feedback loop). They fade where they
+  meet a wall. Nothing shown in it: the pass does nothing.
+- **P2**: 420 splash spots in 22 m round him (Low 160), all in the vertex shader, placed by the roof map: droplets on street,
+  roofs and cars; a small ring only above 0.3 m, since the wet shader rings the ground. The roof map now takes meshes
+  with several materials too.
+- **P3**: 60 puffs at most (Low 28), lit by the six nearest pool lamps, never over two fifths of the view's height. Every other
+  manhole on Delancey, two at the dock, two on the avenue, four roof vents, the Marigold's funnel (her sprites are gone),
+  smokers' cigarettes and breath, the barrel after a shot.
+- **P4**: three star shapes in the atlas, turned and scaled at random; a tongue ahead; two more off the Thompson (High
+  only). The old light stays.
+- **P5**: sparks that bounce once; chips and dust by surface (`Aabb.surface`, set by the maps' box builders: looks and the hit
+  sound only); 48 casings and 56 chips at most, one bounce, the tink when a case lands (it was a timer).
+- **Clock**: rain and particles follow the world's: held behind a pause or a page, a quarter speed when tested at 0.25.
+- **First shot**: 215 ms before, 29 to 40 ms after. Three faults in the warm-up, all older than this work: shaders were compiled
+  for the screen, not the scene's target; a part's own lights were counted twice; and `PCFSoftShadowMap` turns into
+  `PCFShadowMap` at the first frame, so everything was built again. Programs 476 before, 406 after; firing builds none.
+
+| Delancey, west end, 1024 x 768 | before | after |
+|---|---|---|
+| idle, draws | 152 | 148 to 157 |
+| firefight, draws, median (max) | 148 to 155 (165) | 130 to 159 (162) |
+| idle, ms, median of each run | 4.9 | 4.5, 5.1, 9.1, 7.8 |
+| firefight, ms, median of each run | 5.6 to 5.9 | 5.0 to 8.6 |
+
+The times moved more between runs than anything here costs (other work was on the machine). Switched on and off by turns in one
+run: the particles' draw and the splashes each within 0.4 ms, which is the noise.
+
+## As built (2026-12-22): the skyline
+
+A6. What was there already: real blocks to 205 m, the streets and their traffic, the El, a bridge, three searchlights,
+chimney smoke. What looked wrong from the roofs: past 205 m one ring of drawn boxes, nearly lost in the fog; far
+blocks paler than the sky behind them; speckle inside some windows; the cross streets ending in nothing.
+
+- **The far city**, `map/whitlock/whitlock-far-city.ts` (in the old ring's place): 36 original buildings and roof lines
+  modelled and rendered in Blender (`tools/blender/skyline_cards.py`, Cycles on the CPU, two minutes for all), each at a
+  slant, in one 2048² atlas of masks (wall light, windows lit all night, windows that come and go, outline):
+  `public/textures/baked/whitlock_far_city.ktx2`, UASTC, 1.2 MB, about 5.5 MB on the GPU. The cards stand at 250 m to
+  1 km in three rows, drawn at the far plane as the sky is, far ones first. Midtown in the west, downtown in the south,
+  a landmark tower at the end of each cross street, a great bridge in the gap to the east.
+- **Life**, in the shader: windows on 45–185 s clocks, masts' red lamps, the bridge's lamps and cars, two trains over it,
+  smoke off the power house, the brewery and the works.
+- **The haze** (`FOG_K`, every city shader): the scene's fog to 80 m, thickening ever slower past it, its colour the
+  night sky's at that height. Blue hour and detective mode checked: both follow.
+- Also mended: the speckle (a seed not quite whole between vertices); sills and piers on the near blocks; the
+  searchlights a quarter dimmer; the city now stays up along the whole avenue (`whitlock.ts`), as its towers popped in
+  and out at x 18 and 70 over the rows' ends. Tanks' lids lost their empty triangles.
+- Low (`farCityFull`): two thirds of the near and middle rows' separate buildings go.
+
+One draw and one material, as the ring was; 852 triangles for 192. With it shown and hidden in turn, 60 frames each
+(RTX 5070 Ti, 1024×768): 0 to 0.1 ms once settled. Not measured on the 610M.
+
+| all draws / triangles / ms | before | after |
+|---|---|---|
+| Whitlock roof, east | 119 / 219k / 3.7 | 120 / 220k / 5.6 |
+| Whitlock roof, south | 109 / 227k / 4.4 | 110 / 228k / 4.7 |
+| Whitlock roof, west | 113 / 230k / 4.6 | 114 / 230k / 5.0 |
+| Mercantile roof, west | 147 / 222k / 4.7 | 148 / 223k / 5.4 |
+| top landing, west | 99 / 233k / 4.1 | 100 / 234k / 4.4 |
+| cross street, north | 68 / 126k / 4.3 | 69 / 126k / 4.3 |
+| avenue, x 30, west | 81 / 263k / 4.3 | 88 / 276k / 5.3 |
+
+The two builds were timed apart, with other agents' work landed between: the times are only roughly comparable.
+Late shaders: walking 13 Whitlock views for the first time now builds next to nothing (two unnamed programs, 15 ms; the
+worst first frame 41 ms). The 200–480 ms stalls went with the warm-up fix made with the particles; nothing more done.
+If the atlas can't be had, a plain one is painted (`paintAtlas`, not seen in game).
+
+## As built (2026-12-22): light probes and camera blurs
+
+L5, X4 and X5.
+
+**Light probes** (`map/probes.ts`; the light goes in through `character-look.ts`, for Thomas, thugs and walkers)
+
+- A grid a map (street 4 m, dock 3 m, Whitlock 2 m), one probe on each floor there is to stand on. A probe keeps which lamps it sees
+  past the walls and how open its sky is, not a finished colour. Each person's light is summed every frame from the lamps
+  as they are, less whatever the light pool already gives: a lamp the pool leaves out counts, one it lights isn't
+  counted twice, one shot out stops (thug under one: 1.33 to 0.05 the next frame).
+- Probes in walls are pushed out or left unused. On Whitlock her lamp reaches her flat only, not the pavement, bedroom,
+  kitchen, landings or roofs. Where no probe reads (inside a car, say) a person keeps their last light.
+- Eased at 5 a second. Walking Delancey past three lamps, the largest step in one frame was 0.011 on a range of 0.1 to 0.5.
+- Baked in 6 ms slices behind the title: street 52 ms, dock 19 ms, Whitlock 41 ms; 3422 probes. To sample again after a
+  change to the lamps or walls: `probes.sample(map)`.
+- CPU 2 to 24 µs a frame. The shader's own GPU cost was not measured apart. No light, draw or program added per person.
+- It is a small change by design: clearest on far thugs under lamps the pool leaves out; in dark lanes almost none.
+  "In shadow" for stealth is untouched.
+- Not covered: Hart in the car, people in rooms (all their lamps are real), things held in the hand, the dock's searchlight.
+
+**Camera blurs** (`camera-blur.ts`: one pass at half size, after the soft layer, before bloom; High only)
+
+- Motion: in a dive, a takedown, the first 0.45 s of slow motion, and at 0.3 in a run. From the camera's movement and the
+  depth, so walkers and cars don't smear by themselves. Thomas is kept sharp. Not across a cut, not while paused.
+  "Motion blur" in the Graphics settings turns it off.
+- Depth of field: in talks and on the opening flights, only behind the face (nothing near is blurred), gone about 0.3 s
+  after the talk and at once if he aims. Flights get half of it, and none while Thomas is behind or right under the camera.
+  A talk against a wall hardly shows it (the vagrant, the officer): there is nothing far behind them.
+- Left out: near blur, detective focus. The dock has no talk to try it on.
+- Tested at both ends of dynamic resolution; built in the warm-up, so a first dive makes no new blur program.
+
+| blur pass, GPU ms (RTX 5070 Ti) | off | motion | depth of field |
+|---|---|---|---|
+| 1280 x 720 | 0 (skipped) | 0.03 | 0.03 |
+| 2400 x 1350 | 0 (skipped) | 0.10 | 0.12 |
+
+Not measured on the 610M (Low has no blurs, but has the probes). Shots, off | on: `p3p-*`, `p3b-*`. The stiff-armed thug in the
+Whitlock ones is a stand-in put there for the picture, which no level script was moving; the takedown one has no victim.

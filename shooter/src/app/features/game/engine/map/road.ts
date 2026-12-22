@@ -335,6 +335,9 @@ function puddleMask(): THREE.CanvasTexture {
   return t;
 }
 
+/** Where the last street built has its manholes (world), for the steam out of them (map/smoke-sources.ts). */
+export const MANHOLES: { x: number; z: number }[] = [];
+
 /** Cast-iron manhole cover with a rim, rings and a waffle pattern. */
 function manholeTexture(): THREE.CanvasTexture {
   const size = 256;
@@ -634,6 +637,8 @@ export function createRoad(
   }
   const manholes = new THREE.InstancedMesh(flat, manholeMat, covers.length);
   covers.forEach((m, i) => manholes.setMatrixAt(i, m));
+  MANHOLES.length = 0;
+  for (const m of covers) MANHOLES.push({ x: m.elements[12], z: m.elements[14] });
   manholes.receiveShadow = true;
   group.add(manholes);
 

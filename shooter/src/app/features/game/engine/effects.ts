@@ -1,18 +1,13 @@
 import * as THREE from 'three';
 import { makeMistTexture, makePoolTexture, makeSpatterTexture, makeSpeckTexture } from './blood-textures';
+import type { Surface } from './collision';
 import { FOG_UNIFORMS } from './height-fog';
-
-interface Transient {
-  object: THREE.Object3D;
-  material: THREE.Material & { opacity: number };
-  life: number;
-  maxLife: number;
-  grow: number;
-}
+import { casingGeometry, chipGeometry, Debris, Quads, SmokeSources, type PuffName, type SmokeSource } from './particles';
 
 /** A drop of blood in flight (spec 0014). Made once and reused. */
 interface Drop {
-  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  size: number;
   vel: THREE.Vector3;
   life: number;
   alive: boolean;
@@ -57,6 +52,44 @@ const MIST_LIFE = 0.3;
 /** A pool's spread: ease-out with this time constant (s); it stops being updated after POOL_SETTLED. */
 const POOL_TAU = 2.6;
 const POOL_SETTLED = 14;
+/** A flash lasts this long (s); a tracer this. */
+const FLASH_LIFE = 0.05;
+const TRACER_LIFE = 0.07;
+/** After the last shot, what is left in the barrel curls out of it for this long (s), a wisp this often. */
+const WISP = { from: 0.12, until: 1.15, every: 0.16 } as const;
+/** How many casings and chips lie about at once, and for how long (s). */
+const MAX_CASINGS = 48;
+const MAX_CHIPS = 56;
+const CASING_LIFE = 9;
+const CHIP_LIFE = 3.5;
+
+/**
+ * What a bullet knocks off each kind of thing: sparks, chips and puffs of dust (each a chance past the whole number),
+ * the chips' colours and shape (m), the dust's tint.
+ */
+interface Hit {
+  sparks: number;
+  chips: number;
+  dust: number;
+  colours: readonly number[];
+  shape: readonly [number, number, number];
+  tint: number;
+}
+const HITS: Readonly<Record<Surface, Hit>> = {
+  brick: { sparks: 1.5, chips: 4, dust: 2, colours: [0x6b3a2a, 0x59301f, 0x7a6a5c], shape: [0.02, 0.016, 0.018], tint: 0xa08070 },
+  stone: { sparks: 3, chips: 3, dust: 1.4, colours: [0x55565a, 0x6d6c69, 0x3c3d40], shape: [0.017, 0.013, 0.016], tint: 0x9a9a9c },
+  plaster: { sparks: 0, chips: 3, dust: 2.2, colours: [0xb9b2a2, 0x9d968a], shape: [0.018, 0.008, 0.016], tint: 0xc2bcae },
+  wood: { sparks: 0, chips: 5, dust: 0.8, colours: [0x8a6a44, 0x6e5232, 0xa3845a], shape: [0.007, 0.007, 0.055], tint: 0x9c8a70 },
+  metal: { sparks: 8, chips: 0, dust: 0.3, colours: [0x55585c], shape: [0.01, 0.006, 0.01], tint: 0x8c9096 },
+  glass: { sparks: 0, chips: 8, dust: 0, colours: [0xc4d6da, 0xe2ecee, 0x9fb4ba], shape: [0.024, 0.003, 0.018], tint: 0xffffff },
+  soft: { sparks: 0, chips: 0, dust: 0.8, colours: [0x202020], shape: [0.01, 0.01, 0.01], tint: 0x707070 },
+};
+const BRASS = 0xc99a45;
+const SHELL = 0x7c2b1e;
+
+/** Where a spent case leaves the gun in his hand (world), and which way: false if there is none to leave. */
+export type EjectPort = (at: THREE.Vector3, along: THREE.Vector3, right: THREE.Vector3) => boolean;
+
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpN = new THREE.Vector3();
 const tmpX = new THREE.Vector3();
@@ -69,16 +102,35 @@ const tmpQ2 = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 const tmpS = new THREE.Vector3();
 const tmpC = new THREE.Color();
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
+const UNIT = new THREE.Vector3(1, 1, 1);
 const noRaycast = (): void => undefined;
 
-/** Short-lived visual effects: tracers, impact sparks, muzzle flash; blood (spec 0014). */
+/**
+ * Short-lived visual effects: tracers, muzzle flashes, what a bullet knocks off a wall, shell casings, smoke (particles.ts,
+ * spec 0056 P3 to P5); blood (spec 0014). All pooled: a shot makes no geometry and no material. To be seen only.
+ */
 export class Effects {
-  private readonly items: Transient[] = [];
-  private readonly sparkGeo = new THREE.SphereGeometry(0.08, 6, 4);
   private readonly flashLight = new THREE.PointLight(0xffc46b, 0, 8, 2);
-  private readonly flashMesh: THREE.Mesh;
-  private readonly flashMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.9 });
-  private readonly flashGeo = new THREE.OctahedronGeometry(0.14, 0);
+  /** Smoke, flashes, sparks and tracers: one draw, after the scene. */
+  readonly quads = new Quads();
+  private readonly bitMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.35 });
+  private readonly casings = new Debris(casingGeometry(), this.bitMat, MAX_CASINGS, true);
+  private readonly chips = new Debris(chipGeometry(), this.bitMat, MAX_CHIPS, false);
+  private sources: SmokeSources | null = null;
+  private flashFull = true;
+  private debris = 1;
+  /** The floor under a point (the engine's: physics where there is one). */
+  floorAt: (x: number, y: number, z: number) => number = () => 0;
+  /** Where the gun in his hand throws its cases (gun-models.ts). */
+  ejectPort: EjectPort | null = null;
+  /** A shell to come out when he works the pump (s), or -1. */
+  private pump = -1;
+  /** The barrel that was last fired by him, and how long ago: it smokes a little. */
+  private barrel: THREE.Object3D | null = null;
+  private sinceShot = Infinity;
+  private wispIn = 0;
   private flashTimer = 0;
 
   // Blood: every texture, material and mesh is made here, once, and recycled.
@@ -90,6 +142,7 @@ export class Effects {
   private readonly mistTexture = makeMistTexture();
   private readonly poolSet = new DecalSet(this.atlas, MAX_POOLS, -4, 1);
   private readonly marks = new DecalSet(this.atlas, MAX_SPLATS + MAX_HOLES, -6, 2);
+  private readonly dropMesh = new THREE.InstancedMesh(this.dropGeo, this.dropMat, MAX_DROPS);
   private readonly drops: Drop[] = [];
   private readonly mists: Mist[] = [];
   private readonly pools: Pool[] = [];
@@ -100,14 +153,13 @@ export class Effects {
   private nextHole = 0;
 
   constructor(private readonly scene: THREE.Scene) {
-    this.flashMesh = new THREE.Mesh(this.flashGeo, this.flashMat);
-    this.flashMesh.visible = false;
-    scene.add(this.flashLight, this.flashMesh);
+    scene.add(this.flashLight, this.casings.mesh, this.chips.mesh);
     for (let i = 0; i < MAX_DROPS; i++) {
-      const mesh = new THREE.Mesh(this.dropGeo, this.dropMat);
-      mesh.raycast = noRaycast;
-      this.drops.push({ mesh, vel: new THREE.Vector3(), life: 0, alive: false });
+      this.drops.push({ pos: new THREE.Vector3(), size: 1, vel: new THREE.Vector3(), life: 0, alive: false });
     }
+    this.dropMesh.raycast = noRaycast;
+    this.dropMesh.frustumCulled = false;
+    this.dropMesh.visible = false;
     for (let i = 0; i < MAX_MISTS; i++) {
       const material = new THREE.SpriteMaterial({ map: this.mistTexture, color: MIST_COLOUR, transparent: true, opacity: 0, depthWrite: false });
       const sprite = new THREE.Sprite(material);
@@ -115,21 +167,92 @@ export class Effects {
       this.mists.push({ sprite, material, vel: new THREE.Vector3(), life: 0, size: 0 });
     }
     for (let i = 0; i < MAX_POOLS; i++) this.pools.push({ slot: i, at: new THREE.Vector3(), turn: 0, sx: 1, sy: 1, start: 1, end: 1, age: 0, growing: false });
-    scene.add(this.poolSet.mesh, this.marks.mesh);
+    scene.add(this.poolSet.mesh, this.marks.mesh, this.dropMesh);
+  }
+
+  /** The Graphics setting (spec 0056 P3 to P5). */
+  setDetail(d: { smokePuffs: number; smokeScale: number; flashFull: boolean; debris: number }): void {
+    this.quads.puffs.limit = d.smokePuffs;
+    this.quads.puffScale = d.smokeScale;
+    this.flashFull = d.flashFull;
+    this.debris = d.debris;
+  }
+
+  /** What smokes by itself on the maps. */
+  setSources(sources: readonly SmokeSource[]): void {
+    this.sources = new SmokeSources(this.quads, sources);
+  }
+
+  /** Called when a spent case first hits the floor. */
+  set onCasing(fn: (x: number, y: number, z: number, speed: number) => void) {
+    this.casings.onLand = fn;
   }
 
   tracer(from: THREE.Vector3, to: THREE.Vector3, color = 0xfff3b0): void {
-    const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    const line = new THREE.Line(geo, mat);
-    this.add(line, mat, 0.07, 0);
+    this.quads.line(from, to, TRACER_LIFE, color, 0.55);
   }
 
+  /** A few sparks thrown every way (a gun shot out of a hand, a lamp). */
   spark(at: THREE.Vector3, color = 0xffd27a): void {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
-    const mesh = new THREE.Mesh(this.sparkGeo, mat);
-    mesh.position.copy(at);
-    this.add(mesh, mat, 0.15, 10);
+    this.sparks(at, tmpN.set(0, 0.6, 0), 5 * this.debris, color, this.floorAt(at.x, at.y, at.z));
+  }
+
+  /**
+   * A bullet into something: what that throws back (spec 0056 P5). `normal`: the way its face looks. `amount`: 1 a
+   * bullet, less a pellet.
+   */
+  impact(at: THREE.Vector3, normal: THREE.Vector3, surface: Surface, amount = 1): void {
+    const h = HITS[surface];
+    const n = tmpN.copy(normal).normalize();
+    const k = amount * this.debris;
+    const floor = this.floorAt(at.x + n.x * 0.12, at.y + n.y * 0.12 + 0.02, at.z + n.z * 0.12);
+    this.sparks(at, n, h.sparks * k, 0xffd9a0, floor);
+    for (let i = whole(h.chips * k); i > 0; i--) {
+      const out = 0.7 + Math.random() * 1.9;
+      const b = this.chips.throw(
+        at.x + n.x * 0.02, at.y + n.y * 0.02, at.z + n.z * 0.02,
+        n.x * out + (Math.random() - 0.5) * 1.7, n.y * out + Math.random() * 1.9 - 0.2, n.z * out + (Math.random() - 0.5) * 1.7,
+        floor, CHIP_LIFE * (0.6 + Math.random() * 0.6), h.colours[Math.floor(Math.random() * h.colours.length)],
+      );
+      const s = 0.6 + Math.random() * 0.9;
+      b.scale.set(h.shape[0] * s, h.shape[1] * s, h.shape[2] * s);
+    }
+    for (let i = whole(h.dust * amount); i > 0; i--) {
+      const out = 0.9 + Math.random() * 1.6;
+      this.quads.puff('dust', at.x + n.x * 0.03, at.y + n.y * 0.03, at.z + n.z * 0.03, n.x * out + (Math.random() - 0.5) * 0.7, n.y * out + (Math.random() - 0.5) * 0.7, n.z * out + (Math.random() - 0.5) * 0.7, h.tint);
+    }
+  }
+
+  private sparks(at: THREE.Vector3, n: THREE.Vector3, count: number, color: number, floor: number): void {
+    for (let i = whole(count); i > 0; i--) {
+      const out = 1.5 + Math.random() * 4;
+      this.quads.spark(
+        at.x + n.x * 0.01, at.y + n.y * 0.01, at.z + n.z * 0.01,
+        n.x * out + (Math.random() - 0.5) * 4.4, n.y * out + (Math.random() - 0.35) * 4.2, n.z * out + (Math.random() - 0.5) * 4.4,
+        0.16 + Math.random() * 0.34, floor + 0.01, color, 0.9 + Math.random() * 0.9,
+      );
+    }
+  }
+
+  /** Smoke that isn't a shot's: a smoker's (map/pedestrians.ts). */
+  smoke(kind: PuffName, x: number, y: number, z: number, vx: number, vz: number): void {
+    this.quads.puff(kind, x, y, z, vx, 0, vz, undefined, 1, true);
+  }
+
+  /** The gun in his hand throws its spent case; a shotgun's comes out on the pump. */
+  eject(shell: boolean): void {
+    if (shell) this.pump = 0.36;
+    else this.throwCase(false);
+  }
+
+  private throwCase(shell: boolean): void {
+    if (!this.ejectPort?.(tmpA, tmpB, tmpX)) return;
+    const out = 1.4 + Math.random() * 0.9;
+    const up = 1.5 + Math.random() * 0.9;
+    const back = 0.1 + Math.random() * 0.6;
+    const floor = this.floorAt(tmpA.x + tmpX.x * 0.5, tmpA.y, tmpA.z + tmpX.z * 0.5);
+    const b = this.casings.throw(tmpA.x, tmpA.y, tmpA.z, tmpX.x * out - tmpB.x * back, up, tmpX.z * out - tmpB.z * back, floor, CASING_LIFE, shell ? SHELL : BRASS, true);
+    if (shell) b.scale.set(1.5, 1.9, 1.5);
   }
 
   /**
@@ -160,11 +283,11 @@ export class Effects {
         .add(tmpN.set(Math.random() - 0.5, Math.random() * 0.7 - 0.15, Math.random() - 0.5).multiplyScalar(0.7))
         .normalize()
         .multiplyScalar(speed);
-      d.mesh.position.copy(at);
-      d.mesh.scale.setScalar(0.6 + Math.random() * 0.9);
+      d.pos.copy(at);
+      d.size = 0.6 + Math.random() * 0.9;
       d.life = 1.4;
       d.alive = true;
-      if (!d.mesh.parent) this.scene.add(d.mesh);
+      this.dropMesh.visible = true;
     }
     if (wall && Math.random() < 0.35 + 0.5 * amount) {
       const size = (0.22 + 0.34 * amount) * (0.8 + Math.random() * 0.4);
@@ -255,37 +378,79 @@ export class Effects {
     this.marks.tile(slot, TILES.speck[Math.floor(Math.random() * TILES.speck.length)], false, SPLAT_COLOUR, 0.3);
   }
 
-  /** `size` scales the flash and its light (a silencer: small; a shotgun: big). */
-  muzzleFlash(at: THREE.Vector3, size = 1): void {
-    this.flashTimer = 0.05;
+  /**
+   * `size` scales the flash and its light (a silencer: small; a shotgun: big). With `dir` (the shot's) a tongue of flame
+   * goes out ahead of it; `ports`: the Thompson's compensator throws two more up out of its slots. `barrel`: his own
+   * gun's muzzle, which smokes a little after the last shot.
+   */
+  muzzleFlash(at: THREE.Vector3, size = 1, dir?: THREE.Vector3, ports = false, barrel?: THREE.Object3D): void {
+    this.flashTimer = FLASH_LIFE;
     this.flashLight.position.copy(at);
     this.flashLight.intensity = 6 * size;
-    this.flashMesh.position.copy(at);
-    this.flashMesh.scale.setScalar(size);
-    this.flashMesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-    this.flashMesh.visible = true;
+    const q = this.quads;
+    const s = Math.sqrt(size); // the picture less than the light: a silencer's is still there to see
+    q.star(at.x, at.y, at.z, 0.26 * s, FLASH_LIFE, 1.25);
+    if (dir) {
+      const long = 0.24 * s * (0.7 + Math.random() * 0.6);
+      if (size > 0.5) q.tongue(at.x, at.y, at.z, dir.x * long, dir.y * long, dir.z * long, 0.11 * s, FLASH_LIFE, 1.5);
+      if (this.flashFull && size > 1.5) q.star(at.x + dir.x * 0.12, at.y + dir.y * 0.12, at.z + dir.z * 0.12, 0.26 * s, FLASH_LIFE, 1);
+      if (ports && this.flashFull) {
+        tmpX.crossVectors(dir, UP).normalize();
+        tmpY.crossVectors(tmpX, dir);
+        for (const side of [-1, 1]) {
+          const l = 0.15 * (0.6 + Math.random() * 0.7);
+          q.tongue(
+            at.x - dir.x * 0.05, at.y - dir.y * 0.05, at.z - dir.z * 0.05,
+            (tmpY.x + tmpX.x * side * 0.7 + dir.x * 0.3) * l, (tmpY.y + tmpX.y * side * 0.7 + dir.y * 0.3) * l, (tmpY.z + tmpX.z * side * 0.7 + dir.z * 0.3) * l,
+            0.06, FLASH_LIFE, 1.2,
+          );
+        }
+      }
+      // The gas: thrown ahead, and stopped by the air at once.
+      const out = 1.6 + Math.random();
+      if (size > 1.5 || Math.random() < 0.5) q.puff('shot', at.x + dir.x * 0.06, at.y + dir.y * 0.06, at.z + dir.z * 0.06, dir.x * out, dir.y * out, dir.z * out, undefined, 0.6 + 0.4 * size);
+    }
+    if (barrel) {
+      this.barrel = barrel;
+      this.sinceShot = 0;
+      this.wispIn = 0;
+    }
   }
 
-  update(dt: number): void {
+  /** `dt`: the world's (slower in slow motion, 0 while it is paused). `eye`: for what smokes near it. */
+  update(dt: number, eye?: THREE.Vector3): void {
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
-      if (this.flashTimer <= 0) {
-        this.flashLight.intensity = 0;
-        this.flashMesh.visible = false;
-      }
+      if (this.flashTimer <= 0) this.flashLight.intensity = 0;
     }
+    if (dt > 0) {
+      if (eye) this.sources?.update(dt, eye);
+      if (this.pump >= 0 && (this.pump -= dt) < 0) this.throwCase(true);
+      this.smokeBarrel(dt);
+    }
+    this.quads.update(dt);
+    this.casings.update(dt);
+    this.chips.update(dt);
     this.updateBlood(dt);
-    for (let i = this.items.length - 1; i >= 0; i--) {
-      const it = this.items[i];
-      it.life -= dt;
-      if (it.life <= 0) {
-        this.removeAt(i);
-        continue;
-      }
-      const t = it.life / it.maxLife;
-      it.material.opacity = t;
-      if (it.grow) it.object.scale.setScalar(1 + (1 - t) * it.grow * it.maxLife);
+  }
+
+  private smokeBarrel(dt: number): void {
+    const b = this.barrel;
+    if (!b) return;
+    this.sinceShot += dt;
+    if (this.sinceShot > WISP.until) {
+      this.barrel = null;
+      return;
     }
+    this.wispIn -= dt;
+    if (this.sinceShot < WISP.from || this.wispIn > 0) return;
+    this.wispIn = WISP.every;
+    // Put away since (its gun is out of the scene): nothing.
+    let top: THREE.Object3D = b;
+    while (top.parent) top = top.parent;
+    if (top !== this.scene) return;
+    b.getWorldPosition(tmpA);
+    this.quads.puff('wisp', tmpA.x, tmpA.y, tmpA.z, 0, 0.05, 0, undefined, 1.1 - this.sinceShot / WISP.until);
   }
 
   private updateBlood(dt: number): void {
@@ -302,19 +467,26 @@ export class Effects {
       m.sprite.scale.setScalar(0.08 + m.size * (1 - (1 - t) * (1 - t)));
       m.material.opacity = 0.55 * (1 - t) * (1 - t);
     }
-    for (const d of this.drops) {
-      if (!d.alive) continue;
+    let flying = false;
+    for (let i = 0; i < MAX_DROPS && this.dropMesh.visible; i++) {
+      const d = this.drops[i];
+      if (!d.alive) {
+        this.dropMesh.setMatrixAt(i, tmpM.makeScale(0, 0, 0));
+        continue;
+      }
       d.life -= dt;
       d.vel.y -= DROP_GRAVITY * dt;
-      d.mesh.position.addScaledVector(d.vel, dt);
-      const landed = d.mesh.position.y <= 0.01;
+      d.pos.addScaledVector(d.vel, dt);
+      const landed = d.pos.y <= 0.01;
       if (landed || d.life <= 0) {
         // A speck where it lands (not every drop: the street would be painted).
-        if (landed && Math.random() < 0.45) this.speck(d.mesh.position.x, d.mesh.position.z);
+        if (landed && Math.random() < 0.45) this.speck(d.pos.x, d.pos.z);
         d.alive = false;
-        this.scene.remove(d.mesh);
-      }
+      } else flying = true;
+      this.dropMesh.setMatrixAt(i, tmpM.compose(d.pos, tmpQ.identity(), tmpS.copy(UNIT).multiplyScalar(d.alive ? d.size : 0)));
     }
+    if (this.dropMesh.visible) this.dropMesh.instanceMatrix.needsUpdate = true;
+    this.dropMesh.visible = flying;
     for (const p of this.pools) {
       if (!p.growing) continue;
       p.age += dt;
@@ -328,11 +500,16 @@ export class Effects {
   }
 
   clear(): void {
-    for (let i = this.items.length - 1; i >= 0; i--) this.removeAt(i);
-    for (const d of this.drops) {
-      d.alive = false;
-      this.scene.remove(d.mesh);
-    }
+    this.quads.clear();
+    this.casings.clear();
+    this.chips.clear();
+    this.sources?.clear();
+    this.pump = -1;
+    this.barrel = null;
+    this.flashTimer = 0;
+    this.flashLight.intensity = 0;
+    for (const d of this.drops) d.alive = false;
+    this.dropMesh.visible = false;
     for (const m of this.mists) {
       m.life = 0;
       this.scene.remove(m.sprite);
@@ -344,10 +521,12 @@ export class Effects {
 
   dispose(): void {
     this.clear();
-    this.scene.remove(this.flashLight, this.flashMesh);
-    this.sparkGeo.dispose();
-    this.flashGeo.dispose();
-    this.flashMat.dispose();
+    this.scene.remove(this.flashLight, this.casings.mesh, this.chips.mesh, this.dropMesh);
+    this.quads.dispose();
+    this.casings.dispose();
+    this.chips.dispose();
+    this.bitMat.dispose();
+    this.dropMesh.dispose();
     this.dropGeo.dispose();
     this.dropMat.dispose();
     for (const m of this.mists) m.material.dispose();
@@ -357,19 +536,11 @@ export class Effects {
     this.atlas.dispose();
     this.mistTexture.dispose();
   }
+}
 
-  private add(object: THREE.Object3D, material: Transient['material'], life: number, grow: number): void {
-    this.scene.add(object);
-    this.items.push({ object, material, life, maxLife: life, grow });
-  }
-
-  private removeAt(i: number): void {
-    const it = this.items[i];
-    this.scene.remove(it.object);
-    it.material.dispose();
-    if (it.object instanceof THREE.Line) it.object.geometry.dispose();
-    this.items.splice(i, 1);
-  }
+/** `n` as a whole number, the rest of it a chance of one more. */
+function whole(n: number): number {
+  return Math.floor(n + Math.random());
 }
 
 /**

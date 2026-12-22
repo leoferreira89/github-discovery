@@ -71,6 +71,25 @@ export class GunModels {
     this.mounted = { id, mount };
   }
 
+  /**
+   * Where the gun in his hand throws its spent cases (world), the way it points and its right: false with no gun in it.
+   * (Worked out from its grip and its muzzle: every gun here ejects to the right, just ahead of the grip.)
+   */
+  ejectPort(at: THREE.Vector3, along: THREE.Vector3, right: THREE.Vector3): boolean {
+    const id = this.mounted?.id;
+    const gun = id ? this.guns.get(id) : undefined;
+    if (!id || !gun) return false;
+    gun.root.getWorldPosition(at);
+    gun.muzzle.getWorldPosition(along).sub(at);
+    const length = along.length();
+    if (length < 1e-3) return false;
+    along.divideScalar(length);
+    right.set(-along.z, 0, along.x).normalize();
+    at.addScaledVector(along, Math.min(0.16, length * 0.4)).addScaledVector(right, 0.03);
+    at.y += 0.04;
+    return true;
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const { root } of this.guns.values()) {

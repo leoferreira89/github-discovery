@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ResourceBag } from './kit';
+import { bakeMerged } from './static-batch';
 
 /**
  * Fake interiors for building windows — spec 0004 D-9.
@@ -394,5 +395,34 @@ export function applyInteriors(root: THREE.Object3D, bag: ResourceBag): void {
     windows.name = 'interiors';
     root.add(windows);
     meshes.forEach((m) => m.removeFromParent());
+  }
+}
+
+/**
+ * The windows of several buildings in one draw per room image and cell (spec 0056 E5). Their pictures must be the same
+ * texture (share-materials.ts first); each window's frame is told from its own normal, so any wall will do.
+ */
+export function mergeInteriors(root: THREE.Object3D, cell: number, bag: ResourceBag): void {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const at = new THREE.Vector3();
+  const groups = new Map<string, { mesh: THREE.Mesh; matrix: THREE.Matrix4 }[]>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || mesh.name !== 'interiors') return;
+    mesh.getWorldPosition(at);
+    const key = `${(mesh.material as THREE.Material).uuid}|${Math.floor(at.x / cell)},${Math.floor(at.z / cell)}`;
+    const list = groups.get(key) ?? [];
+    list.push({ mesh, matrix: toRoot.clone().multiply(mesh.matrixWorld) });
+    groups.set(key, list);
+  });
+  for (const parts of groups.values()) {
+    if (parts.length < 2) continue;
+    const geo = bakeMerged(parts);
+    if (!geo) continue;
+    const windows = new THREE.Mesh(bag.track(geo), parts[0].mesh.material);
+    windows.name = 'interiors';
+    root.add(windows);
+    for (const p of parts) p.mesh.removeFromParent();
   }
 }

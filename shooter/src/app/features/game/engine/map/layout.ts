@@ -1,4 +1,4 @@
-import { Aabb, Vec2 } from '../collision';
+import { Aabb, Surface, Vec2 } from '../collision';
 import type { IntroShot } from '../intro-camera';
 
 /**
@@ -65,12 +65,13 @@ export const SUBWAY_BOX: Aabb = {
   maxZ: SUBWAY.z1 + 0.12,
   minY: 0,
   maxY: 1.05,
+  surface: 'metal',
 };
 /**
  * The Tenement's stoop (tools/blender/tenement.py: five steps, newels and railings, 1.7 m out from its front door at the
  * middle of the building): solid, as its railings are (spec 0024).
  */
-export const TENEMENT_STOOP: Aabb = { minX: -21 - 1.25, maxX: -21 + 1.25, minZ: -FRONT, maxZ: -FRONT + 1.75, minY: 0, maxY: 1.1 };
+export const TENEMENT_STOOP: Aabb = { minX: -21 - 1.25, maxX: -21 + 1.25, minZ: -FRONT, maxZ: -FRONT + 1.75, minY: 0, maxY: 1.1, surface: 'stone' };
 /** Where a stair starts its run down from the top (the open end has a short landing at sidewalk level). */
 export const SUBWAY_STAIR_TOP = SUBWAY.x1 - 0.15;
 export const SUBWAY_RUN = 0.29;
@@ -502,7 +503,7 @@ export const AVENUE_FENCES: readonly CrossFenceDef[] = [
 ];
 
 export function crossFenceBox(f: CrossFenceDef): Aabb {
-  return { minX: f.x - 0.1, maxX: f.x + 0.1, minZ: f.z0, maxZ: f.z1, minY: 0, maxY: FENCE_HEIGHT };
+  return { minX: f.x - 0.1, maxX: f.x + 0.1, minZ: f.z0, maxZ: f.z1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal' };
 }
 
 /** Enemy spawn points just inside both end barricades (spec 0004 D-4). */
@@ -511,6 +512,9 @@ export const SPAWN_POINTS: readonly Vec2[] = [-1, 1].flatMap((s) => [-8.5, -3.5,
 /** Player starts on the road facing north, in front of Morelli & Sons. */
 export const PLAYER_START: Vec2 = { x: -65, z: 2 };
 
+/** What the props are made of, where it isn't iron or tin. */
+const PROP_SURFACE: Partial<Record<PropKind, Surface>> = { crates: 'wood', crate: 'wood', barricade: 'wood', bench: 'wood', newsStand: 'wood', trashBags: 'soft' };
+
 /** World-space collision box of a prop, honouring its quarter-turn rotation. */
 export function propBox(p: PropDef): Aabb | null {
   const fp = PROP_FOOTPRINT[p.kind];
@@ -518,7 +522,7 @@ export function propBox(p: PropDef): Aabb | null {
   const swap = (p.turn ?? 0) % 2 === 1;
   const hx = swap ? fp.hz : fp.hx;
   const hz = swap ? fp.hx : fp.hz;
-  return { minX: p.x - hx, maxX: p.x + hx, minZ: p.z - hz, maxZ: p.z + hz, minY: 0, maxY: fp.h };
+  return { minX: p.x - hx, maxX: p.x + hx, minZ: p.z - hz, maxZ: p.z + hz, minY: 0, maxY: fp.h, surface: PROP_SURFACE[p.kind] ?? 'metal' };
 }
 
 export function buildingBox(b: BuildingDef): Aabb {
@@ -527,11 +531,11 @@ export function buildingBox(b: BuildingDef): Aabb {
 
 export function lampBox(l: Vec2): Aabb {
   const f = LAMP_FOOTPRINT;
-  return { minX: l.x - f.hx, maxX: l.x + f.hx, minZ: l.z - f.hz, maxZ: l.z + f.hz, minY: 0, maxY: f.h };
+  return { minX: l.x - f.hx, maxX: l.x + f.hx, minZ: l.z - f.hz, maxZ: l.z + f.hz, minY: 0, maxY: f.h, surface: 'metal' };
 }
 
 export function fenceBox(f: FenceDef): Aabb {
-  return { minX: f.x0, maxX: f.x1, minZ: f.z - 0.1, maxZ: f.z + 0.1, minY: 0, maxY: FENCE_HEIGHT };
+  return { minX: f.x0, maxX: f.x1, minZ: f.z - 0.1, maxZ: f.z + 0.1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal' };
 }
 
 /** An invisible wall at the street's edge (8 m for bullets and sight; 60 m for Thomas's capsule). */

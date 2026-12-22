@@ -4,9 +4,10 @@ import type { ResourceBag } from '../kit';
 import { bakeMerged, mergeStatic } from '../static-batch';
 import { markSurface } from '../wetness';
 import { buildBack } from './whitlock-back';
+import { castersOnly, flatSight, throughFlat } from './whitlock-cull';
 import { buildDiner, type Diner, dinerSight } from './whitlock-diner';
 import { bakeKit, boxSource, loadKit, P, WKit, ZONE_IDS, type ZoneId } from './whitlock-kit';
-import { HER_FLOOR, WHITLOCK_LAMPS, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, WX, type WhitlockLamp } from './whitlock-layout';
+import { HER_FLOOR, ROOF, WHITLOCK_LAMPS, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, WX, type WhitlockLamp } from './whitlock-layout';
 import { buildRooms } from './whitlock-rooms';
 import { buildRoofs } from './whitlock-roofs';
 import { loadRoofKit, roofBoxes } from './whitlock-roofkit';
@@ -53,6 +54,8 @@ export interface Whitlock {
    * the police car also"). Whatever makes up the car goes in street.beacon.parts: shown or hidden as a whole.
    */
   setPolice(on: boolean): void;
+  /** The Graphics setting: all of the far city, or its rows thinned. */
+  setFarCity(full: boolean): void;
   /** What makes up the patrol car (so the chapter can wait until it is out of his sight before it goes). */
   readonly policeCar: readonly THREE.Object3D[];
   /** The Linden Diner (whitlock-diner.ts): its room drawn near it, its door that swings for him. */
@@ -74,6 +77,8 @@ const CAGE = 0xffd8a8;
 const READING = 0xffb870;
 /** How far up the drop ladder's foot is when it is pulled up (it is 4.2 m long: whitlock-back.ts). */
 const LADDER_UP = 3.0;
+/** West of this (local x) the whole map is out of sight: the dock ends at -395, its skyline reaches to about -200. */
+const AWAY = -300;
 /** How far the bedroom window's lower sash rises when it is open. */
 const SASH_RISE = 0.72;
 
@@ -165,6 +170,8 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   const cam = new THREE.Vector3();
   let time = 0;
   let policeOn = true;
+  /** What rays look for stays on the rays' layer. */
+  const solid = new Set<THREE.Object3D>(w.ground);
   const show = (id: ZoneId, v: boolean): void => {
     z[id].visible = v;
   };
@@ -184,10 +191,17 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
       w.windows.visible = true;
       skyline.group.visible = true;
       skyline.setLanding(false);
+      group.visible = true;
+      castersOnly(z.alleyE, false, solid);
+      castersOnly(z.alleyW, false, solid);
+      castersOnly(z.roofHigh, false, solid);
       return;
     }
     camera.getWorldPosition(cam);
     const x = cam.x - WX;
+    // From the dock or Delancey all of it is behind their fog (its nearest is 90 m past AWAY). Its lamps are the pool's.
+    group.visible = x > AWAY;
+    if (!group.visible) return;
     const y = cam.y;
     const zz = cam.z;
     const insideHer = x > 30 && x < 50 && zz > -20 && zz < -6 && y > HER_FLOOR - 0.2 && y < 13.8;
@@ -200,12 +214,15 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     // Linden Avenue's cars in full while the camera is down on it (the road and its pavements, z −6..6, or the camera swung
     // back into the south row, which has no inside), cut down from anywhere else (the landings, the roofs, indoors).
     street.cars.setNear(y < 4 && zz > -6.5 && zz < 10 && x > -5 && x < 95);
-    show('streetE', !inAlley || inRooms);
-    show('streetW', !(inAlley && !inRooms && (x > 32 || x < 24)));
-    show('alleyE', !onAvenue);
+    const thruHer = inRooms && throughFlat(cam);
+    show('streetE', !inAlley || thruHer);
+    show('streetW', !(inAlley && !thruHer && (x > 32 || x < 24)));
+    // (Down the alley's mouth, and past the end house's corner, some of the alley shows from the avenue's side.)
+    show('alleyE', !onAvenue || x > 88 || (x > 24 && x < 32 && zz < -5.7));
     show('alleyW', true);
-    // The three roofs' dressing shows over their parapets only from above the Linden Arms's (13.2 m).
-    show('roofLow', y > 13.3 && !insideHer);
+    // The three roofs' dressing shows over their parapets from above the Linden Arms's (13.2 m), its tallest from the upper
+    // landings too (spec 0056 E4: measured).
+    show('roofLow', (y > 13.3 || (inAlley && y > 8.5)) && !insideHer);
     show('roofHigh', !onAvenue && !(inAlley && y < 5));
     show('rooms', inRooms);
     show('shell', true);
@@ -214,15 +231,17 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     w.herWindows.visible = !inRooms;
     // The city round about: from the roofs and the landings; not in her flat. And down on the avenue near its ends
     // (2026-12-21, the user: from the ground "the two streets on both ends are lifeless"), where its cross streets are
-    // seen running on into it, lived in (from the middle of the avenue its rows hide all of it).
+    // seen running on into it, lived in. From the middle its blocks and towers stand over the rows' ends (2026-12-22: they
+    // popped in and out there), its street level is hidden; in the shops of the rows, none of it.
     const nearEnds = onAvenue && (x < 18 || x > 70);
-    skyline.group.visible = !insideHer && (y > 6 || nearEnds);
+    skyline.group.visible = !insideHer && (y > 6 || nearEnds || (onAvenue && Math.abs(zz) < 6.5));
     // The whole city from the landings too (the user, 2026-12-20: the fire escape's view had "missing buildings"); its
     // street level from the roofs and the avenue's ends (from the landings the near walls hide it all).
     skyline.setLanding(y < 13.3 && !nearEnds);
     street.ends.visible = onAvenue;
     // The diner and the bakery's window are on the avenue: where its dressing is hidden (the alley), so are they.
-    diner.group.visible = z.streetE.visible || z.streetW.visible;
+    // Nor do they show over the parapet from the back half of the roofs.
+    diner.group.visible = (z.streetE.visible || z.streetW.visible) && !(inAlley && !insideHer) && !(y > ROOF && zz < -14);
     // In the Linden Diner (2026-12-21) the eye sees out only through its shopfront: with that out of view, nothing
     // outside; with it framing only the avenue's east, not the street's west zone.
     const sight = dinerSight(camera, cam);
@@ -232,6 +251,17 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
       w.herWindows.visible = false;
       skyline.group.visible = false;
     } else if (sight.noWest) show('streetW', false);
+    // Inside her flat the outside is only seen through a window (whitlock-cull.ts).
+    const flat = flatSight(camera, cam);
+    if (!flat.front) {
+      show('streetE', false);
+      show('streetW', false);
+      diner.group.visible = false;
+    }
+    if (flat.inside) w.windows.visible = flat.front || flat.back;
+    castersOnly(z.alleyE, !flat.back, solid);
+    castersOnly(z.alleyW, !flat.back, solid);
+    castersOnly(z.roofHigh, !flat.front && !flat.back, solid); // the neighbours' roofs, seen from her windows too
   };
   update(0);
 
@@ -248,6 +278,7 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
       policeOn = on;
       for (const o of street.beacon.parts) o.visible = on;
     },
+    setFarCity: skyline.setFull,
     policeCar: street.beacon.parts,
     diner,
     notebook: rooms.notebook,

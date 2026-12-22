@@ -1,3 +1,6 @@
+/** What something solid is made of: what a bullet knocks off it (effects.ts). To be seen and heard, no more. */
+export type Surface = 'brick' | 'stone' | 'wood' | 'metal' | 'glass' | 'plaster' | 'soft';
+
 /** Axis-aligned box on the XZ plane with a height range (pure data, no three.js). */
 export interface Aabb {
   minX: number;
@@ -8,6 +11,8 @@ export interface Aabb {
   maxY: number;
   /** An invisible wall: nothing is drawn there, so no blood or mark sticks to it (2026-12-20). */
   unseen?: boolean;
+  /** What it is made of (default: brick outdoors). */
+  surface?: Surface;
   /** A map's edge: for Thomas's capsule it goes up 60 m, so no prop and no double jump gets him over it (2026-12-20). */
   sky?: boolean;
 }

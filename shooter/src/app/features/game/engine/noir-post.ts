@@ -5,6 +5,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { BloomChain } from './bloom-chain';
+import { CameraBlur } from './camera-blur';
+import { softLayer, SoftPass } from './soft-layer';
 
 /**
  * The nostalgic noir look (spec 0011): an old print of a night film.
@@ -19,7 +21,8 @@ import { BloomChain } from './bloom-chain';
  * alone but for the exposure curve, is baked into a lookup table (X3), drawn on the GPU by the same code whenever its
  * knobs move (detective mode, the blue hour); the grade then reads it once a pixel, and keeps the grain, dust,
  * scratches, vignette, flicker and slow motion as they were. The scene's depth is kept in a texture (A1) for what
- * comes later (soft particles, beams that land).
+ * comes later (soft particles, beams that land). Between the scene and the bloom, in talks and action beats only, the
+ * camera's blurs (X4, X5: camera-blur.ts).
  */
 
 /**
@@ -296,6 +299,9 @@ export class NoirPost {
   private readonly composer: EffectComposer;
   private readonly bloom: BloomChain;
   private readonly grade: FinishPass;
+  private readonly soft: SoftPass;
+  /** Motion blur and depth of field (X4, X5): the engine sets how much; at 0 it draws nothing. */
+  readonly blur: CameraBlur;
   private readonly lutTarget = new THREE.WebGLRenderTarget(LUT * LUT, LUT, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
@@ -324,14 +330,19 @@ export class NoirPost {
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene,
-    camera: THREE.Camera,
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera,
   ) {
     this.composer = new EffectComposer(renderer);
     // The scene's depth, kept to be read (A1). Both buffers get one: the scene is drawn into the second, but the
     // composer's swaps decide that, not us.
     for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
     this.composer.addPass(new RenderPass(scene, camera));
+    // Smoke, sparks and light beams, over the scene and by its depth (P3, A2). Nothing shown in it: nothing done.
+    this.soft = new SoftPass(scene, camera);
+    this.composer.addPass(this.soft);
+    this.blur = new CameraBlur(camera);
+    this.composer.addPass(this.blur);
     // Halation: half resolution, only the brightest things (lamps, neon, muzzle flashes).
     // Toned down (the user, 2026-12-20), and a touch more now the lamps have fog halos (spec 0056 A3).
     // X6: UnrealBloom's look (0.3, radius 0.4, threshold 0.85) on a cheaper, tighter chain.
@@ -346,6 +357,43 @@ export class NoirPost {
   /** The scene's depth after the main pass (A1): for soft particles and the like. */
   get depthTexture(): THREE.DepthTexture | null {
     return this.composer.readBuffer.depthTexture;
+  }
+
+  /**
+   * Runs `compile` as if drawing into the scene's own target. three builds a material's program for where it is drawn
+   * (tone-mapped sRGB on the screen, plain linear in a target): compiled with no target set, they were all of the wrong
+   * kind, and built again at first sight.
+   */
+  forScene<T>(compile: () => T): T {
+    const prev = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.composer.readBuffer);
+    try {
+      return compile();
+    } finally {
+      this.renderer.setRenderTarget(prev);
+    }
+  }
+
+  /**
+   * Builds the shaders of `root`, a part of the scene. three counts the lights of the scene and then of the part again,
+   * which makes shaders for lights that aren't there: so it is handed the part with its own lights out of sight.
+   */
+  warm(root: THREE.Object3D): Promise<unknown> {
+    const part = Object.create(root, { traverseVisible: { value: () => undefined } }) as THREE.Object3D;
+    return this.forScene(() => this.renderer.compileAsync(part, this.camera, this.scene));
+  }
+
+  /** The soft layer's shaders, ahead (the first shot shouldn't hitch). */
+  warmSoft(): Promise<unknown> {
+    softLayer.fog = this.scene.fog;
+    return this.forScene(() => this.renderer.compileAsync(softLayer, this.camera, softLayer));
+  }
+
+  /** The blurs' shaders and buffers, ahead (the first dive or talk shouldn't hitch). */
+  async warmBlur(): Promise<void> {
+    const parts = this.blur.warmups();
+    await this.forScene(() => this.renderer.compileAsync(parts, this.camera, new THREE.Scene())); // (no fog in it, as when they run)
+    this.blur.prime(this.renderer, this.composer.readBuffer);
   }
 
   /** The grade's colour from the table (true), or worked out per pixel (false: to compare the two). */
@@ -399,6 +447,8 @@ export class NoirPost {
 
   dispose(): void {
     this.bloom.dispose();
+    this.soft.dispose();
+    this.blur.dispose();
     this.grade.dispose();
     this.lutQuad.material.dispose();
     this.lutQuad.dispose();

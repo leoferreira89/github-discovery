@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ResourceBag, worldBox } from './kit';
+import { MOON_CASTERS } from './moon-shadow';
+import { mergeStatic } from './static-batch';
+import type { PlainFold } from './plain-batch';
 import { SUBWAY, SUBWAY_RUN, SUBWAY_STAIR_TOP, SUBWAY_TOP_Y } from './layout';
 
 /**
@@ -182,7 +185,7 @@ function mistTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-export function buildSubwayEntrance(group: THREE.Group, bag: ResourceBag, envMap: THREE.Texture | null): SubwayEntrance {
+export function buildSubwayEntrance(group: THREE.Group, bag: ResourceBag, envMap: THREE.Texture | null, fold?: PlainFold): SubwayEntrance {
   const root = new THREE.Group();
   root.name = 'subway';
   group.add(root);
@@ -342,6 +345,9 @@ export function buildSubwayEntrance(group: THREE.Group, bag: ResourceBag, envMap
     root.add(s);
     mist.push({ s, life: 0, max: 1 });
   }
+  // One draw a material (spec 0056 E5); the bulbs dip as a train goes by, so they stay their own.
+  mergeStatic(root, { keep: new Set(root.children.filter((c) => (c as THREE.Mesh).material === bulb)), ignoreNames: true, bag, fold, casterLayer: MOON_CASTERS });
+
   let breathe = 0;
   let train = 20 + Math.random() * 25;
   let rumble = 0;
