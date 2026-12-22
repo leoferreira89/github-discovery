@@ -398,7 +398,7 @@ night. The apartment shows each of these as the act goes on.
 ### 5. Eleanor's Apartment
 **Story job:** find out who she was; the hidden notebook.
 
-**Layout:** Linden Avenue in Ashgrove Heights, a quiet street on the hill; the Whitlock, an old
+**Layout:** Linden Avenue, a quiet street of apartment houses and shops at the foot of Ashgrove Heights; the Whitlock, an old
 apartment house, with a police cordon at the front, the alley and fire escape at the back, the stairwell, her apartment on the top floor, the roof.
 
 **Beats:**

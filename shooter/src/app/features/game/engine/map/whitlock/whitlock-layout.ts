@@ -1,8 +1,8 @@
 import type { Aabb, Surface, Vec2 } from '../../collision';
 
 /**
- * The Whitlock (spec 0055), the third map: night two, Linden Avenue in Ashgrove Heights, a quiet street on the hill,
- * and the old apartment house where Dr. Eleanor Graves lived and died. Pure data (no three.js): the collision, the
+ * The Whitlock (spec 0055), the third map: night two, Linden Avenue at the foot of
+ * Ashgrove Heights, a quiet street on the hill, and the old apartment house where Dr. Eleanor Graves lived and died. Pure data (no three.js): the collision, the
  * lamps, the zones, the climb and every spot the chapter uses. Built far east of Dock Seven (WX), in the same world:
  * the dock ends at x 805 and the camera's far plane is 250 m, so neither is in the other's view.
  *

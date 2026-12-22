@@ -8,7 +8,7 @@ export { groundAt } from './whitlock-city-plan';
 
 /**
  * The city round the Whitlock (2026-12-20; the user, from the top of the fire escape: "you see there's no detail at
- * all, missing buildings and life. Go wild on this one"). Ashgrove Heights is on a bluff over the river: the blocks of
+ * all, missing buildings and life. Go wild on this one"). Linden Avenue is on a bluff over the river: the blocks of
  * tenements go on in every direction, the ground falls away to the west to the river, a high bridge crosses it with
  * its cables strung with lamps, and across the water the towers of midtown stand up in the haze, a searchlight
  * sweeping the clouds over them. An El runs past on the west avenue, its cars lit, sparks under them. Water tanks on the
