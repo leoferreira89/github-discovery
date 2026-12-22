@@ -596,13 +596,13 @@ const SLIP_ROAD = { x: END - 1.2, z: 1.2 };
  * bookkeeper between his desk and the door; the tinsmith; and the bay man with the Thompson.
  */
 const BACKROOM_MEN: GuardSpec[] = [
-  // Six men in a house three times the size (spec 0053), every one of them wary: they notice by degrees.
-  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', wary: true, glance: { facing: 0, every: 14, hold: 3 } },
-  { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.aisle },
-  { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.desk },
-  { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol', wary: true, glance: { facing: 0, every: 16, hold: 3 } },
-  { id: 'bay', role: 'room', ...BACKROOM_GUARDS.bay[0], facing: 0, kind: 'gunner', voice: 3, gun: 'tommy', wary: true, patrol: BACKROOM_GUARDS.bay },
-  { id: 'foreman', role: 'room', ...BACKROOM_GUARDS.foreman[0], facing: 0, kind: 'gunner', voice: 2, gun: 'pistol', wary: true, patrol: BACKROOM_GUARDS.foreman },
+  // Six men in a house three times the size (spec 0053), who notice by degrees.
+  { id: 'cards', role: 'room', ...BACKROOM_GUARDS.table, kind: 'grunt', voice: 2, gun: 'pistol', glance: { facing: 0, every: 14, hold: 3 } },
+  { id: 'aisle', role: 'room', ...BACKROOM_GUARDS.aisle[0], facing: Math.PI / 2, kind: 'gunner', voice: 4, gun: 'pistol', patrol: BACKROOM_GUARDS.aisle },
+  { id: 'counter', role: 'room', ...BACKROOM_GUARDS.desk[0], facing: Math.PI, kind: 'gunner', voice: 1, gun: 'pistol', patrol: BACKROOM_GUARDS.desk },
+  { id: 'tin', role: 'room', ...BACKROOM_GUARDS.tin, kind: 'grunt', voice: 5, gun: 'pistol', glance: { facing: 0, every: 16, hold: 3 } },
+  { id: 'bay', role: 'room', ...BACKROOM_GUARDS.bay[0], facing: 0, kind: 'gunner', voice: 3, gun: 'tommy', patrol: BACKROOM_GUARDS.bay },
+  { id: 'foreman', role: 'room', ...BACKROOM_GUARDS.foreman[0], facing: 0, kind: 'gunner', voice: 2, gun: 'pistol', patrol: BACKROOM_GUARDS.foreman },
 ];
 /** The back room's tools (spec 0053). */
 const BACKROOM_TOOLS = {
@@ -1564,7 +1564,7 @@ export class Chapter1 implements Chapter {
       this.radioFor = BACKROOM_TOOLS.radioPlays;
       this.radioWait = BACKROOM_TOOLS.radioAgain;
       this.host.sounds.play(RADIO_SONG, 0.4, 0, 0, 'radio');
-      this.guards.hearNoise(B.radio.x, B.radio.z, BACKROOM_TOOLS.radioHeard, 'punch', { y: 1 });
+      this.guards.hearNoise(B.radio.x, B.radio.z, BACKROOM_TOOLS.radioHeard, 'punch');
       this.host.emit({ type: 'note', text: 'THE WIRELESS BLARES' });
     });
     const hide = (id: string, spot: { x: number; z: number }, label: string) =>

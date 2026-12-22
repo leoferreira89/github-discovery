@@ -350,8 +350,11 @@ export function whitlockBoxes(): Aabb[] {
     ...(b.kind === 'car' || b.kind === 'policeCar' ? { body: true } : {}),
     ...(SURFACE[b.kind] ? { surface: b.tag === 'icebox' ? 'metal' : b.tag === 'brick' ? 'brick' : SURFACE[b.kind] } : {}),
     ...(b.kind === 'fence' && (b.tag === 'boards' || b.tag === 'brick') ? { sky: true } : {}),
+    ...(SIGHT[b.kind] && b.tag !== 'boards' && b.tag !== 'brick' ? { sight: SIGHT[b.kind] } : {}),
   }));
 }
+/** What the guards see through (spec 0057 P1): iron railings and grating, wire, the sawhorses, a tank's legs. */
+const SIGHT: Partial<Record<WhitlockSolidKind, Aabb['sight']>> = { rail: 'see', landing: 'see', step: 'see', fence: 'see', tank: 'part' };
 
 // ---------------------------------------------------------------- lamps
 

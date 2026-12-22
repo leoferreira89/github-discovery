@@ -503,7 +503,7 @@ export const AVENUE_FENCES: readonly CrossFenceDef[] = [
 ];
 
 export function crossFenceBox(f: CrossFenceDef): Aabb {
-  return { minX: f.x - 0.1, maxX: f.x + 0.1, minZ: f.z0, maxZ: f.z1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal' };
+  return { minX: f.x - 0.1, maxX: f.x + 0.1, minZ: f.z0, maxZ: f.z1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal', sight: 'see' };
 }
 
 /** Enemy spawn points just inside both end barricades (spec 0004 D-4). */
@@ -535,7 +535,7 @@ export function lampBox(l: Vec2): Aabb {
 }
 
 export function fenceBox(f: FenceDef): Aabb {
-  return { minX: f.x0, maxX: f.x1, minZ: f.z - 0.1, maxZ: f.z + 0.1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal' };
+  return { minX: f.x0, maxX: f.x1, minZ: f.z - 0.1, maxZ: f.z + 0.1, minY: 0, maxY: FENCE_HEIGHT, surface: 'metal', sight: 'see' };
 }
 
 /** An invisible wall at the street's edge (8 m for bullets and sight; 60 m for Thomas's capsule). */

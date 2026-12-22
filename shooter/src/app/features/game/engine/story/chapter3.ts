@@ -290,11 +290,11 @@ const CAP_AT = { up: 0.165, fwd: 0.01 } as const;
 const PATROLMAN = 'patrolman';
 
 /**
- * A policeman: no gun out, wary (he makes a man out by degrees), and only the places he should not be count. In the
+ * A policeman: no gun out, and only the places he should not be count. In the
  * patrolman's model (the primitive cap only on an older build without it).
  */
 const police = (id: string, x: number, z: number, facing: number, rest: Partial<GuardSpec> = {}): GuardSpec =>
-  man(id, x, z, 0, facing, { kind: 'grunt', gun: undefined, wary: true, noAlert: true, voice: 2, model: PATROLMAN, ...rest });
+  man(id, x, z, 0, facing, { kind: 'grunt', gun: undefined, noAlert: true, voice: 2, model: PATROLMAN, ...rest });
 
 /**
  * The officer at the tape (the user, 2026-12-20: "I don't want him to be able to be alarmed in any way for now. Just

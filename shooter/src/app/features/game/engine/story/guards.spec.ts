@@ -14,9 +14,12 @@ function fakePlayer(x: number, z: number) {
     alive: true,
     crouching: false,
     moving: false,
+    running: false,
+    hidden: false,
     diving: null,
     chest: (v: THREE.Vector3) => v.set(position.x, 1.3, position.z),
     head: (v: THREE.Vector3) => v.set(position.x, 1.65, position.z),
+    hips: (v: THREE.Vector3) => v.set(position.x, 0.55, position.z),
   };
 }
 
@@ -132,7 +135,7 @@ describe('GuardSystem: finding a body', () => {
 describe('GuardSystem: hearing shots', () => {
   it('an open shot brings men within earshot to look where it came from, not to fight', () => {
     const { sys, spawn, player } = setup([], fakePlayer(0, 0));
-    const near = spawn(20, 0, NORTH);
+    const near = spawn(20, 0, Math.PI / 2); // facing where he fired
     const far = spawn(80, 0, NORTH);
     sys.onPlayerShot(false);
     expect(near.state).toBe('search');
@@ -255,13 +258,13 @@ describe('GuardSystem: sight and cover (spec 0045)', () => {
   it('his head showing over a crate is seen; all of him behind it is not', () => {
     const low = setup([crate(1.5)], fakePlayer(0, 0)); // chest (1.3) hidden, head (1.65) over the top
     const a = low.spawn(10, 0, WEST);
-    run(low.sys, 0.2);
+    run(low.sys, 5, () => a.state !== 'post');
     expect(a.state).not.toBe('post'); // he has seen him
     expect(a.headOnly).toBe(true);
 
     const high = setup([crate(2.2)], fakePlayer(0, 0));
     const b = high.spawn(10, 0, WEST);
-    run(high.sys, 0.2);
+    run(high.sys, 5);
     expect(b.state).toBe('post');
   });
 
@@ -302,14 +305,14 @@ describe('GuardSystem: sight and cover (spec 0045)', () => {
     const near = setup([], fakePlayer(0, 0));
     near.host.litAt = () => false;
     const a = near.spawn(10, 0, WEST);
-    run(near.sys, 0.5);
+    run(near.sys, 5, () => a.state !== 'post');
     expect(a.torch).toBe(false);
     expect(a.state).not.toBe('post');
 
     const far = setup([], fakePlayer(0, 0));
     far.host.litAt = () => false;
     const b = far.spawn(20, 0, WEST); // inside 24 m, outside 24 x 0.6
-    run(far.sys, 0.5);
+    run(far.sys, 5);
     expect(b.state).toBe('post');
   });
 });

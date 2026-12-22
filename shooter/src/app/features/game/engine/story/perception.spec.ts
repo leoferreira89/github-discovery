@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Aabb } from '../collision';
+import { SightGrid } from './sight-grid';
 import {
   torchReach,
   TORCH_SIGHT,
   AMBUSH,
   ambushIntent,
   canSee,
-  heardIndoors,
   hears,
   inViewCone,
   shotHeardRadius,
   shoutReaches,
+  soundReach,
   SHOUT_NEAR,
   SHOUT_SIGHT,
   subdueOutcome,
@@ -22,6 +23,7 @@ import {
 const wall = (minX: number, maxX: number, minZ: number, maxZ: number): Aabb => ({ minX, maxX, minZ, maxZ, minY: 0, maxY: 4 });
 /** Standing at the origin, looking down −z (yaw 0). */
 const me: Viewer = { x: 0, y: 0, z: 0, facing: 0 };
+const world = (...boxes: Aabb[]): SightGrid => new SightGrid(() => boxes);
 const at = (x: number, z: number, y = 1) => new THREE.Vector3(x, y, z);
 
 describe('perception: view cone', () => {
@@ -47,16 +49,16 @@ describe('perception: view cone', () => {
 
 describe('perception: sight', () => {
   it('needs range, the cone and a clear line', () => {
-    expect(canSee(me, at(0, -10), 16, [])).toBe(true);
-    expect(canSee(me, at(0, -20), 16, [])).toBe(false);
-    expect(canSee(me, at(0, 10), 16, [])).toBe(false);
-    expect(canSee(me, at(0, -10), 16, [wall(-2, 2, -6, -5)])).toBe(false);
+    expect(canSee(me, at(0, -10), 16, world())).toBe(true);
+    expect(canSee(me, at(0, -20), 16, world())).toBe(false);
+    expect(canSee(me, at(0, 10), 16, world())).toBe(false);
+    expect(canSee(me, at(0, -10), 16, world(wall(-2, 2, -6, -5)))).toBe(false);
   });
 
   it('sees a body on the ground past a crate only if the line clears it', () => {
     const crate = { minX: -1, maxX: 1, minZ: -6, maxZ: -5, minY: 0, maxY: 1.2 };
-    expect(canSee(me, at(0, -10, 0.35), 16, [crate])).toBe(false);
-    expect(canSee(me, at(0, -10, 0.35), 16, [{ ...crate, maxY: 0.5 }])).toBe(true);
+    expect(canSee(me, at(0, -10, 0.35), 16, world(crate))).toBe(false);
+    expect(canSee(me, at(0, -10, 0.35), 16, world({ ...crate, maxY: 0.5 }))).toBe(true);
   });
 });
 
@@ -71,22 +73,34 @@ describe('perception: hearing', () => {
 
   it('a shout reaches men he can see, or right beside him through a wall', () => {
     const other = (x: number, z: number): Viewer => ({ x, y: 0, z, facing: 0 });
-    const between = [wall(-1, 1, -3.5, -3)];
+    const between = world(wall(-1, 1, -3.5, -3));
     expect(shoutReaches(me, other(0, -(SHOUT_NEAR - 1)), between)).toBe(true);
     expect(shoutReaches(me, other(0, -(SHOUT_SIGHT - 2)), between)).toBe(false);
-    expect(shoutReaches(me, other(0, -(SHOUT_SIGHT - 2)), [])).toBe(true);
-    expect(shoutReaches(me, other(0, -(SHOUT_SIGHT + 5)), [])).toBe(false);
+    expect(shoutReaches(me, other(0, -(SHOUT_SIGHT - 2)), world())).toBe(true);
+    expect(shoutReaches(me, other(0, -(SHOUT_SIGHT + 5)), world())).toBe(false);
   });
 });
 
-describe('perception: indoors, a sound through a wall (spec 0041 E3)', () => {
-  it('reaches a man close by through it, or one further off with a line to it', () => {
-    const between = [wall(-5, 5, -1.1, -0.9)];
-    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR - 1), between)).toBe(true);
-    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR + 3), between)).toBe(false);
-    expect(heardIndoors(me, 0, 2.4, -(SHOUT_NEAR + 3), [])).toBe(true);
+describe('perception: a sound through a wall (spec 0057 P11)', () => {
+  const from = (z: number, y: number, r: number, ...b: Aabb[]): number => soundReach(me, 0, y, z, r, world(...b));
+  it('loses most of its reach through a wall, half through a thin one or a shut door', () => {
+    expect(from(-6, 0, 14)).toBe(14);
+    expect(from(-6, 0, 14, wall(-5, 5, -3, -2))).toBeCloseTo(4.9);
+    expect(from(-6, 0, 14, wall(-5, 5, -2.2, -2))).toBeCloseTo(7);
+    expect(from(-6, 0, 14, { ...wall(-1, 1, -3, -2), sound: 0.5 })).toBeCloseTo(7);
     // Behind him counts too: he hears it, he doesn't have to be looking.
-    expect(heardIndoors(me, 0, 2.4, SHOUT_NEAR + 3, [])).toBe(true);
+    expect(from(6, 0, 14)).toBe(14);
+  });
+
+  it('goes round a crate, a car and through wire; another floor takes half', () => {
+    expect(from(-6, 0, 14, { ...wall(-5, 5, -3, -2), maxY: 1.4 })).toBe(14);
+    expect(from(-6, 0, 14, { ...wall(-5, 5, -3, -2), body: true })).toBe(14);
+    expect(from(-6, 0, 14, { ...wall(-5, 5, -3, -2.8), sight: 'see' })).toBe(14);
+    expect(from(-6, 3.5, 14)).toBe(7);
+  });
+
+  it('a gunshot finds its way round better', () => {
+    expect(from(-20, 0, 45, wall(-5, 5, -3, -2))).toBeGreaterThan(25);
   });
 });
 

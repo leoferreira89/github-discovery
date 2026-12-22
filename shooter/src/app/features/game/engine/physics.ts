@@ -143,6 +143,7 @@ export class Character {
 interface Loose {
   body: RAPIER.RigidBody;
   root: THREE.Object3D;
+  spec: NonNullable<(typeof PROP_BODIES)[PropKind]>;
 }
 
 /**
@@ -245,12 +246,36 @@ export class Physics {
     desc.setMass(spec.mass).setFriction(0.6).setRestitution(0.15);
     this.world.createCollider(desc, body);
     body.sleep(); // stays put until something touches it
-    const entry = { body, root };
+    const entry = { body, root, spec };
     this.loose.push(entry);
     this.byRoot.set(root, entry);
     root.traverse((o) => (o.userData['prop'] = root));
     return true;
   }
+
+  /** Where the loose props lie now, as boxes (spec 0057 P3: they hide a man from the guards). The same array each time. */
+  looseBoxes(): readonly Aabb[] {
+    this.loose.forEach(({ body, spec }, i) => {
+      const had = this.looseAt[i];
+      if (had && body.isSleeping()) return;
+      const t = body.translation();
+      const q = body.rotation();
+      const hx = spec.shape === 'cyl' ? spec.r : spec.hx;
+      const hy = spec.shape === 'cyl' ? spec.h / 2 : spec.hy;
+      const hz = spec.shape === 'cyl' ? spec.r : spec.hz;
+      // Its middle (the origin is at its base), and how far its turned box reaches each way.
+      const up = { x: 2 * (q.x * q.y - q.w * q.z), y: 1 - 2 * (q.x * q.x + q.z * q.z), z: 2 * (q.y * q.z + q.w * q.x) };
+      const x = t.x + up.x * hy;
+      const y = t.y + up.y * hy;
+      const z = t.z + up.z * hy;
+      const rx = Math.abs(1 - 2 * (q.y * q.y + q.z * q.z)) * hx + Math.abs(up.x) * hy + Math.abs(2 * (q.x * q.z + q.w * q.y)) * hz;
+      const ry = Math.abs(2 * (q.x * q.y + q.w * q.z)) * hx + Math.abs(up.y) * hy + Math.abs(2 * (q.y * q.z - q.w * q.x)) * hz;
+      const rz = Math.abs(2 * (q.x * q.z - q.w * q.y)) * hx + Math.abs(up.z) * hy + Math.abs(1 - 2 * (q.x * q.x + q.y * q.y)) * hz;
+      this.looseAt[i] = Object.assign(had ?? ({} as Aabb), { minX: x - rx, maxX: x + rx, minY: y - ry, maxY: y + ry, minZ: z - rz, maxZ: z + rz });
+    });
+    return this.looseAt;
+  }
+  private readonly looseAt: Aabb[] = [];
 
   /** Kinematic capsule for a character whose feet are at (x, y, z). */
   addCharacter(radius: number, height: number, x: number, y: number, z: number): Character {
@@ -301,6 +326,7 @@ export class Physics {
   dispose(): void {
     for (const { root } of this.loose) root.traverse((o) => delete o.userData['prop']);
     this.loose.length = 0;
+    this.looseAt.length = 0;
     this.byRoot.clear();
     for (const d of this.ragdolls) d.dispose();
     this.ragdolls = [];

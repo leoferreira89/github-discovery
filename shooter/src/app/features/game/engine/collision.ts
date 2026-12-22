@@ -17,6 +17,15 @@ export interface Aabb {
   sky?: boolean;
   /** A car or a lorry: Thomas stands on its body, not on the top of its box (body-shape.ts, 2026-12-22). */
   body?: boolean;
+  /**
+   * Not solid to the eye (spec 0057 P1): 'see' wire, railings, grating; 'part' racks with gaps. It still stops a man
+   * and a bullet. Left out: it hides what is behind it (an `unseen` wall never does).
+   */
+  sight?: 'see' | 'part';
+  /** How much of a sound gets past it (0..1), where its size doesn't say (story/sight-grid.ts soundPast). */
+  sound?: number;
+  /** It moves or comes and goes (a door): the guards' grid asks about it on every line. */
+  moves?: boolean;
 }
 
 export interface Vec2 {

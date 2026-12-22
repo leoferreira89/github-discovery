@@ -36,7 +36,7 @@ const VO = 'audio/vo/';
  * them (DockGate.lock): the yard key on a lorry in the car park, the warehouse door's winch out on the quay under the
  * searchlight, and the key wired to the frost crate's lid (so the thirteenth crate is no longer optional). While any
  * of the Eye's men is after him the gate ahead shuts too, and if it goes on REINFORCE_AFTER seconds two more come
- * through it. Two wary men watch the lanes from their niches, and the hatch is at the pier's far end.
+ * through it. Two men watch the lanes from their niches, and the hatch is at the pier's far end.
  */
 
 /** The harbour's fog: dense (the user, 2026-12-20: "a bit dense"); the street's is 0.016. */
@@ -160,9 +160,9 @@ export const DOCK_MEN: readonly GuardSpec[][] = [
     man('laneS', 70, 8, YAW.east, { kind: 'grunt', gun: undefined, voice: 2, patrol: beat([70, 8], [82.5, 8]) }),
     man('cross', 87, -9.6, YAW.south, { voice: 4, glance: { facing: YAW.east, every: 10, hold: 4.5 } }),
     man('laneN', 107, -8, YAW.west, { voice: 5, gun: 'tommy', patrol: beat([107, -8], [92, -8]) }),
-    // In the niches, wary: they make him out slowly, crouched and in the dark slower still.
-    man('nicheA', 74.5, 3.7, YAW.south, { voice: 3, wary: true, glance: { facing: -0.75 * Math.PI, every: 9, hold: 3.5 } }),
-    man('nicheB', 99.5, -3.7, YAW.north, { voice: 1, wary: true, glance: { facing: -0.25 * Math.PI, every: 10, hold: 3.5 } }),
+    // In the niches.
+    man('nicheA', 74.5, 3.7, YAW.south, { voice: 3, glance: { facing: -0.75 * Math.PI, every: 9, hold: 3.5 } }),
+    man('nicheB', 99.5, -3.7, YAW.north, { voice: 1, glance: { facing: -0.25 * Math.PI, every: 10, hold: 3.5 } }),
   ],
   // The apron: two walking its length, one each side; one at the warehouse's door.
   [
@@ -444,18 +444,19 @@ export class Chapter2 implements Chapter {
   /**
    * A gate more than half shut is a wall for every capsule (the Eye's men walked through the leaves before). A shut
    * door (the warehouse's two, steel) is also a wall for eyes, ears and guns (the user, 2026-12-20: the pier's men shot
-   * him through it): a box of the world's while it is shut, out of the way while it is open. The bullets' own wall is
+   * him through it): a box of the world's while it is shut, out of the way while it is open. A shut wire
+   * gate has one too, that eyes see past and guns don't (spec 0057). The bullets' own wall is
    * the dock's (dock.ts slides one with the leaf).
    */
   private updateBarriers(): void {
     DOCK_GATES.forEach((g, i) => {
       const on = this.gate[i].shut > 0.5;
-      if (g.kind === 'door' && !this.doorBoxes[i]) {
-        this.doorBoxes[i] = { ...AWAY };
+      if (!this.doorBoxes[i]) {
+        this.doorBoxes[i] = { ...AWAY, moves: true, ...(g.kind === 'door' ? { sound: 0.5 } : { sight: 'see', surface: 'metal' }) }; // a shut door lets half a sound through; wire hides nothing, but stops a bullet
         (this.host.boxes as Aabb[]).push(this.doorBoxes[i]);
       }
       const box = this.doorBoxes[i];
-      if (box && (box.maxY > 0) !== on) Object.assign(box, on ? { minX: g.x - 0.3, maxX: g.x + 0.3, minY: 0, maxY: 8, minZ: g.z0 - 0.1, maxZ: g.z1 + 0.1 } : AWAY);
+      if (box && (box.maxY > 0) !== on) Object.assign(box, on ? { minX: g.x - 0.3, maxX: g.x + 0.3, minY: 0, maxY: g.kind === 'door' ? 8 : g.height, minZ: g.z0 - 0.1, maxZ: g.z1 + 0.1 } : AWAY);
     });
     const physics = this.host.physics();
     if (!physics) return;
@@ -549,7 +550,7 @@ export class Chapter2 implements Chapter {
     const sl = this.host.dock.searchlight;
     if (!sl.on || Math.hypot(x - sl.x, z - sl.z) > SEARCHLIGHT.radius) return false;
     const H = SEARCHLIGHT.head;
-    return hasLineOfSight(beamFrom.set(H.x, H.y, H.z), beamTo.set(x, 1.1, z), this.host.boxes);
+    return this.guards.world.sight(beamFrom.set(H.x, H.y, H.z), beamTo.set(x, 1.1, z)) > 0;
   }
 
   /** In the searchlight: after a breath it has him, and its whistle sends the apron's men to where he stands. */

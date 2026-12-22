@@ -2,7 +2,7 @@ import { Nav } from './nav';
 import * as THREE from 'three';
 import { Aabb, resolveAgainstWorld } from '../collision';
 import { CONFIG } from '../config';
-import { Enemy, hasLineOfSight } from '../enemy';
+import { Enemy } from '../enemy';
 import { END, FRONT, SIDE_STREET, streetFloorY, YARD_X } from '../map/layout';
 import type { Physics } from '../physics';
 import type { Player } from '../player';
@@ -10,22 +10,26 @@ import type { ThugLibrary } from '../thug-model';
 import { GuardTorches } from './torches';
 import type { LootItem } from '../loot';
 import { EnemyKind } from '../waves';
+import { SightGrid } from './sight-grid';
 import {
   AMBUSH,
   ambushIntent,
+  AWARE,
   BODY_HEIGHT,
   BODY_SCAN_INTERVAL,
   BODY_SIGHT,
   DARK_SIGHT,
   torchReach,
   canSee,
+  coneShare,
   EYE_HEIGHT,
-  heardIndoors,
   hears,
-  inViewCone,
   KILL_SIGHT,
+  noticeTime,
+  pitchShare,
   shotHeardRadius,
   shoutReaches,
+  soundReach,
   Viewer,
 } from './perception';
 
@@ -37,7 +41,9 @@ import {
  * - **ambush** men come out of the black car to take him alive (saps, fists, rounds at the legs). They don't know
  *   where he is (spec 0042): they sweep the yard with their lights like any guard, hear rocks and shots, find
  *   bodies, lose him and look again.
- * Guards see in a cone, less far in the dark (a shot-out lamp makes more of it, spec 0025) and less well when he crouches; they hear gunfire; they search where
+ * Every man makes Thomas out by degrees (spec 0057): how much of him shows, where in his eye, in what light, how he
+ * moves. A glimpse makes him look, a longer one brings him over, and only a good look makes him sure. In a fight he
+ * still has no eyes in the back of his head. They hear gunfire, less through walls; they search where
  * they last saw him; a guard who sees a man go down, or later comes on the body, raises the alarm. Perception is in
  * `perception.ts`: nothing alerts the whole map. Right behind one who hasn't seen him, [F] takes
  * him down without a sound.
@@ -68,11 +74,6 @@ export interface GuardSpec {
    * holds it `hold` seconds (the turn itself takes a second or two), then back. A post man who never moves is a wall.
    */
   glance?: { facing: number; every: number; hold: number };
-  /**
-   * A room man who notices by degrees (spec 0053) instead of being sure at once inside ROOM_SURE: a glimpse makes him
-   * look, a longer one brings him over to where he saw it, and only a good look starts the shooting.
-   */
-  wary?: boolean;
   /** Feet height where he stands, if not the street (a roof, a fire escape: spec 0055). */
   y?: number;
   /** He carries his flashlight lit wherever he is, out of doors too (a policeman walking an alley: spec 0055). */
@@ -201,8 +202,29 @@ export class Guard {
   path: { x: number; z: number }[] = [];
   pathTo: { x: number; z: number } | null = null;
   stuckOnPath = 0;
-  /** A wary man's suspicion, 0..1 (spec 0053): 1 is sure. */
+  /** How sure he is that there is someone there, 0..1 (AWARE): 1 is sure. `roused`: he has been sure enough to go and see. */
   notice = 0;
+  roused = false;
+  /** What he made of Thomas the last time he looked (for the rules here, and the test view: ai-debug.ts). */
+  readonly view = {
+    seen: false,
+    /** Thomas close behind him, on his feet: he feels him there. */
+    felt: false,
+    /** A bullet would get to him too (a wire fence stops it). */
+    clear: false,
+    /** Head, chest, hips: how clear the line to each is (0..1; -1: not looked at). */
+    head: -1,
+    chest: -1,
+    hips: -1,
+    range: 0,
+    cone: 0,
+    pitch: 1,
+    light: 1,
+    stance: 1,
+    motion: 1,
+    /** All of it together, before noticeTime. */
+    rate: 0,
+  };
   marker: THREE.Sprite;
   /** What is left in his pockets once he is down (spec 0016); null while he lives. */
   loot: LootItem[] | null = null;
@@ -306,6 +328,10 @@ export interface GuardHost {
 }
 
 const SIGHT_RANGE = 24;
+/** In a fight he looks this far for him (less in the dark, STREET_DARK). */
+const FIGHT_RANGE = 45;
+/** How far behind Thomas (m) a lit spot makes a shape of him. */
+const SILHOUETTE = [3, 6] as const;
 const CROUCH_FACTOR = 0.6;
 /** Crouched in a torch's beam he is a little harder to make out. */
 const TORCH_CROUCH = 0.85;
@@ -331,24 +357,18 @@ const TORCH_CHECK = 0.3;
 const WARN_TIME = 5;
 const GIVE_UP = 7;
 const SEARCH_TIME = 4;
-/** A man in a room is sure of Thomas at once this close; further off, after staring this long (spec 0027). */
-const ROOM_SURE = 6;
-/**
- * How a wary man makes Thomas out (spec 0053): sure at once within `touch` m; else in `near` s at 2 m, `perMetre` s
- * more for each metre past that, never over `far`; `crouch` and `dark` times as long crouched and out of the light.
- * It drains at `fade` a second. Past `look` he says so, and goes to see when he loses sight of whatever it was.
- */
-export const NOTICE = { touch: 1.6, near: 0.5, perMetre: 0.25, far: 3.2, crouch: 1.6, dark: 1.5, look: 0.45, fade: 0.25 } as const;
-
-/** Seconds a wary man needs to be sure of Thomas at `dist` metres. */
-export function noticeTime(dist: number, crouched: boolean, lit: boolean): number {
-  const t = THREE.MathUtils.clamp(NOTICE.near + (dist - 2) * NOTICE.perMetre, NOTICE.near, NOTICE.far);
-  return t * (crouched ? NOTICE.crouch : 1) * (lit ? 1 : NOTICE.dark);
-}
-const ROOM_STARE = 1.2;
+/** A search he can't get to the end of is given up after this long (s). */
+const SEARCH_LONGEST = 30;
+/** Coming over for a better look, he stops this far off (m). */
+const COMES_TO = 3;
+/** A yard man never gets surer than this of a man who is still outside the yard. */
+const OUTSIDE = 0.55;
 /** Shots from the street reach the yard's men only this close. */
 const STREET_TO_YARD = 15;
 const TAKEDOWN_RANGE = 1.7;
+/** Seconds between looks at where the loose props lie; and that a man who has just lost Thomas still knows which way he went. */
+const LOOSE_CHECK = 0.25;
+const KEEPS_TRACK = 0.5;
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -385,8 +405,14 @@ export class GuardSystem {
   private readonly torches: GuardTorches;
   /** Thomas's head this frame (Player.head), for what shows over cover. */
   private readonly headAt = new THREE.Vector3();
+  /** What stands in the way of eyes, bullets and sound (spec 0057). */
+  readonly world: SightGrid;
+  private looseIn = 0;
+  /** The test view is told of every sound, and who heard it (ai-debug.ts). */
+  onNoise: ((x: number, y: number, z: number, radius: number, heard: readonly Guard[]) => void) | null = null;
 
   constructor(private readonly host: GuardHost) {
+    this.world = new SightGrid(() => host.boxes);
     this.torches = new GuardTorches(host.scene);
     const mk = (ch: string, col: string) => new THREE.SpriteMaterial({ map: markerTexture(ch, col), depthTest: false, transparent: true });
     this.markerMats = { warn: mk('?', '#e8c070'), alert: mk('!', '#d83a2a') };
@@ -472,7 +498,7 @@ export class GuardSystem {
     for (const g of this.guards) {
       if (!g.alive) continue;
       const d = Math.hypot(g.enemy.position.x - p.x, g.enemy.position.z - p.z);
-      if (d > radius) continue;
+      if (d > radius || d > soundReach(viewerOf(g), p.x, p.y + 1, p.z, radius, this.world)) continue;
       // Shots from the street don't bring the yard out unless they're close.
       if (g.role === 'yard' && inPublic && d >= STREET_TO_YARD) continue;
       if (g.state === 'warn') {
@@ -503,18 +529,21 @@ export class GuardSystem {
   /**
    * A sound at (x, z) that carries `radius` metres (spec 0023): Thomas's whistle, a punch, running feet. A guard who
    * hasn't noticed him and hears it turns from his beat and goes to look; a lookout too, while the street's at peace
-   * (he only looks). Then they go back to what they were doing. `needsSight` (indoors, spec 0041 E3): the sound was
-   * made that high, and a man further than SHOUT_NEAR hears it only with a clear line to it.
+   * (he only looks). Then they go back to what they were doing. A man already looking into something hears it too
+   * (spec 0057 B3), and it moves his search. `y`: how high it was made (default: on his own floor). Walls, shut doors
+   * and floors take their share of it (soundReach).
    */
-  hearNoise(x: number, z: number, radius: number, kind: 'whistle' | 'punch' | 'steps' | 'rock', needsSight?: { y: number }): Guard[] {
+  hearNoise(x: number, z: number, radius: number, kind: 'whistle' | 'punch' | 'steps' | 'rock', y?: number): Guard[] {
     const heard: Guard[] = [];
     for (const g of this.guards) {
-      if (!g.alive || !g.unaware) continue;
-      if (Math.hypot(g.enemy.position.x - x, g.enemy.position.z - z) > radius) continue;
-      if (needsSight && !heardIndoors(viewerOf(g), x, needsSight.y, z, this.host.boxes)) continue;
+      // (One on his way to a body has something better to look at.)
+      if (!g.alive || !(g.unaware || (g.state === 'search' && !g.investigating))) continue;
+      const d = Math.hypot(g.enemy.position.x - x, g.enemy.position.z - z);
+      if (d > radius || d > soundReach(viewerOf(g), x, y ?? g.enemy.position.y, z, radius, this.world)) continue;
       if (g.role === 'lookout' && !this.peace) continue;
       g.lastSeen.set(x, 0, z);
       g.setState('search');
+      g.stateTime = 0;
       g.listening = false;
       heard.push(g);
       if (g.lineCooldown <= 0 || kind !== 'steps') {
@@ -523,6 +552,7 @@ export class GuardSystem {
         g.lineCooldown = 4;
       }
     }
+    this.onNoise?.(x, y ?? 0, z, radius, heard);
     return heard;
   }
 
@@ -615,6 +645,11 @@ export class GuardSystem {
     this.sinceFlash += dt;
     this.host.player.head(this.headAt);
     const indoors = this.host.indoors?.() === true;
+    this.looseIn -= dt;
+    if (this.looseIn <= 0) {
+      this.looseIn = LOOSE_CHECK;
+      this.world.loose = this.host.physics()?.looseBoxes() ?? [];
+    }
     for (const g of [...this.guards]) {
       const e = g.enemy;
       g.sinceHeard += dt;
@@ -626,7 +661,6 @@ export class GuardSystem {
       }
       g.stateTime += dt;
       g.lineCooldown -= dt;
-      if (g.notice > 0 && g.unaware) g.notice = Math.max(0, g.notice - NOTICE.fade * dt);
       const before = { x: e.position.x, z: e.position.z };
       this.scanForBodies(g, dt);
       if (e.stagger > 0) this.reel(g, dt);
@@ -661,7 +695,7 @@ export class GuardSystem {
     const dx = p.position.x - e.position.x;
     const dz = p.position.z - e.position.z;
     const dist = Math.hypot(dx, dz);
-    const sees = p.alive && this.sees(g, dist, dx, dz);
+    const sees = p.alive && this.look(g, dist, dx, dz);
     const inYard = p.position.x > YARD_X + 0.5;
 
     // His gun shot out of his hand (spec 0051): he goes back for it, or he runs.
@@ -671,9 +705,8 @@ export class GuardSystem {
       case 'post':
       case 'patrol':
       case 'watch': {
-        if (g.role === 'lookout') {
-          if (!this.peace && sees) return this.alert(g, true);
-          if (this.peace && sees && dist < 16) {
+        if (g.role === 'lookout' && this.peace) {
+          if (sees && dist < 16) {
             g.setState('watch');
             this.turnToward(g, yawTo(dx, dz), dt, 3);
             if (dist < 6.5 && g.lineCooldown <= 0 && g.spec.lines?.length) {
@@ -687,47 +720,38 @@ export class GuardSystem {
           }
           return;
         }
-        // Indoors (spec 0027): close up he fires at once; further off he stops, stares, and only then is sure.
-        if (sees && g.role === 'ambush') return this.alert(g, true); // the man they came for
-        if (sees && g.role === 'room') {
-          if (g.spec.wary ? this.notices(g, dist, dt) : dist < ROOM_SURE || (g.state === 'watch' && g.stateTime > ROOM_STARE)) return this.alert(g, true);
-          if (g.state !== 'watch') g.setState('watch');
-          this.turnToward(g, yawTo(dx, dz), dt, 2);
-          return;
-        }
-        if (sees && inYard) {
-          if (this.yardWarned) return this.alert(g, true);
-          this.warn(g);
-          return;
-        }
-        if (sees && dist < 14) {
+        // Everyone else makes him out by degrees (spec 0057 P6).
+        if (this.notices(g, dist, dt, inYard)) return this.sure(g);
+        if ((sees || g.view.felt) && g.notice >= AWARE.look) {
           g.setState('watch');
-          this.turnToward(g, yawTo(dx, dz), dt, 3);
+          // Nearly sure: he comes over for a better look. (A policeman, or the yard's man with Thomas still outside it, only looks.)
+          if (g.notice >= AWARE.go && dist > COMES_TO && !g.spec.noAlert) this.walkTo(g, p.position.x, p.position.z, 1.4, dt);
+          else this.turnToward(g, yawTo(dx, dz), dt, 2.5);
           return;
         }
-        // A wary man who saw something and lost it goes over to where it was (spec 0053).
-        if (g.spec.wary && g.state === 'watch' && g.notice >= NOTICE.look) {
-          g.notice = NOTICE.look * 0.6;
-          g.target = { x: g.lastSeen.x, z: g.lastSeen.z };
-          g.setState('walk');
+        if (g.state === 'watch') {
+          // Lost it. Sure enough, he goes to where it was; else he looks that way a moment, and back to his beat.
+          if (g.notice >= AWARE.go && !g.spec.noAlert) {
+            g.notice = AWARE.look;
+            g.target = { x: g.lastSeen.x, z: g.lastSeen.z };
+            g.setState('walk');
+            return;
+          }
+          this.turnToward(g, yawTo(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z), dt, 2.5);
+          if (g.unseen > 2.5) g.setState(g.spec.patrol?.length ? 'patrol' : 'post');
           return;
         }
-        if (g.state === 'watch' && g.stateTime > 2.5) g.setState(g.spec.patrol?.length ? 'patrol' : 'post');
         if (g.state === 'patrol') this.patrol(g, dt);
         else if (g.state === 'post') this.returnToPost(g, dt);
         return;
       }
       case 'walk': {
-        if (!this.peace && g.role === 'lookout' && sees) return this.alert(g, true);
-        if (sees && g.role === 'room' && g.spec.wary) {
-          if (this.notices(g, dist, dt)) return this.alert(g, true);
-          this.turnToward(g, yawTo(dx, dz), dt, 2);
-          return;
-        }
-        if (sees && (g.role === 'room' || g.role === 'ambush')) return this.alert(g, true);
-        if (sees && inYard && g.role === 'yard') {
-          if (this.yardWarned) return this.alert(g, true);
-          return this.warn(g);
+        if (!(g.role === 'lookout' && this.peace)) {
+          if (this.notices(g, dist, dt, inYard)) return this.sure(g);
+          if ((sees || g.view.felt) && g.notice >= AWARE.look) {
+            this.turnToward(g, yawTo(dx, dz), dt, 2.5);
+            return;
+          }
         }
         if (g.target && this.walkTo(g, g.target.x, g.target.z, 1.6, dt)) {
           g.target = null;
@@ -737,7 +761,8 @@ export class GuardSystem {
         return;
       }
       case 'warn': {
-        if (sees) this.turnToward(g, yawTo(dx, dz), dt, 4);
+        if (sees || g.view.felt) g.lastSeen.copy(p.position);
+        this.turnToward(g, yawTo(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z), dt, 4);
         if (!inYard) {
           // He backed out: the whole yard stands down.
           for (const o of this.guards) if (o.alive && o.state === 'warn') o.setState(o.spec.patrol?.length ? 'patrol' : 'post');
@@ -762,7 +787,15 @@ export class GuardSystem {
           }
           return;
         }
-        if (sees) return this.alert(g, true);
+        if (!(g.role === 'lookout' && this.peace)) {
+          const was = g.listening;
+          if (this.notices(g, dist, dt, true)) return this.alert(g, true);
+          if ((sees || g.view.felt) && g.notice >= AWARE.look) {
+            // Something there: he turns to it, and goes on over.
+            g.listening = was && !sees;
+            this.turnToward(g, yawTo(dx, dz), dt, 3);
+          }
+        }
         const body = g.investigating;
         if (body) {
           // He found a body: over to it, then the shout.
@@ -787,10 +820,11 @@ export class GuardSystem {
           }
           return;
         }
-        if (this.walkTo(g, g.lastSeen.x, g.lastSeen.z, 2.4, dt)) {
+        const there = this.walkTo(g, g.lastSeen.x, g.lastSeen.z, 2.4, dt);
+        if (there || g.stateTime > SEARCH_LONGEST) {
           // Look both ways, then give up.
-          this.turnToward(g, g.enemy.facing + dt * 1.4 * (Math.floor(g.stateTime) % 2 ? 1 : -1), dt, 8);
-          if (g.stateTime > SEARCH_TIME + 3) {
+          if (there) this.turnToward(g, g.enemy.facing + dt * 1.4 * (Math.floor(g.stateTime) % 2 ? 1 : -1), dt, 8);
+          if (g.stateTime > SEARCH_TIME + 3 && !sees) {
             if (g.role !== 'ambush') this.host.bark(g, Math.random() < 0.5 ? "Must've been the rain." : 'Nothing.');
             g.target = { x: g.post.x, z: g.post.z };
             g.setState('walk');
@@ -981,18 +1015,43 @@ export class GuardSystem {
     return line;
   }
 
-  /** A wary man sees Thomas this frame: his suspicion climbs. True once he is sure. */
-  private notices(g: Guard, dist: number, dt: number): boolean {
-    const p = this.host.player;
-    g.lastSeen.copy(p.position);
-    if (dist < NOTICE.touch) return true;
+  /**
+   * How sure he is there is someone there, this frame (spec 0057 P6): up with what he sees (`look`, just called), down
+   * when he doesn't. True once he is sure. `here`: Thomas is where a yard man minds him.
+   */
+  private notices(g: Guard, dist: number, dt: number, here: boolean): boolean {
+    const v = g.view;
     const was = g.notice;
-    g.notice = Math.min(1, g.notice + dt / noticeTime(dist, p.crouching, this.host.litAt(p.position.x, p.position.z)) + NOTICE.fade * dt);
-    if (was < NOTICE.look && g.notice >= NOTICE.look && g.lineCooldown <= 0) {
+    if (v.seen) {
+      g.unseen = 0;
+      g.lastSeen.copy(this.host.player.position);
+      const keen = g.role === 'ambush' ? AWARE.hunting : g.state === 'search' ? AWARE.searching : 1;
+      g.notice = Math.min(1, g.notice + (v.rate * keen * dt) / noticeTime(dist));
+      if (dist < AWARE.touch && v.cone === 1) g.notice = 1;
+    } else {
+      g.unseen += dt;
+      if (v.felt) {
+        g.unseen = 0;
+        g.lastSeen.copy(this.host.player.position);
+        g.notice = Math.max(g.notice, AWARE.look);
+      } else {
+        g.notice = Math.max(0, g.notice - (g.roused ? AWARE.fadeSlow : AWARE.fade) * dt);
+      }
+    }
+    if (g.role === 'yard' && !here) g.notice = Math.min(g.notice, OUTSIDE);
+    if (g.notice >= AWARE.go) g.roused = true;
+    else if (g.notice === 0) g.roused = false;
+    if (g.unaware && was < AWARE.look && g.notice >= AWARE.look && g.lineCooldown <= 0) {
       this.host.bark(g, 'What was that?');
       g.lineCooldown = 6;
     }
     return g.notice >= 1;
+  }
+
+  /** He is sure: the yard gives its one warning, everyone else fights. */
+  private sure(g: Guard): void {
+    if (g.role === 'yard' && !this.yardWarned) this.warn(g);
+    else this.alert(g, true);
   }
 
   private warn(g: Guard): void {
@@ -1036,7 +1095,7 @@ export class GuardSystem {
       if (o === g || !o.alive || o.state === 'alert') continue;
       // A lookout keeps the street's truce until it is broken.
       if (o.role === 'lookout' && this.peace) continue;
-      if (shoutReaches(from, viewerOf(o), this.host.boxes)) this.alert(o, false, told);
+      if (shoutReaches(from, viewerOf(o), this.world)) this.alert(o, false, told);
     }
   }
 
@@ -1045,11 +1104,12 @@ export class GuardSystem {
    * who did it, too. Everyone else finds out from the body, a shout, or not at all.
    */
   private witnesses(victim: Guard): void {
-    const at = victim.enemy.position.clone().setY(1);
+    const at = victim.enemy.position.clone();
+    at.y += 1;
     const range = this.host.litAt(at.x, at.z) ? KILL_SIGHT.lit : KILL_SIGHT.dark;
     for (const o of this.guards) {
       if (o === victim || !o.alive) continue;
-      if (!canSee(viewerOf(o), at, range, this.host.boxes)) continue;
+      if (!canSee(viewerOf(o), at, range, this.world)) continue;
       o.noticed.add(victim);
       if (o.role === 'lookout') this.breakPeace();
       this.host.bark(o, 'Man down!');
@@ -1070,9 +1130,9 @@ export class GuardSystem {
     const me = viewerOf(g);
     for (const b of this.guards) {
       if (b.enemy.alive || b === g || g.noticed.has(b)) continue;
-      const at = tmpB.set(b.enemy.position.x, BODY_HEIGHT, b.enemy.position.z);
+      const at = tmpB.set(b.enemy.position.x, b.enemy.position.y + BODY_HEIGHT, b.enemy.position.z);
       const range = this.host.litAt(at.x, at.z) ? BODY_SIGHT.lit : BODY_SIGHT.dark;
-      if (!canSee(me, at, range, this.host.boxes)) continue;
+      if (!canSee(me, at, range, this.world)) continue;
       g.noticed.add(b);
       g.investigating = b;
       g.lastSeen.copy(b.enemy.position);
@@ -1082,54 +1142,76 @@ export class GuardSystem {
     }
   }
 
-  private sees(g: Guard, dist: number, dx: number, dz: number): boolean {
+  /**
+   * He looks for Thomas (spec 0057 P5-P7): in range, in his cone, and how much of him shows past what stands between
+   * them. True if he can make out any of him; `g.view` has the rest.
+   */
+  private look(g: Guard, dist: number, dx: number, dz: number): boolean {
     const p = this.host.player;
     const e = g.enemy;
-    let range: number;
-    if (this.lit()) {
-      range = SIGHT_RANGE * (p.crouching ? CROUCH_FACTOR : 1);
-      // In a fight they look harder.
-      if (g.state === 'alert' || g.state === 'search') range = 45;
-    } else if (this.host.indoors?.() !== true) {
-      // The street at night (spec 0045): no flashlights, they see by what light there is, only not as far.
-      range = (g.state === 'alert' || g.state === 'search' ? 45 : SIGHT_RANGE * (p.crouching ? CROUCH_FACTOR : 1)) * STREET_DARK;
-    } else {
-      // A dark room hides him (2026-12-18): a man right there, or what his flashlight falls on.
-      range = DARK_SIGHT;
-      if (g.torch) range = Math.max(range, torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1));
+    const v = g.view;
+    v.seen = v.felt = v.clear = g.headOnly = false;
+    v.head = v.chest = v.hips = -1;
+    v.rate = v.cone = 0;
+    if (p.hidden || this.host.ignores?.(g)) return false; // shut in a locker, a crate, under a tarp (spec 0053)
+    const fighting = g.state === 'alert' || g.state === 'warn';
+    v.cone = coneShare(e.facing, dx, dz, fighting ? AWARE.fight : AWARE.calm);
+    const up = p.position.y - e.position.y;
+    if (v.cone === 0) {
+      // No eyes in the back of his head. A man walking up behind him he feels, one creeping or standing still he doesn't.
+      v.felt = dist < AWARE.felt && p.moving && !p.crouching && Math.abs(up) < 1.5;
+      return false;
     }
-    // A policeman's flashlight outside reaches further than the dark lets him see (spec 0055).
-    if (g.spec.torch && g.torch) range = Math.max(range, torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1));
-    if (p.hidden) return false; // shut in a locker, a crate, under a tarp (spec 0053)
-    if (this.host.ignores?.(g)) return false;
-    if (dist > range) return false;
-    // Right behind him he feels a man standing there, but not one creeping up crouched (spec 0027).
-    if (g.state !== 'alert' && g.state !== 'warn' && !inViewCone(e.facing, dx, dz) && (dist > 2 || p.crouching)) return false;
-    return this.lineTo(g);
+    // Hunting him he looks far, looking into a noise no further than on his beat (but a crouch hides less).
+    const far = g.state === 'alert' ? FIGHT_RANGE : SIGHT_RANGE * (p.crouching && g.state !== 'search' ? CROUCH_FACTOR : 1);
+    if (dist > far) return false;
+    let lit = this.lit();
+    const beam = g.torch ? torchReach(e.facing, dx, dz) * (p.crouching ? TORCH_CROUCH : 1) : 0;
+    const indoors = this.host.indoors?.() === true;
+    if (lit) v.range = far;
+    // The street at night (spec 0045): they see by what light there is, only not as far. A dark room hides him
+    // (2026-12-18): a man right there, or what a flashlight falls on.
+    else v.range = Math.max(indoors ? DARK_SIGHT : far * STREET_DARK, beam);
+    if (dist > v.range) return false;
+    if (dist < beam) lit = true;
+
+    const eye = tmpA.set(e.position.x, e.position.y + EYE_HEIGHT, e.position.z);
+    v.chest = this.world.sight(eye, p.chest(tmpB));
+    v.head = this.world.sight(eye, this.headAt);
+    v.hips = this.world.sight(eye, p.hips(tmpB));
+    const P = AWARE.points;
+    const shows = Math.min(1, (v.head * P.head + v.chest * P.chest + v.hips * P.hips) / P.enough);
+    if (shows <= 0) return false;
+    v.seen = true;
+    g.headOnly = v.chest === 0 && v.head > 0;
+    // What he could hit: his chest, or the head over a crate. Not what he only sees through wire.
+    if (fighting) v.clear = !this.world.blocked(eye, g.headOnly ? this.headAt : p.chest(tmpB));
+    v.pitch = pitchShare(up - 0.4, dist);
+    v.light = lit ? 1 : AWARE.dark + (!indoors && this.litBehind(e.position, dx, dz, dist) ? AWARE.silhouette : 0);
+    v.stance = p.diving !== null ? AWARE.prone : p.crouching ? AWARE.crouched : 1;
+    v.motion = p.diving !== null ? 1 : !p.moving ? AWARE.still : p.running ? AWARE.running : 1;
+    v.rate = shows * v.cone * v.pitch * v.light * v.stance * v.motion;
+    return true;
   }
 
-  /**
-   * A clear line from his eyes to Thomas's body, or failing that to his head (spec 0045): crouched behind a crate with
-   * his hat showing over it, he is seen. Notes which on the guard (`headOnly`).
-   */
-  private lineTo(g: Guard): boolean {
-    const e = g.enemy;
-    const eye = tmpA.set(e.position.x, e.position.y + EYE_HEIGHT, e.position.z);
-    g.headOnly = false;
-    if (hasLineOfSight(eye, this.host.player.chest(tmpB), this.host.boxes)) return true;
-    g.headOnly = hasLineOfSight(eye, this.headAt, this.host.boxes);
-    return g.headOnly;
+  /** Something lit a few metres behind Thomas, from where this man stands: he is a dark shape against it. */
+  private litBehind(from: THREE.Vector3, dx: number, dz: number, dist: number): boolean {
+    for (const past of SILHOUETTE) {
+      const k = (dist + past) / (dist || 1);
+      if (this.host.litAt(from.x + dx * k, from.z + dz * k)) return true;
+    }
+    return false;
   }
 
   /**
    * Where he takes Thomas to be when something tells him Thomas is about (a shot, a bullet in him, a man dropping):
-   * where Thomas stands if he has a clear line to him, else a guess that is worse the further off he is (HEARD).
+   * where Thomas stands if he can see him there (look: his cone, his range, the light), else a guess that is worse the further off he is (HEARD).
    */
   private placeOf(g: Guard, out: THREE.Vector3): { at: THREE.Vector3; clear: boolean } {
     const p = this.host.player.position;
     out.copy(p);
-    if (this.lineTo(g)) return { at: out, clear: true };
     const d = Math.hypot(p.x - g.enemy.position.x, p.z - g.enemy.position.z);
+    if (this.look(g, d, p.x - g.enemy.position.x, p.z - g.enemy.position.z)) return { at: out, clear: true };
     const r = Math.min(HEARD.max, HEARD.base + d * HEARD.perMetre) * Math.sqrt(Math.random());
     const a = Math.random() * Math.PI * 2;
     out.x += Math.cos(a) * r;
@@ -1137,7 +1219,7 @@ export class GuardSystem {
     return { at: out, clear: false };
   }
 
-  /** Near a lamp that still works, or his own muzzle flash just lit him up. */
+  /** Thomas is near a lamp that still works, or his own muzzle flash just lit him up. */
   private lit(): boolean {
     if (this.sinceFlash < 0.4) return true;
     const p = this.host.player.position;
@@ -1152,6 +1234,8 @@ export class GuardSystem {
       g.lastSeen.copy(p.position);
     } else {
       g.unseen += dt;
+      // Gone from his eye a moment ago, he knows which way; close behind him, he feels him there.
+      if (g.view.felt || (g.unseen < KEEPS_TRACK && this.world.sight(tmpA.set(e.position.x, e.position.y + EYE_HEIGHT, e.position.z), p.chest(tmpB)) > 0)) g.lastSeen.copy(p.position);
       if (g.unseen > GIVE_UP) {
         this.host.bark(g, "Where'd he go?");
         g.setState('search');
@@ -1164,6 +1248,11 @@ export class GuardSystem {
     const tz = goal.z;
     const nx = (tx - e.position.x) / (Math.hypot(tx - e.position.x, tz - e.position.z) || 1);
     const nz = (tz - e.position.z) / (Math.hypot(tx - e.position.x, tz - e.position.z) || 1);
+    if (!sees && Math.hypot(g.lastSeen.x - e.position.x, g.lastSeen.z - e.position.z) < 0.6) {
+      // Where he last had him, and he isn't there: he looks about.
+      this.turnToward(g, e.facing + 1, dt, 2.6);
+      return;
+    }
 
     if (g.role === 'ambush') {
       g.engaged += dt;
@@ -1174,9 +1263,9 @@ export class GuardSystem {
     if (e.kind === 'grunt') {
       // The knife man: straight at him, and slash up close.
       if (dist > 1.4 || !sees) this.move(g, nx, nz, 5.2, dt);
-      this.turnToward(g, yawTo(dx, dz), dt, 7);
+      this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
       g.fireCooldown -= dt;
-      if (sees && dist < 1.6 && g.fireCooldown <= 0 && Math.abs(p.position.y - e.position.y) < 1.5) {
+      if (sees && g.view.clear && dist < 1.6 && g.fireCooldown <= 0 && Math.abs(p.position.y - e.position.y) < 1.5) {
         g.fireCooldown = 1.2;
         e.attack();
         this.host.damagePlayer(CONFIG.enemies.hurt.knife);
@@ -1193,7 +1282,11 @@ export class GuardSystem {
       e.strafeSign = Math.random() < 0.5 ? 1 : -1;
       g.pause = 1.4 + Math.random() * 1.6;
     }
-    if (sees && dist < pref - 3) {
+    if (sees && !g.view.clear && dist < pref + 3) {
+      // He sees him, but a wire fence stands between them: along it, looking for the way round.
+      mx = -nz * e.strafeSign;
+      mz = nx * e.strafeSign;
+    } else if (sees && dist < pref - 3) {
       mx = -nx;
       mz = -nz;
     } else if (sees && dist < pref + 3) {
@@ -1204,7 +1297,7 @@ export class GuardSystem {
     this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
 
     g.fireCooldown -= dt;
-    if (!sees || g.fireCooldown > 0 || dist > 38) return;
+    if (!sees || !g.view.clear || g.fireCooldown > 0 || dist > 38) return;
     const tommy = g.spec.gun === 'tommy';
     if (tommy) {
       g.burst = g.burst > 0 ? g.burst - 1 : 3;
@@ -1243,7 +1336,7 @@ export class GuardSystem {
     if (dist > AMBUSH.sap.reach - 0.3 || !sees) this.move(g, nx, nz, AMBUSH.closeSpeed, dt);
     this.turnToward(g, yawTo(sees ? dx : nx, sees ? dz : nz), dt, 7);
     g.fireCooldown -= dt;
-    if (!sees || g.fireCooldown > 0 || !p.alive) return;
+    if (!sees || !g.view.clear || g.fireCooldown > 0 || !p.alive) return;
     if (dist <= AMBUSH.sap.reach && Math.abs(p.position.y - e.position.y) < 1.5) {
       g.fireCooldown = AMBUSH.sap.cooldown;
       e.attack();
@@ -1372,7 +1465,7 @@ export class GuardSystem {
 
   private updateMarker(g: Guard): void {
     const m = g.marker;
-    if (g.state === 'warn' || g.state === 'search' || (g.spec.wary && g.unaware && g.notice > 0.12)) {
+    if (g.state === 'warn' || g.state === 'search' || (g.unaware && g.notice >= AWARE.look)) {
       m.material = this.markerMats.warn;
       m.visible = true;
     } else if (g.state === 'alert' && g.stateTime < 2) {

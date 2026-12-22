@@ -1,6 +1,18 @@
 # 0057 — Enemy AI roadmap: what they see, what they hear, where they walk
 
-**Status:** plan only, no code changed. Drawn 2026-12-20 by the technical director from a read of the guard code. The
+**Status:** Phase 1 built 2026-12-22 (P1-P8, B3, the straight-line half of P11, P13 v1; scenarios 1, 2, 4-8 in
+`story/ai-scenarios.spec.ts`). Phases 2 and 3 are not started. Where it differs from the plan below:
+- A wire fence or a shut wire gate is seen through, but stops the guards' bullets: a man who only sees Thomas through
+  wire doesn't fire, he walks along it.
+- The meter's distance comes from `noticeTime` alone (0.5 s at 2 m, 2.4 at 10, 3.5 far off); a second falloff on top
+  made 20 m take 14 s. Head and chest in view count as plainly seen (`AWARE.points.enough`).
+- Searching men fill the meter twice as fast, the black car's men three times. The yard's man gives his warning when he
+  is sure; outside the yard he only watches. Policemen use the same meter, and still never fight.
+- Sounds: a thin partition x0.5, a wall x0.35; what carries 30 m or more loses less (the square root).
+- Bodies and kills on a roof are looked for at the roof's height (they were looked for at the street's).
+- Still open from phase 1: rain and gravel (P11), the box/model audit (A7). The numbers are in `AWARE` (perception.ts).
+
+The plan was drawn 2026-12-20 by the technical director from a read of the guard code. The
 user: "The enemies are too stupid. Some times they see/hear you when they shouldn't, some times they don't see/hear you
 when they should. They are not good at going around walls/objects, etc... Draw a plan of what we can do about that."
 

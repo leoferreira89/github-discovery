@@ -8,6 +8,9 @@ import type { Character } from './physics';
 import { Progression } from './progression';
 import { buildThomas } from './thomas';
 
+/** A drop higher than this (m) is heard when he lands (a kerb or a step isn't). */
+const LANDS_FROM = 0.6;
+
 /** How fast he goes with a body in tow (m/s). */
 const DRAG_SPEED = 1.15;
 
@@ -421,7 +424,16 @@ export class Player {
     }
     const drop = this.fallFrom - this.position.y;
     if (drop > 0) this.dropped = Math.max(this.dropped, drop);
+    if (drop > LANDS_FROM) this.landed = this.airJumps === 0 ? 'hard' : 'soft'; // (his air jump is given back after this)
     this.fallFrom = this.position.y;
+  }
+
+  private landed: 'soft' | 'hard' | null = null;
+  /** He came down with a thump since last asked (spec 0057): 'hard' from a double jump. */
+  consumeLanding(): 'soft' | 'hard' | null {
+    const l = this.landed;
+    this.landed = null;
+    return l;
   }
 
   /** How far past the highest he can jump (both jumps, as he is now) his last fall took him (m; 0 for none), once. */
@@ -629,6 +641,12 @@ export class Player {
   /** Centre of the torso — enemy target point (lower when crouched or diving). */
   chest(target = new THREE.Vector3()): THREE.Vector3 {
     const h = this.diving !== null ? 0.5 : this.crouching ? 0.85 : 1.2;
+    return target.set(this.position.x, this.position.y + h, this.position.z);
+  }
+
+  /** His hips (spec 0057 P5): the last of him to clear a low wall. */
+  hips(target = new THREE.Vector3()): THREE.Vector3 {
+    const h = this.diving !== null ? 0.3 : this.crouching ? 0.4 : 0.55;
     return target.set(this.position.x, this.position.y + h, this.position.z);
   }
 

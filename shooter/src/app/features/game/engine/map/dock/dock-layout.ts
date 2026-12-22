@@ -243,8 +243,11 @@ export function dockBoxes(): Aabb[] {
     surface: DOCK_SURFACE[b.kind] ?? 'metal',
     ...(SKY_KINDS.has(b.kind) ? { sky: true } : {}),
     ...(b.kind === 'car' || b.kind === 'truck' ? { body: true } : {}),
+    ...(DOCK_SIGHT[b.kind] ? { sight: DOCK_SIGHT[b.kind] } : {}),
   }));
 }
+/** What the guards see through (spec 0057 P1): the wire, the searchlight's lattice mast, and between a rack's goods. */
+const DOCK_SIGHT: Partial<Record<DockSolidKind, Aabb['sight']>> = { fence: 'see', tower: 'see', rack: 'part' };
 /** What the solids are made of, where it isn't iron. */
 const DOCK_SURFACE: Partial<Record<DockSolidKind, Surface>> = { wall: 'brick', quay: 'stone', hut: 'wood', crates: 'wood', pallets: 'wood', bench: 'wood', spool: 'wood', tyres: 'soft' };
 const SKY_KINDS = new Set<DockSolidKind>(['edge', 'wall', 'fence', 'shed', 'hull']);

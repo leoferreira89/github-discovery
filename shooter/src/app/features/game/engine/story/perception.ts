@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import type { Aabb } from '../collision';
-import { hasLineOfSight } from '../enemy';
+import type { SightGrid } from './sight-grid';
 
 /**
  * What a guard can perceive (spec 0011, stealth): pure rules, no state, so they can be tested on their own.
@@ -74,17 +73,17 @@ const eyeTmp = new THREE.Vector3();
 const eyeTmpTarget = new THREE.Vector3();
 
 /** Clear straight line from his eyes to `target`. */
-export function lineOfSight(viewer: Viewer, target: THREE.Vector3, boxes: readonly Aabb[]): boolean {
-  return hasLineOfSight(eyeTmp.set(viewer.x, viewer.y + EYE_HEIGHT, viewer.z), target, boxes);
+export function lineOfSight(viewer: Viewer, target: THREE.Vector3, world: SightGrid): boolean {
+  return world.sight(eyeTmp.set(viewer.x, viewer.y + EYE_HEIGHT, viewer.z), target) > 0;
 }
 
 /** He sees `target`: in range, inside his view cone and with a clear line. */
-export function canSee(viewer: Viewer, target: THREE.Vector3, range: number, boxes: readonly Aabb[], cosHalf: number = VIEW_COS): boolean {
+export function canSee(viewer: Viewer, target: THREE.Vector3, range: number, world: SightGrid, cosHalf: number = VIEW_COS): boolean {
   const dx = target.x - viewer.x;
   const dz = target.z - viewer.z;
   if (Math.hypot(dx, dz) > range) return false;
   if (!inViewCone(viewer.facing, dx, dz, cosHalf)) return false;
-  return lineOfSight(viewer, target, boxes);
+  return lineOfSight(viewer, target, world);
 }
 
 /** How far a shot from Thomas's gun is heard. */
@@ -97,24 +96,85 @@ export function hears(lx: number, lz: number, sx: number, sz: number, radius: nu
   return Math.hypot(lx - sx, lz - sz) <= radius;
 }
 
-const heardTmp = new THREE.Vector3();
+const heardFrom = new THREE.Vector3();
+/** Heard from another floor (this far up or down, m), a sound carries this much of its radius. */
+const OTHER_FLOOR = { apart: 2.2, share: 0.5 } as const;
+/** A sound that carries this far (m) finds its way round walls better: a gunshot, the searchlight's whistle. */
+const LOUD = 30;
 
 /**
- * Indoors (spec 0041 E3) a sound in another room carries only through the wall close by: a man hears it within
- * SHOUT_NEAR, or with a clear line from his eyes to where it was made (`sy` high). There is no pathfinding, so a man
- * who heard it through a wall from further off would walk straight at it and slide along the partition.
+ * How far off a sound made at (sx, sy, sz) that carries `radius` metres in the open reaches this man (spec 0057 P11):
+ * less through a wall, a shut door or a floor.
  */
-export function heardIndoors(listener: Viewer, sx: number, sy: number, sz: number, boxes: readonly Aabb[]): boolean {
-  if (Math.hypot(listener.x - sx, listener.z - sz) <= SHOUT_NEAR) return true;
-  return lineOfSight(listener, heardTmp.set(sx, sy, sz), boxes);
+export function soundReach(listener: Viewer, sx: number, sy: number, sz: number, radius: number, world: SightGrid): number {
+  let share = world.sound(heardFrom.set(sx, sy + 0.3, sz), eyeTmp.set(listener.x, listener.y + EYE_HEIGHT, listener.z));
+  if (Math.abs(sy - listener.y) > OTHER_FLOOR.apart) share *= OTHER_FLOOR.share;
+  return radius * (radius >= LOUD ? Math.sqrt(share) : share);
+}
+
+// ---------------------------------------------------------------- how fast he makes Thomas out (spec 0057 P5, P6)
+
+const deg = THREE.MathUtils.degToRad;
+
+/** One meter for every man, 0..1. What fills it is `points x cone x light x stance x motion`, over noticeTime. */
+export const AWARE = {
+  /** What each part of him in clear view is worth; `enough` of them and he is plainly seen. */
+  points: { head: 0.25, chest: 0.45, hips: 0.3, enough: 0.7 },
+  /** Either side of where he faces: looking straight at him, and out of the corner of his eye. */
+  calm: { focus: deg(25), edge: VIEW_HALF_ANGLE },
+  /** In a fight (or warning him off) he looks wider, but never behind him. */
+  fight: { focus: deg(40), edge: deg(75) },
+  side: 0.35,
+  /** Men don't look up, nor straight down. */
+  pitch: { up: deg(25), down: deg(-40), share: 0.3 },
+  dark: 0.45,
+  /** In the dark with something lit behind him. */
+  silhouette: 0.4,
+  crouched: 0.55,
+  prone: 0.4,
+  still: 0.6,
+  running: 1.4,
+  /** Seconds to be sure of him at 2 m, more per metre past that, never over `far`. */
+  near: 0.5,
+  perMetre: 0.24,
+  far: 3.5,
+  /** Times as fast: looking into something, or sent to find him. */
+  searching: 2,
+  hunting: 3,
+  /** Right in front of him this close (m): sure at once. */
+  touch: 1.2,
+  /** Behind him, on his feet and moving, this close (m): he feels it and turns. */
+  felt: 1.5,
+  /** The "?" and a look; over to see; and back down, per second (slower once he has been that sure). */
+  look: 0.3,
+  go: 0.6,
+  fade: 0.25,
+  fadeSlow: 0.1,
+} as const;
+
+/** Seconds a man needs to be sure of someone in plain view, on his feet, walking, in the light, at `dist` metres. */
+export function noticeTime(dist: number): number {
+  return THREE.MathUtils.clamp(AWARE.near + (dist - 2) * AWARE.perMetre, AWARE.near, AWARE.far);
+}
+
+/** How well he sees that way: 1 looking at it, less out of the corner of his eye, 0 past it. */
+export function coneShare(facing: number, dx: number, dz: number, cone: { focus: number; edge: number }): number {
+  if (inViewCone(facing, dx, dz, Math.cos(cone.focus))) return 1;
+  return inViewCone(facing, dx, dz, Math.cos(cone.edge)) ? AWARE.side : 0;
+}
+
+/** Less far above or below him (`dy`: from his eyes). */
+export function pitchShare(dy: number, dist: number): number {
+  const a = Math.atan2(dy, dist);
+  return a > AWARE.pitch.up || a < AWARE.pitch.down ? AWARE.pitch.share : 1;
 }
 
 /** Does a shouting guard reach another: one he can see (no cone: a shout turns heads), or one close enough to hear through a wall. */
-export function shoutReaches(from: Viewer, to: Viewer, boxes: readonly Aabb[]): boolean {
+export function shoutReaches(from: Viewer, to: Viewer, world: SightGrid): boolean {
   const d = Math.hypot(to.x - from.x, to.z - from.z);
   if (d <= SHOUT_NEAR) return true;
   if (d > SHOUT_SIGHT) return false;
-  return lineOfSight(from, eyeTmpTarget.set(to.x, to.y + EYE_HEIGHT, to.z), boxes);
+  return lineOfSight(from, eyeTmpTarget.set(to.x, to.y + EYE_HEIGHT, to.z), world);
 }
 
 // ---------------------------------------------------------------- the black car's men (spec 0031 #11: "Take him alive!")

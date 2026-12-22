@@ -7,6 +7,7 @@ import { Aabb, resolveAgainstWorld, type Surface } from './collision';
 import { CONFIG } from './config';
 import { BulletShapes, marksAsMoving } from './bullet-shapes';
 import { Effects, wallToBleedOn } from './effects';
+import type { AiDebug } from './story/ai-debug';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
 import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, Pockets, RoomView } from './game-events';
 import { LoadTracker, settle } from './loading';
@@ -87,6 +88,9 @@ const MISS_RANGE = 60;
 const WHIZZ_WITHIN = 2.6;
 /** How far a guard hears Thomas run (m). */
 const STEPS_HEARD = 4.5;
+/** Landing (spec 0057): off a jump, off a double jump; and how much further anything carries on bare iron. */
+const LANDING_HEARD = { soft: 5, hard: 7 } as const;
+const IRON_RINGS = 1.6;
 /** At the top of the subway stairs (spec 0021). */
 const SUBWAY_LINES = [
   'Delancey Street station. Hart took the train when his knee was bad.',
@@ -525,6 +529,19 @@ export class GameEngine {
   devCharacterLook(on: boolean): void {
     setCharacterLook(on);
   }
+
+  private aiView: AiDebug | null = null;
+  /** For us, from the console (spec 0057 P13): what the enemies see and hear, drawn over the game (story/ai-debug.ts). */
+  readonly ai = {
+    overlay: async (on: boolean): Promise<void> => {
+      this.aiView?.dispose();
+      this.aiView = null;
+      if (!on) return;
+      const { AiDebug } = await import('./story/ai-debug');
+      this.aiView = new AiDebug(this.scene);
+    },
+    explain: (id: string): string => this.aiView?.explain(id) ?? 'overlay(true) first',
+  };
 
   /**
    * Dev map select (title screen): a new story game with no prologue, straight into `map` ('street' = Delancey's west
@@ -1737,6 +1754,7 @@ export class GameEngine {
       }
       this.updateDrag();
       this.story.update(dt);
+      this.aiView?.update(dt, this.story.guards, this.player, this.arena.boxes);
       this.highlight.update(dt, this.story.interactables, this.player.position);
       this.separateEnemies();
       if (interact) {
@@ -2160,7 +2178,7 @@ export class GameEngine {
       if (this.story && this.pedestrians.punch(p, fx, fz)) {
         this.sounds.playAt(pick(SFX.punch), p.x + fx, p.z + fz, 0.8, 30);
         this.pedestrians.witness(p);
-        this.story.guards.hearNoise(p.x, p.z, PUNCH.heard, 'punch');
+        this.story.guards.hearNoise(p.x, p.z, PUNCH.heard, 'punch', p.y);
       }
       return;
     }
@@ -2183,7 +2201,7 @@ export class GameEngine {
     }
     if (this.story) {
       this.story.onEnemyHit(target, killed);
-      this.story.guards.hearNoise(at.x, at.z, PUNCH.heard, 'punch');
+      this.story.guards.hearNoise(at.x, at.z, PUNCH.heard, 'punch', at.y);
       this.pedestrians.witness(at);
     } else if (killed) {
       setTimeout(() => this.sounds.playAt(pick(SFX.bodyFall), at.x, at.z, 0.7), 600);
@@ -2224,8 +2242,10 @@ export class GameEngine {
     this.stepNoise -= dt;
     if (this.story && this.player.running && !this.player.crouching && this.stepNoise <= 0) {
       this.stepNoise = 0.6;
-      this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD, 'steps');
+      this.story.guards.hearNoise(p.x, p.z, STEPS_HEARD * this.rings(p), 'steps', p.y);
     }
+    const landed = this.player.consumeLanding();
+    if (landed && this.story) this.story.guards.hearNoise(p.x, p.z, LANDING_HEARD[landed] * this.rings(p), 'steps', p.y);
   }
 
   /**
@@ -2261,12 +2281,21 @@ export class GameEngine {
     this.rockAiming = held;
   }
 
+  /** Iron underfoot (a fire escape, a car's roof) rings: what he does on it carries further. */
+  private rings(p: THREE.Vector3): number {
+    if (p.y < 0.3) return 1;
+    for (const b of this.arena.boxes) {
+      if (b.surface === 'metal' && Math.abs(b.maxY - p.y) < 0.2 && p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ) return IRON_RINGS;
+    }
+    return 1;
+  }
+
   private readonly rockDir = new THREE.Vector3();
 
   /** The rock hits the ground or a wall: a clatter, and the Eye's men within earshot come to see what it was. */
   private rockLands(x: number, y: number, z: number, wall: boolean): void {
     this.sounds.playAt(pick(SFX.rock), x, z, wall ? 0.9 : 0.75, 30, 0.08);
-    this.story?.guards.hearNoise(x, z, ROCK.heard, 'rock', this.indoors ? { y: y + 0.2 } : undefined);
+    this.story?.guards.hearNoise(x, z, ROCK.heard, 'rock', y);
   }
 
   /** One shot: a bullet, or the shotgun's pellets, each spread inside the current cone. */
@@ -2280,7 +2309,7 @@ export class GameEngine {
     this.effects.impact(at, tmpHole.set(0, -0.4, 0), 'glass', 1.5);
     this.sounds.playAt(pick(SFX.glass), at.x, at.z, 0.7, 40);
     // Indoors, only a man close by or with a line to the glass hears it (spec 0041 E3); on the street, all within reach.
-    this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch', this.indoors ? { y: at.y } : undefined);
+    this.story?.guards.hearNoise(at.x, at.z, LAMP_HEARD, 'punch', at.y);
     this.story?.onLightOut();
   }
 
