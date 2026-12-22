@@ -49,8 +49,8 @@ conspiracy is the explanation, not the reason to care.
   (the Calloway Building, 4C; built 2026-12-02).
 - Places for later chapters (names created 2026-11-27, *working*):
   - **The Calloway Building**, Garnet Street: Thomas's walk-up, apartment 4C, two blocks from the agency.
-  - **The Whitlock**: the old apartment house on **Linden Avenue**, between Downtown and the hill, where Eleanor lived.
-  - **Ashgrove Heights**: the quiet, better-off suburb on the hill above it (Alder Avenue).
+  - **The Whitlock**: the old apartment house on **Linden Avenue**, Downtown, where Eleanor lived.
+  - **Ashgrove Heights**: the quiet, better-off suburb on the north-east hill (Alder Avenue).
   - **Saint Lucan Clinic**, on Merrow Street downtown.
   - **The Narrows**: the run-down district by the rail yards, home of the closed **Odeon** cinema.
   - **Hollander's**: a department store downtown, closed for years, where Iris hides in Act III.
@@ -78,8 +78,8 @@ The map on Hart's wall is `assets/clues/city_map.webp` (the clean one, for later
 - **Downtown** is the centre, with **Merrow Street** through it. **Civic Square** (the Ministry, Site One below)
   is just east of it.
 - **Old Town** (the cathedral) is north of Downtown; **Saint Lucan's Cemetery** is on the hill north of Old Town.
-- **Linden Avenue** *(moved by the user, 2026-12-22)* is a dense street of apartment houses and shops just north of
-  Downtown, across the elevated line, at the foot of Ashgrove Heights: the playable Whitlock map is built that way.
+- **Linden Avenue** *(moved by the user, 2026-12-22)* is a dense street of apartment houses and shops in
+  Downtown, two streets north of Merrow Street: the playable Whitlock map is built that way.
 - **Ashgrove Heights** is the suburb on the north-east hill, small houses and gardens, with **Alder Avenue** winding
   through it (Linden Avenue on the first drawing). *(The user wants a part of the story set there; which is open.)*
 - **Before any new playable map**, look at this drawing and build the kind of district it shows (the user, 2026-12-22).

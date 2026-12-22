@@ -147,7 +147,7 @@ There are no enemies and no combat. Gun and fists are disabled until the drawer:
 | 4 | Nightstand, 1st [E] | THE PHOTOGRAPH (a clue: picture and text) | `photo` (read): "Me, in a diner booth, smiling at a woman I've never seen in my life. I don't smile like that. I never bought this frame." | |
 | 5 | Nightstand, 2nd [E] | THE DRAWER: the .38 and a box of rounds (a pocket item: he now owns the pistol) | `gun`: "The thirty-eight. Clean, oiled, the clip full. Whatever happened tonight, it didn't happen with this." | |
 | 6 | Armchair (sight) | His coat | `coat`: "My coat, thrown over the chair. Soaked through, the right cuff stiff and dark. I don't remember going out." | |
-| 7 | Kitchen table | The keys (pocketed) and the transfer (a clue) | `transfer` (read): "A bus transfer. Linden Avenue. I've never been up the hill in my life." | |
+| 7 | Kitchen table | The keys (pocketed) and the transfer (a clue) | `transfer` (read): "A bus transfer. Linden Avenue. I've never set foot on that street in my life." | |
 | 8 | Answering machine | Three messages play (voiced), with subtitles | after: `machine`: "I don't know her voice. She knows my number. And somebody took the phone out of her hand." (the grab added 2026-12-17; reads right before or after the TV) | |
 | 9 | The phone | Call the agency: the ringing, then Hart's outgoing tape | `phone`: "Three nights, and still the tape. Hart always shows up. If anybody can tell me whose blood this is, it's Hart." | **Check the agency. Hart always shows up.** (existing) |
 | 10 | Radio (optional sight) | The Health Board bulletin (the quarantine texts, STORYLINE §2, #4), then the built "The night is for living…" line | (no comment, rule 17) | |

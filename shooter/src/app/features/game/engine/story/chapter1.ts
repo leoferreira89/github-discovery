@@ -283,7 +283,7 @@ const CLUES: Record<string, ClueView> = {
   transfer: {
     title: 'THE BUS TRANSFER',
     picture: 'clues/bus_transfer.webp',
-    text: 'ON THE KITCHEN TABLE, BY MY KEYS: A VESPER TRANSIT TRANSFER, PUNCHED FOR LINDEN AV. A RED-BROWN SMUDGE ON ONE CORNER. I\'VE NEVER BEEN UP THE HILL IN MY LIFE.',
+    text: 'ON THE KITCHEN TABLE, BY MY KEYS: A VESPER TRANSIT TRANSFER, PUNCHED FOR LINDEN AV. A RED-BROWN SMUDGE ON ONE CORNER. I\'VE NEVER SET FOOT ON THAT STREET IN MY LIFE.',
     isClue: true,
   },
   // The TV in his apartment (spec 0037 §1b): the screen is the card.

@@ -41,7 +41,7 @@ const VO = 'audio/vo/';
 const POLICE_VO = (text: string) => `${VO}police/${voiceSlug(text)}.ogg`;
 
 /**
- * Chapter 3, "The Whitlock" (spec 0055): night two. Linden Avenue on the hill, a police car outside the house where
+ * Chapter 3, "The Whitlock" (spec 0055): night two. Linden Avenue, a police car outside the house where
  * Dr. Eleanor Graves died, and her rooms on the top floor. Small, vertical and unarmed in spirit:
  *
  * 0. Linden Avenue: the front is taped and watched. Round by the alley's mouth, unseen by the officer at the tape.

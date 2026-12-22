@@ -1,6 +1,6 @@
 """
 Street names on Hart's city map (2026-12-22, the user: Linden Avenue looks like a downtown street in the game, so on the
-map it goes by Downtown; the winding avenue in the suburb, Ashgrove Heights, gets a name of its own for a later chapter).
+map it is a street of Downtown's; the winding avenue in the suburb, Ashgrove Heights, gets a name of its own for a later chapter).
 
   python city_map_streets.py <the original city_map.webp or city_map_clean.webp> <out.webp>
 
@@ -41,7 +41,7 @@ def text(curve, label, cap, gap):
     s = np.concatenate([[0], np.cumsum(np.hypot(np.diff(xs), np.diff(ys)))])
     widths = [font.getlength(c) * 0.96 / SS for c in label]
     at = (s[-1] - sum(widths) - gap * (len(label) - 1)) / 2
-    layer = Image.new('L', (W * 2, 400 * 2), 0)  # (twice the map's size, for smooth turning)
+    layer = Image.new('L', (W * 2, 500 * 2), 0)  # (twice the map's size, for smooth turning)
     for c, w in zip(label, widths):
         mid = at + w / 2
         x, y = np.interp(mid, s, xs), np.interp(mid, s, ys)
@@ -53,9 +53,9 @@ def text(curve, label, cap, gap):
         box = (round(x * 2 - g.width / 2), round(y * 2 - g.height / 2))
         layer.paste(Image.composite(Image.new('L', g.size, 255), layer.crop((*box, box[0] + g.width, box[1] + g.height)), g), box)
         at += w + gap
-    m = np.asarray(layer.resize((W, 400), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.35)), float) / 255
+    m = np.asarray(layer.resize((W, 500), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.35)), float) / 255
     m = np.clip(m * 1.05, 0, 1)[..., None] * 0.96
-    a[:400] = a[:400] * (1 - m) + INK * m
+    a[:500] = a[:500] * (1 - m) + INK * m
 
 
 # ------------------------------------------------ the suburb's avenue: LINDEN AVE. comes off
@@ -82,17 +82,12 @@ for y, x in zip(*np.nonzero(dark)):
     a[y, x] = fill[y, x] + grain[y % 80, x % 110]
 text(curve, 'ALDER AVE.', 11.6, 1.7)
 
-# ------------------------------------------------ Linden Avenue, by Downtown: a wide street north of the elevated line
-X0, X1, Y0, Y1 = 922, 1090, 360, 381
-CROSS = [(921, 924), (963, 967), (1017, 1022), (1049, 1053), (1089, 1092)]  # side streets off its north kerb
-CROSS_S = [(921, 924), (955, 959), (979, 984), (1018, 1024), (1088, 1092)]  # ... and its south
+# ------------------------------------------------ Linden Avenue: the street just above the word DOWNTOWN
+X0, X1, Y0, Y1 = 704, 915, 434, 452
+CROSS = [(704, 707), (737, 741), (760, 766), (801, 804), (832, 834), (850, 854), (868, 874), (912, 915)]  # side streets, north
+CROSS_S = [(704, 707), (736, 740), (760, 766), (801, 804), (850, 854), (868, 874), (912, 915)]  # ... and south
 street = np.median(a[384:396, 400:455].reshape(-1, 3), axis=0)  # Garnet Street's own colour
-crease = a[366:369, X0:X1].mean(axis=(0, 2))
-crease = crease / np.median(crease)
-fold = np.ones(X1 - X0)
-fold[980 - X0:996 - X0] = np.clip(np.convolve(crease, np.ones(2) / 2, 'same')[980 - X0:996 - X0], 0.8, 1.12)
-patch = street + paper(Y1 - Y0, X1 - X0) + 3 * np.sin(np.linspace(0, 9, X1 - X0))[None, :, None]
-a[Y0:Y1, X0:X1] = patch * fold[None, :, None]
+a[Y0:Y1, X0:X1] = street + paper(Y1 - Y0, X1 - X0) + 3 * np.sin(np.linspace(0, 9, X1 - X0))[None, :, None]
 line = np.array([92, 66, 44], float)
 
 
@@ -107,6 +102,6 @@ def kerb(y, gaps):
 
 kerb(Y0, CROSS)
 kerb(Y1, CROSS_S)
-text([(X0 + 12, 370.7), (1052, 370.7)], 'LINDEN AVE.', 11.6, 1.7)
+text([(720, 443), (850, 443)], 'LINDEN AVE.', 11.6, 1.7)
 
 Image.fromarray(np.clip(a, 0, 255).astype('uint8')).save(sys.argv[2], quality=92, method=6)

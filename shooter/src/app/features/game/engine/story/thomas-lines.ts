@@ -186,7 +186,7 @@ export const THOMAS_READS: Record<string, string> = {
   // hours (rule 9: Thomas doesn't see what they mean).
   photo: "Me, in a diner booth, smiling at a woman I've never seen in my life. I don't smile like that. I never bought this frame.",
   photoAfterTv: "Me, in a diner booth, smiling at her. The woman from the bulletin. Eleanor Graves. I don't know her. I never bought this frame.",
-  transfer: "A bus transfer. Linden Avenue. I've never been up the hill in my life.",
+  transfer: "A bus transfer. Linden Avenue. I've never set foot on that street in my life.",
   lateEdition:
     "Late edition. The Whitlock. Police called at eleven forty, by somebody who wouldn't give a name. Seven minutes before anybody in this city wakes up. And a neighbour saw a tall man in a long dark coat on her stairs, at about ten. Half the city wears a coat like that. At ten, though. Nobody's awake at ten.",
   // Obsolete since the TV bulletin (2026-12-17): the late edition no longer depends on the photograph.
