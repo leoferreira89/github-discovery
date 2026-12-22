@@ -942,6 +942,8 @@ export interface Skyline {
   setFull(on: boolean): void;
   /** The streets and their life (whitlock-city-streets.ts). */
   streets: CityStreets;
+  /** The seconds its streets were last placed at. */
+  time(): number;
 }
 
 export function buildSkyline(bag: ResourceBag, opts: { models?: boolean } = {}): Skyline {
@@ -1227,6 +1229,7 @@ export function buildSkyline(bag: ResourceBag, opts: { models?: boolean } = {}):
     group,
     streets,
     setFull: far.setFull,
+    time: () => time.value,
     update: (dt, camera) => {
       time.value = (time.value + dt) % 3600;
       eye = camera ?? null;

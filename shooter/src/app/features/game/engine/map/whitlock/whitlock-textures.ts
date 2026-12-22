@@ -621,7 +621,7 @@ export function signTexture(): THREE.Texture {
       g.strokeStyle = 'rgba(90,70,40,0.6)';
       g.strokeRect(x + 4, y + 4, w - 8, h - 8);
     }
-    board(SIGNS.noParking, '#e8e8e0', 'NO PARKING', '#a01010', BOLD_SANS, '#a01010');
+    board(SIGNS.noParking, '#e8e8e0', 'NO PARKING', '#a01010', SANS, '#a01010');
     {
       const [x, y, w, h] = SIGNS.newspaper;
       g.fillStyle = '#d0ccbc';
@@ -1019,6 +1019,12 @@ export const LETTERS = {
   hardware: [512, 384, 512, 128],
   whitlock: [0, 512, 512, 128],
   lindenArms: [512, 512, 512, 128],
+  cafe: [0, 640, 512, 128],
+  laundry: [512, 640, 512, 128],
+  liquors: [0, 768, 512, 128],
+  loans: [512, 768, 512, 128],
+  radio: [0, 896, 512, 128],
+  cobbler: [512, 896, 512, 128],
 } as const satisfies Record<string, Rect>;
 export type LetterKey = keyof typeof LETTERS;
 
@@ -1041,6 +1047,12 @@ export function lettersTexture(): THREE.Texture {
         hardware: ['HARDWARE', 'PAINTS  ·  TOOLS  ·  KEYS'],
         whitlock: ['THE WHITLOCK', 'APARTMENTS'],
         lindenArms: ['LINDEN ARMS', 'ROOMS BY THE WEEK'],
+        cafe: ['LUNCHEONETTE', 'COFFEE  ·  PIE  ·  CHOPS'],
+        laundry: ['LAUNDRY', 'SHIRTS  ·  HAND FINISHED'],
+        liquors: ['LIQUORS', 'WINES  ·  SPIRITS  ·  BEER'],
+        loans: ['LOANS', 'WATCHES  ·  JEWELRY'],
+        radio: ['RADIOS', 'SALES  ·  TUBES  ·  REPAIRS'],
+        cobbler: ['SHOE REPAIR', 'WHILE YOU WAIT'],
       };
       for (const [k, [a, b]] of Object.entries(lines) as [LetterKey, [string, string]][]) {
         const [x, y, w] = LETTERS[k];

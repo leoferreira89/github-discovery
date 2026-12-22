@@ -1,4 +1,4 @@
-import { HEALS, Inventory, lootLabel, rollLoot } from './loot';
+import { HEALS, healWith, Inventory, lootLabel, rollLoot } from './loot';
 import { Arsenal, Weapon, WEAPONS } from './weapon';
 
 /** A fixed sequence of "random" numbers, then 0.5 forever. */
@@ -34,6 +34,14 @@ describe('loot (spec 0016)', () => {
     const items = rollLoot('tommy', { gun: 'thompson', rand: seq(0, 0, 0.99) });
     expect(items.map((i) => i.kind)).toEqual(['gun', 'money', 'ammo']);
     expect(lootLabel(items[0])).toBe('HIS GUN  ·  THOMPSON');
+  });
+
+  it('one key heals: a medkit when he needs all of it, else a syringe, never bread', () => {
+    expect(healWith({ syringes: 1, medkits: 1 }, 80, 100)).toBe('syringe');
+    expect(healWith({ syringes: 1, medkits: 1 }, 50, 100)).toBe('medkit');
+    expect(healWith({ syringes: 0, medkits: 1 }, 90, 100)).toBe('medkit');
+    expect(healWith({ syringes: 1, medkits: 0 }, 10, 100)).toBe('syringe');
+    expect(healWith({ syringes: 0, medkits: 0 }, 10, 100)).toBeNull();
   });
 
   it('a syringe or a medkit comes out only when he has one and is hurt (spec 0046)', () => {

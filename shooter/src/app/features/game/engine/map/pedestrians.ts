@@ -329,6 +329,13 @@ interface Ped {
 /** Umbrella cloth, so they read against the night: charcoal, oxblood, navy, bottle green, tan. */
 const UMBRELLAS = [0x3a3a40, 0x6e1c1c, 0x23305a, 0x24432c, 0x6a5a40];
 
+/** The street's people now loaded (whitlock-street-life.ts takes its own copies of them at Linden Avenue's ends). */
+const street: { people: Pedestrians | null } = { people: null };
+/** A loaded figure with its clips and strides, or null (not in yet). */
+export function streetFigure(name: string, role: PedRole): { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip>; stride: { walk: number; run: number } } | null {
+  return street.people?.walking(name, role) ?? null;
+}
+
 const tmp = { x: 0, z: 0, dx: 0, dz: 0 };
 const tmp3 = new THREE.Vector3();
 /** A lit cigarette smokes this often (s), seen from this near (m). */
@@ -363,6 +370,7 @@ export class Pedestrians {
   enabled = false;
 
   constructor(private readonly scene: THREE.Scene) {
+    street.people = this;
     // Only what stands on the walks (props, lamps), inflated by a walker's radius.
     this.obstacles = collisionBoxes()
       .filter((b) => b.maxX - b.minX < 8 && b.maxZ - b.minZ < 8)
@@ -411,6 +419,12 @@ export class Pedestrians {
   figure(name: string, role: string): { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip> } | null {
     const prep = this.ready.get(key({ name, role } as PedSpec));
     return prep ? { scene: prep.gltf.scene, clips: prep.clips } : null;
+  }
+
+  /** The same with his strides (metres a cycle), for whoever walks him somewhere else. */
+  walking(name: string, role: PedRole): { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip>; stride: { walk: number; run: number } } | null {
+    const prep = this.ready.get(key({ name, role } as PedSpec));
+    return prep ? { scene: prep.gltf.scene, clips: prep.clips, stride: prep.stride } : null;
   }
 
   get count(): number {
@@ -618,6 +632,7 @@ export class Pedestrians {
   }
 
   dispose(): void {
+    if (street.people === this) street.people = null;
     this.clear();
     for (const { gltf } of this.ready.values()) {
       gltf.scene.traverse((o) => {

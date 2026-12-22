@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Pedestrians } from '../pedestrians';
 import type { BarCue, RoomPerson } from './bar';
+import { pianist } from './pianist';
 
 const FADE = 0.45;
 const rand = ([a, b]: readonly [number, number]) => a + Math.random() * (b - a);
@@ -19,6 +20,8 @@ interface Figure {
   talking: boolean;
   /** Seconds until their next noise of their own. */
   noise: number;
+  /** Hands at the piano, on top of the clip. */
+  play?: ReturnType<typeof pianist>;
 }
 
 interface TalkGroup {
@@ -41,6 +44,8 @@ export class RoomPeople {
   private readonly figures: Figure[] = [];
   private readonly groups = new Map<string, TalkGroup>();
   private shown = false;
+  /** Seconds into the piano's piece as it is heard now (null: not sounding), for whoever plays it. */
+  heard: () => number | null = () => null;
   /** Sounds due during an act: seconds left, what, who. */
   private cues: { t: number; cue: BarCue; f: Figure }[] = [];
 
@@ -99,6 +104,7 @@ export class RoomPeople {
         wait: p.acts?.length ? rand(p.acts[0].every) * (0.3 + Math.random() * 0.7) : Infinity,
         talking: false,
         noise: p.noises ? rand(p.noises.every) * Math.random() : Infinity,
+        play: p.piano ? pianist(root, p.piano) : null,
       };
       mixer.addEventListener('finished', (e) => {
         if (e.action === f.current && !f.talking) this.backToBase(f);
@@ -154,6 +160,7 @@ export class RoomPeople {
     this.cues = this.cues.filter((c) => c.t > 0);
     for (const f of this.figures) {
       f.mixer.update(dt);
+      f.play?.(dt, this.heard());
       const n = f.person.noises;
       if (n && (f.noise -= dt) <= 0) {
         if (f.talking) f.noise = 1.5;

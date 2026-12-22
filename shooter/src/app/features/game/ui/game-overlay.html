@@ -3,6 +3,7 @@
   <app-case-file
     (spendAttribute)="spendAttribute.emit($event)"
     (spendSkill)="spendSkill.emit($event)"
+    (useItem)="use($event)"
     (closed)="closeCaseFile(false)"
   />
 } @else if (status === 'paused' && resumePrompt()) {

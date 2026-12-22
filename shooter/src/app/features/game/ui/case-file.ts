@@ -7,8 +7,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { bindings, codeLabel } from '../engine/bindings';
-import { HEALS } from '../engine/loot';
+import { type HealKind, HEALS } from '../engine/loot';
 import {
   ATTRIBUTE_INFO,
   ATTRIBUTES,
@@ -151,12 +150,14 @@ import { GameStore } from '../state/game-store';
                   <span class="what">Syringes</span>
                   <span class="num">{{ k.syringes }}</span>
                   <span class="use">{{ heal.syringe }}</span>
+                  <button type="button" class="ink wide" [disabled]="!canUse(k.syringes)" aria-label="Use a syringe" (click)="useItem.emit('syringe')">Use</button>
                 </li>
                 <li [class.none]="!k.medkits">
                   <img src="/ui/loot/loot_medkit.png" alt="" />
                   <span class="what">Medkits</span>
                   <span class="num">{{ k.medkits }}</span>
                   <span class="use">{{ heal.medkit }}</span>
+                  <button type="button" class="ink wide" [disabled]="!canUse(k.medkits)" aria-label="Use a medkit" (click)="useItem.emit('medkit')">Use</button>
                 </li>
                 @if (k.bread) {
                   <li>
@@ -164,6 +165,7 @@ import { GameStore } from '../state/game-store';
                     <span class="what">Bread</span>
                     <span class="num">{{ k.bread }}</span>
                     <span class="use">{{ heal.bread }}</span>
+                  <button type="button" class="ink wide" [disabled]="!canUse(k.bread)" aria-label="Use bread" (click)="useItem.emit('bread')">Eat</button>
                   </li>
                 }
                 <li [class.none]="!k.rocks">
@@ -511,6 +513,12 @@ import { GameStore } from '../state/game-store';
         line-height: 1.25;
       }
     }
+    .carry li:has(.ink) .use {
+      grid-column: 2;
+    }
+    .carry .ink {
+      justify-self: end;
+    }
     .carry li.none {
       color: #8f8272;
       img {
@@ -575,15 +583,22 @@ export class CaseFile {
   protected readonly store = inject(GameStore);
   readonly spendAttribute = output<Attribute>();
   readonly spendSkill = output<Skill>();
+  /** Something of his to use now: the case file closes and he does it. */
+  readonly useItem = output<HealKind>();
   readonly closed = output<void>();
   /** Which spread is open: 0 his stats and skills, 1 his pockets, guns and evidence. */
   protected readonly page = signal(0);
-  /** What each of the two does, with its key as bound now. */
+  /** What each of them does. */
   protected readonly heal = {
-    syringe: `${codeLabel(bindings().syringe)} · ${HEALS.syringe.seconds} s · +${HEALS.syringe.share * 100}% health`,
-    medkit: `${codeLabel(bindings().medkit)} · ${HEALS.medkit.seconds} s · +${HEALS.medkit.share * 100}% health`,
-    bread: `${codeLabel(bindings().eat)} · ${HEALS.bread.seconds} s · +${HEALS.bread.share * 100}% health`,
+    syringe: `${HEALS.syringe.seconds} s · +${HEALS.syringe.share * 100}% health`,
+    medkit: `${HEALS.medkit.seconds} s · +${HEALS.medkit.share * 100}% health`,
+    bread: `${HEALS.bread.seconds} s · +${HEALS.bread.share * 100}% health`,
   };
+
+  /** Can he use one of these: he has one, he's hurt, and his hands are free. */
+  protected canUse(count: number | undefined): boolean {
+    return !!count && !this.store.tending() && this.store.health() < this.store.maxHealth();
+  }
 
   protected turn(): void {
     this.page.update((p) => 1 - p);

@@ -1,6 +1,6 @@
 /*
  * The Whitlock's traffic (map 3, whitlock-city-streets.ts): far-LODs of the painted cars (public/models/hy/car_*.glb,
- * 24k triangles each) for the streets round the map, seen from the roofs 15..60 m off. Each is welded, simplified to
+ * 12-24k triangles each; the 1940s fleet since 2026-12-22) for the streets round the map, seen from the roofs 15..60 m off. Each is welded, simplified to
  * about TARGET triangles, its paint texture sampled into vertex colours (the city's shader has no textures), the UVs and
  * the texture dropped, Draco'd. Out: public/models/hy/whitlock/traffic_<name>.glb.
  *
@@ -14,7 +14,7 @@ const { MeshoptSimplifier } = require('meshoptimizer');
 const draco3d = require('draco3dgltf');
 const sharp = require('sharp');
 
-const CARS = ['car_sedan', 'car_coupe', 'car_taxi', 'car_wagon'];
+const CARS = ['car_sedan40', 'car_coupe40', 'car_taxi40', 'car_van40', 'car_truck40'];
 const TARGET = 1100;
 const SRC = 'public/models/hy';
 const OUT = 'public/models/hy/whitlock';

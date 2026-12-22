@@ -11,7 +11,9 @@ import { HER_FLOOR, ROOF, WHITLOCK_LAMPS, WHITLOCK_SOLIDS, WHITLOCK_SPOTS, WX, t
 import { buildRooms } from './whitlock-rooms';
 import { buildRoofs } from './whitlock-roofs';
 import { loadRoofKit, roofBoxes } from './whitlock-roofkit';
+import { buildAvenueEnds } from './whitlock-ends';
 import { buildSkyline } from './whitlock-skyline';
+import { buildStreetLife, type LifeSources } from './whitlock-street-life';
 import { assignWindowLife } from './whitlock-windows';
 import { buildStreet } from './whitlock-street';
 import { boxCars } from './whitlock-cars';
@@ -66,6 +68,9 @@ export interface Whitlock {
   broom: THREE.Object3D;
   /** The patrol car's lamp (its glow pulses: no light), and with a camera, hides what cannot be seen from it. */
   update(dt: number, camera?: THREE.Camera | null): void;
+  /** Where the people and the cars seen up close at the avenue's ends come from, and how many of each at once. */
+  setLife(s: LifeSources): void;
+  setLifeSize(people: number, cars: number): void;
   /** The facade kit (whitlock-kit.ts): in when this resolves; the triangles it adds to a zone (for the budget). */
   kitReady: Promise<void>;
   kitTris(id: ZoneId): number;
@@ -81,6 +86,20 @@ const LADDER_UP = 3.0;
 const AWAY = -300;
 /** How far the bedroom window's lower sash rises when it is open. */
 const SASH_RISE = 0.72;
+
+/** The part of an end's fronts seen from `eye` between the avenue's two rows, whose corners are at `corner` (world x). */
+function endSeen(box: THREE.Box3, eye: THREE.Vector3, corner: number, out: THREE.Box3): THREE.Box3 {
+  out.copy(box);
+  const plane = (box.min.x + box.max.x) / 2;
+  const near = Math.abs(eye.x - corner);
+  // (Past the corners, or as good as: all of it.)
+  if (near < 0.5 || (plane - corner) * (eye.x - corner) > 0) return out;
+  const k = Math.abs(eye.x - plane) / near;
+  out.min.z = Math.max(box.min.z, eye.z + (-6 - eye.z) * k);
+  out.max.z = Math.min(box.max.z, eye.z + (6 - eye.z) * k);
+  if (out.min.z > out.max.z) out.makeEmpty();
+  return out;
+}
 
 export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | null; chainLink: THREE.Texture; wetMat: THREE.Material; shadowMinRadius?: number; kit?: boolean | 'boxes' }): Whitlock {
   const group = new THREE.Group();
@@ -112,6 +131,16 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   // ---------------------------------------------------------------- puddles (one draw)
   group.add(puddles(w));
 
+  // ---------------------------------------------------------------- what faces the avenue at its two ends (last: the kit's
+  // random numbers before it stay as they were)
+  const avenueEnds = buildAvenueEnds(w);
+  const endList = [avenueEnds.west, avenueEnds.east];
+  for (const e of endList) {
+    group.add(e.windows);
+    assignWindowLife(e.windows);
+    applyInteriors(e.windows, bag);
+  }
+
   // ---------------------------------------------------------------- windows: one draw each for the facades and hers
   group.add(w.windows, w.herWindows);
   assignWindowLife(w.windows);
@@ -130,7 +159,7 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   for (const id of ZONE_IDS) {
     w.zones[id].traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh && !keepSet.has(m)) m.castShadow = casting.has(m.material as THREE.Material);
+      if (m.isMesh && !keepSet.has(m)) m.castShadow = casting.has(m.material as THREE.Material) && id !== 'endW' && id !== 'endE';
     });
   }
   for (const id of ZONE_IDS) {
@@ -147,7 +176,10 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   // Its streets' traffic wears the painted cars' low models in the game (tests build without them).
   const skyline = buildSkyline(bag, { models: opts.kit !== false && opts.kit !== 'boxes' });
   group.add(skyline.group);
-  const keep = [...w.keep, ...ZONE_IDS.map((id) => w.zones[id]), w.windows, w.herWindows, skyline.group];
+  // Whoever is near the avenue's ends, in the game's own models (whitlock-street-life.ts).
+  const life = buildStreetLife(bag, skyline.streets);
+  group.add(life.group);
+  const keep = [...w.keep, ...ZONE_IDS.map((id) => w.zones[id]), w.windows, w.herWindows, skyline.group, life.group, ...endList.map((e) => e.windows)];
 
   // ---------------------------------------------------------------- the moving parts
   const ladderX = WHITLOCK_SPOTS.ladder.x;
@@ -168,6 +200,12 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
   const beaconMat = street.beacon.mat;
   const spin = street.beacon.spin;
   const cam = new THREE.Vector3();
+  const frustum = new THREE.Frustum();
+  const proj = new THREE.Matrix4();
+  const seen = new THREE.Box3();
+  const showEnd = (i: 0 | 1, v: boolean): void => {
+    endList[i].zone.visible = endList[i].windows.visible = v;
+  };
   let time = 0;
   let policeOn = true;
   /** What rays look for stays on the rays' layer. */
@@ -189,8 +227,10 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
       for (const id of ZONE_IDS) show(id, true);
       w.herWindows.visible = false;
       w.windows.visible = true;
+      for (const e of endList) e.windows.visible = true;
       skyline.group.visible = true;
       skyline.setLanding(false);
+      life.warm();
       group.visible = true;
       castersOnly(z.alleyE, false, solid);
       castersOnly(z.alleyW, false, solid);
@@ -239,6 +279,10 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     // street level from the roofs and the avenue's ends (from the landings the near walls hide it all).
     skyline.setLanding(y < 13.3 && !nearEnds);
     street.ends.visible = onAvenue;
+    // The fronts facing the avenue across its ends: from its half nearer each (farther, and from above, the plain blocks).
+    frustum.setFromProjectionMatrix(proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    showEnd(0, onAvenue && x < 34 && frustum.intersectsBox(endSeen(avenueEnds.west.box, cam, WX - 1, seen)));
+    showEnd(1, onAvenue && x > 56 && frustum.intersectsBox(endSeen(avenueEnds.east.box, cam, WX + 89, seen)));
     // The diner and the bakery's window are on the avenue: where its dressing is hidden (the alley), so are they.
     // Nor do they show over the parapet from the back half of the roofs.
     diner.group.visible = (z.streetE.visible || z.streetW.visible) && !(inAlley && !insideHer) && !(y > ROOF && zz < -14);
@@ -248,6 +292,7 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     w.windows.visible = !sight.sealed;
     if (sight.sealed) {
       for (const id of ZONE_IDS) show(id, false);
+      for (const e of endList) e.windows.visible = false;
       w.herWindows.visible = false;
       skyline.group.visible = false;
     } else if (sight.noWest) show('streetW', false);
@@ -262,6 +307,8 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
     castersOnly(z.alleyE, !flat.back, solid);
     castersOnly(z.alleyW, !flat.back, solid);
     castersOnly(z.roofHigh, !flat.front && !flat.back, solid); // the neighbours' roofs, seen from her windows too
+    // Last: the streets have placed everyone.
+    life.update(dt, skyline.time(), camera, onAvenue && y < 6 && (x < 24 || x > 64) && skyline.group.visible && !sight.sealed);
   };
   update(0);
 
@@ -279,6 +326,8 @@ export function buildWhitlock(bag: ResourceBag, opts: { envMap: THREE.Texture | 
       for (const o of street.beacon.parts) o.visible = on;
     },
     setFarCity: skyline.setFull,
+    setLife: (s: LifeSources) => life.use(s),
+    setLifeSize: (people: number, cars: number) => life.setSize(people, cars),
     policeCar: street.beacon.parts,
     diner,
     notebook: rooms.notebook,

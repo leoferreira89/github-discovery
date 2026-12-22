@@ -47,6 +47,14 @@ export const HEALS: Readonly<Record<HealKind, { seconds: number; share: number; 
   // A roll or a cruller from the Linden Diner (the user, 2026-12-21: "1% health, 3 seconds to eat").
   bread: { seconds: 3, share: 0.01, name: 'BREAD' },
 };
+/**
+ * What the healing key uses (the user, 2026-12-22: one button; the rest from the case file): a medkit when he is hurt
+ * enough to need all of it, else a syringe, else whichever he has. Bread is never spent this way. Null: he has neither.
+ */
+export function healWith(inv: Pick<Inventory, 'syringes' | 'medkits'>, health: number, maxHealth: number): HealKind | null {
+  if (inv.medkits > 0 && (inv.syringes <= 0 || maxHealth - health >= maxHealth * HEALS.medkit.share)) return 'medkit';
+  return inv.syringes > 0 ? 'syringe' : null;
+}
 /** Rounds Thomas starts with for each gun; a gun not listed never runs out (his own pistol). */
 export const START_RESERVE: Readonly<Partial<Record<WeaponId, number>>> = { silenced: 16, shotgun: 12, thompson: 100 };
 /**
@@ -91,7 +99,7 @@ export function lootLabel(it: LootItem): string {
     case 'money':
       return `$${it.amount}  CASH`;
     case 'ammo':
-      return `${it.amount} ${it.weapon === 'shotgun' ? 'SHELLS' : 'ROUNDS'}  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
+      return `${it.amount} ${it.weapon === 'shotgun' ? 'SHELLS' : it.weapon === 'silenced' ? 'SUB-SONIC ROUNDS' : 'ROUNDS'}  ·  ${AMMO_NAMES[it.weapon ?? 'pistol']}`;
     case 'medkit':
       return it.amount === 1 ? 'MEDKIT' : `${it.amount} MEDKITS`;
     case 'syringe':

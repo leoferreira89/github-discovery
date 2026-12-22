@@ -1,6 +1,7 @@
 import { afterRenderEffect, Component, computed, effect, ElementRef, inject, output, signal, viewChild } from '@angular/core';
 import type { Attribute, Skill } from '../engine/progression';
 import { GameStore } from '../state/game-store';
+import type { HealKind } from '../engine/loot';
 import { CaseFile } from './case-file';
 import { ControlsList } from './controls-list';
 import { GraphicsSettings } from './graphics-settings';
@@ -19,6 +20,7 @@ export class GameOverlay {
   readonly menuRequested = output<void>();
   readonly spendAttribute = output<Attribute>();
   readonly spendSkill = output<Skill>();
+  readonly useItem = output<HealKind>();
   /** Stat and skill points waiting (spec 0013). */
   protected readonly pointsToSpend = computed(() => {
     const p = this.store.progress();
@@ -65,6 +67,13 @@ export class GameOverlay {
       this.store.caseFileOpen.set(false);
       this.playRequested.emit();
     }
+  }
+
+  /** A thing from his pockets: back to the street, where he uses it. */
+  protected use(kind: HealKind): void {
+    this.store.caseFileOpen.set(false);
+    this.useItem.emit(kind);
+    this.playRequested.emit();
   }
 
   /**

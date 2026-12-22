@@ -8,6 +8,7 @@ import { createBuildings } from './map/buildings';
 import { farModels, lowOf } from './index-lod';
 import { CAR_FAR, loadCarModels } from './map/cars';
 import { applyInteriors, mergeInteriors, tickInteriors } from './map/interiors';
+import { applyShopInteriors, setShopDetail } from './map/shop-interiors';
 import { resignModel } from './map/resign';
 import { buildAvenue, buildSideStreet } from './map/avenue';
 import { holedPlane, place, ResourceBag } from './map/kit';
@@ -57,6 +58,7 @@ import { createRoad } from './map/road';
 import { addStoryDressing, RIVER_FERRY } from './map/story-dressing';
 import { buildDock, type Dock } from './map/dock/dock';
 import { DOCK_LAMPS, DOCK_X, dockBoxes } from './map/dock/dock-layout';
+import { streetFigure } from './map/pedestrians';
 import { buildWhitlock, type Whitlock } from './map/whitlock/whitlock';
 import { lightParticles } from './particles';
 import { WHITLOCK_LAMPS, whitlockBoxes, WX } from './map/whitlock/whitlock-layout';
@@ -168,7 +170,13 @@ const PROBE_MAPS: readonly ProbeMap[] = [
 const STREET_CELL = 60;
 
 const STREET_LEN = HALF_LEN * 2 + 20;
-const TRAIN = { cars: 4, carLength: 13, gap: 0.8, speed: 16, span: 170 };
+const TRAIN = { cars: 4, carLength: 13, gap: 0.8, speed: 16 };
+/**
+ * How far the El's deck runs, west and east (2026-12-22; the user: from the end of the street the train flew off the end
+ * of it into the air): past what the camera draws (250 m) from anywhere he can stand, over the river and all. The train
+ * comes and goes on it, out of sight.
+ */
+const EL_RUN = { west: -385, east: 400 } as const;
 
 /** Builds Delancey Street (spec 0004). */
 export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Arena {
@@ -357,6 +365,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   }
   // 90s cars (spec 0010) replace the procedural placeholders once loaded.
   const carModels = loadCarModels(cars, envMap, bag, () => disposed);
+  whitlock.setLife({ figure: streetFigure, cars: carModels });
   void carModels.then((scene) => {
     if (!scene || disposed) return;
     mergeStatic(parked, { cell: STREET_CELL, ignoreNames: true, bag });
@@ -370,14 +379,16 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const stone = bag.track(new THREE.MeshStandardMaterial({ color: 0x4a4540, roughness: 0.95 }));
   const steel = bag.track(new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.5, metalness: 0.8 }));
   const { z: rz, deckY, width: rw } = RAILWAY;
-  const railLen = STREET_LEN + 120;
-  place(group, unit, stone, 0, deckY - 0.6, rz, { sx: railLen, sy: 1.2, sz: rw });
+  const railLen = EL_RUN.east - EL_RUN.west;
+  const railMid = (EL_RUN.east + EL_RUN.west) / 2;
+  place(group, unit, stone, railMid, deckY - 0.6, rz, { sx: railLen, sy: 1.2, sz: rw });
   for (const s of [-1, 1]) {
-    place(group, unit, stone, 0, deckY + 0.4, rz + s * (rw / 2 - 0.2), { sx: railLen, sy: 0.8, sz: 0.4 });
-    place(group, unit, steel, 0, deckY + 0.08, rz + s * 0.75, { sx: railLen, sy: 0.16, sz: 0.12 });
+    place(group, unit, stone, railMid, deckY + 0.4, rz + s * (rw / 2 - 0.2), { sx: railLen, sy: 0.8, sz: 0.4 });
+    place(group, unit, steel, railMid, deckY + 0.08, rz + s * 0.75, { sx: railLen, sy: 0.16, sz: 0.12 });
   }
   const deckLampMat = bag.track(new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xffb347, emissiveIntensity: 2.2 }));
-  for (let x = -railLen / 2 + 6; x < railLen / 2; x += 12) {
+  // (From -154 on as before, so the piers keep clear of the avenue and the back row; then out both ways.)
+  for (let x = -154 - 12 * Math.floor((-154 - EL_RUN.west) / 12); x < EL_RUN.east; x += 12) {
     // The avenue passes under the railway (spec 0018): no pier in the road.
     if (Math.abs(x - AVENUE.x) > AVENUE.half + 1) place(group, unit, stone, x, (deckY - 1.2) / 2, rz, { sx: 1.8, sy: deckY - 1.2, sz: rw - 1 });
     place(group, unit, deckLampMat, x + 6, deckY - 1.35, rz + rw / 2 - 0.4, { sx: 0.3, sy: 0.2, sz: 0.3, shadow: false });
@@ -396,7 +407,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   headlight.position.set((TRAIN.cars - 1) * (TRAIN.carLength + TRAIN.gap) + TRAIN.carLength / 2, 2.2, 0);
   headlight.target.position.set(headlight.position.x + 10, 1, 0);
   train.add(headlight, headlight.target);
-  train.position.set(-TRAIN.span, deckY, rz);
+  train.position.set(-170, deckY, rz);
   group.add(train);
 
   // ---------------------------------------------------------------- collision + raycast proxies
@@ -451,6 +462,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   for (const b of outdoorBoxes) {
     const proxy = new THREE.Mesh(unit, proxyMat);
     proxy.visible = false; // raycasts still hit invisible meshes
+    proxy.userData['box'] = b; // a shot looks for what is drawn in it (bullet-shapes.ts)
     if (b.surface) proxy.userData['surface'] = b.surface; // what a bullet knocks off it (effects.ts)
     if (b.unseen) proxy.userData['unseen'] = true; // nothing drawn there: no blood sticks to it (effects.ts)
     proxy.scale.set(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
@@ -605,6 +617,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
         }
       }
     });
+    applyShopInteriors(def.model, model, bag); // the shops he can walk into: the room itself behind the glass
     applyInteriors(model, bag);
     resignModel(def, model, bag);
     if (disposed) {
@@ -724,7 +737,9 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       rain.setDetail(preset.rainFull, preset.splashes);
       streaks.enabled = preset.groundDetail;
       whitlock.setFarCity(preset.farCityFull);
+      whitlock.setLifeSize(...preset.streetLife);
       wet.setDetail(preset.groundDetail);
+      setShopDetail(preset.groundDetail);
       BEAM_UNIFORMS.beamMist.value = preset.groundDetail ? 1 : 0;
       if (pool.size !== preset.lightPool) pool.resize(preset.lightPool);
       pool.enabled = inRoom === null;
@@ -786,7 +801,7 @@ export function createArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       for (const r of roomList) r.update(dt);
       subway.update(dt);
       train.position.x += TRAIN.speed * dt;
-      if (train.position.x > TRAIN.span) train.position.x = -TRAIN.span - TRAIN.cars * TRAIN.carLength;
+      if (train.position.x > EL_RUN.east - TRAIN.cars * (TRAIN.carLength + TRAIN.gap)) train.position.x = EL_RUN.west + TRAIN.carLength;
       flickerTimer -= dt;
       if (flickerTimer <= 0 && !lampFor.get(flicker)?.broken) {
         const off = Math.random() < 0.35;

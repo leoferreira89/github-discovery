@@ -52,8 +52,8 @@ import {
  * over the parapets (tanks, stairheads, aerials); rooms: her floor inside; beyond: the blocks round the map; far: the
  * skyline (out of the fog).
  */
-export type ZoneId = 'shell' | 'streetW' | 'streetE' | 'alleyW' | 'alleyE' | 'roofLow' | 'roofHigh' | 'rooms' | 'beyond' | 'far';
-export const ZONE_IDS: readonly ZoneId[] = ['shell', 'streetW', 'streetE', 'alleyW', 'alleyE', 'roofLow', 'roofHigh', 'rooms', 'beyond', 'far'];
+export type ZoneId = 'shell' | 'streetW' | 'streetE' | 'alleyW' | 'alleyE' | 'roofLow' | 'roofHigh' | 'rooms' | 'beyond' | 'far' | 'endW' | 'endE';
+export const ZONE_IDS: readonly ZoneId[] = ['shell', 'streetW', 'streetE', 'alleyW', 'alleyE', 'roofLow', 'roofHigh', 'rooms', 'beyond', 'far', 'endW', 'endE'];
 
 /** Colours (linear-ish hex, as the dock's). */
 export const P = {
@@ -177,7 +177,7 @@ export class WKit {
   readonly m;
   readonly zones: Record<ZoneId, THREE.Group>;
   /** Window quads waiting for interiors.ts: the facades', and her floor's back windows'. */
-  readonly windows = new THREE.Group();
+  windows = new THREE.Group();
   readonly herWindows = new THREE.Group();
   readonly keep: THREE.Object3D[] = [];
   readonly ground: THREE.Mesh[] = [];

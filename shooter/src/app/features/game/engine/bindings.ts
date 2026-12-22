@@ -19,9 +19,7 @@ export type Action =
   | 'interact'
   | 'takedown'
   | 'throw'
-  | 'medkit'
-  | 'syringe'
-  | 'eat'
+  | 'heal'
   | 'detective'
   | 'caseFile';
 
@@ -43,9 +41,7 @@ export const ACTIONS: readonly { id: Action; label: string }[] = [
   { id: 'interact', label: 'Examine · use · talk' },
   { id: 'takedown', label: 'Takedown' },
   { id: 'throw', label: 'Throw a rock (hold to aim)' },
-  { id: 'syringe', label: 'Syringe (quick, heals a little)' },
-  { id: 'medkit', label: 'Medkit (slow, heals a lot)' },
-  { id: 'eat', label: 'Eat (bread from the diner)' },
+  { id: 'heal', label: 'Heal (syringe or medkit)' },
   { id: 'detective', label: 'Detective mode (hold to look)' },
   { id: 'caseFile', label: 'Case file · close' },
 ];
@@ -66,9 +62,7 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   interact: 'KeyE',
   takedown: 'KeyF',
   throw: 'KeyG',
-  medkit: 'KeyH',
-  syringe: 'KeyX',
-  eat: 'KeyB',
+  heal: 'KeyH',
   detective: 'KeyC',
   caseFile: 'Tab',
 };
@@ -83,7 +77,8 @@ let current: Bindings = load();
 function load(): Bindings {
   try {
     const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORE);
-    const saved = raw ? (JSON.parse(raw) as Partial<Bindings>) : {};
+    const saved = raw ? (JSON.parse(raw) as Partial<Bindings> & { medkit?: string }) : {};
+    saved.heal ??= saved.medkit; // (its name before the one healing key)
     const out = { ...DEFAULT_BINDINGS };
     for (const { id } of ACTIONS) if (typeof saved[id] === 'string') out[id] = saved[id] as string;
     return out;

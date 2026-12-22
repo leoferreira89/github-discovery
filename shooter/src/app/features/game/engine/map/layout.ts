@@ -522,7 +522,7 @@ export function propBox(p: PropDef): Aabb | null {
   const swap = (p.turn ?? 0) % 2 === 1;
   const hx = swap ? fp.hz : fp.hx;
   const hz = swap ? fp.hx : fp.hz;
-  return { minX: p.x - hx, maxX: p.x + hx, minZ: p.z - hz, maxZ: p.z + hz, minY: 0, maxY: fp.h, surface: PROP_SURFACE[p.kind] ?? 'metal' };
+  return { minX: p.x - hx, maxX: p.x + hx, minZ: p.z - hz, maxZ: p.z + hz, minY: 0, maxY: fp.h, surface: PROP_SURFACE[p.kind] ?? 'metal', ...(p.kind === 'car' ? { body: true } : {}) };
 }
 
 export function buildingBox(b: BuildingDef): Aabb {

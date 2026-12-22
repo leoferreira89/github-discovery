@@ -84,13 +84,13 @@
     <div class="level">
       <span class="label">${{ store.money() }}</span>
       @if (store.syringes()) {
-        <span class="label">Syringes {{ store.syringes() }} · {{ keys().syringe }}</span>
+        <span class="label">Syringes {{ store.syringes() }}{{ healKey('syringe') }}</span>
       }
       @if (store.medkits()) {
-        <span class="label">Medkits {{ store.medkits() }} · {{ keys().medkit }}</span>
+        <span class="label">Medkits {{ store.medkits() }}{{ healKey('medkit') }}</span>
       }
       @if (store.bread()) {
-        <span class="label bread"><img src="/ui/loot/loot_bread.png" alt="" />Bread {{ store.bread() }} · {{ keys().eat }}</span>
+        <span class="label bread"><img src="/ui/loot/loot_bread.png" alt="" />Bread {{ store.bread() }}</span>
       }
     </div>
   }

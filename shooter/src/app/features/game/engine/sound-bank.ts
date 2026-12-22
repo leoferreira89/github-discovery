@@ -174,6 +174,8 @@ interface Bed {
   rate: number;
   /** When the target last went to 0. */
   zeroAt: number;
+  /** The context's time at which its loop would have been at 0. */
+  from: number;
 }
 
 export interface EmitterOpts {
@@ -697,7 +699,7 @@ export class SoundBank {
       const gain = ctx.createGain();
       gain.gain.value = 0;
       gain.connect(this.busses[bus]);
-      b = { gain, src: null, target: 0, rate, zeroAt: now };
+      b = { gain, src: null, target: 0, rate, zeroAt: now, from: now };
       this.beds.set(url, b);
       void this.get(url);
     }
@@ -715,7 +717,9 @@ export class SoundBank {
         src.playbackRate.value = b.rate;
         src.connect(b.gain);
         // Start each bed somewhere in its loop, so two of them never line up.
-        src.start(0, Math.random() * buffer.duration);
+        const at = Math.random() * buffer.duration;
+        src.start(0, at);
+        b.from = now - at / b.rate;
         b.src = src;
       }
     } else if (b.src && now - b.zeroAt > BED_STOP_AFTER) {
@@ -726,6 +730,13 @@ export class SoundBank {
       }
       b.src = null;
     }
+  }
+
+  /** How far into its loop a bed is as it is heard now (s), or null while it isn't playing. */
+  bedAt(url: string): number | null {
+    const b = this.beds.get(url);
+    if (!this.ctx || !b?.src?.buffer || this.ctx.state !== 'running') return null;
+    return ((this.ctx.currentTime - (this.ctx.outputLatency || 0) - b.from) * b.rate) % b.src.buffer.duration;
   }
 
   /** A positional loop (spec 0033 §2b), made once per `id`; the same handle after that. */

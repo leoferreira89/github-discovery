@@ -138,7 +138,7 @@ describe('The Whitlock scenery (map 3)', () => {
       const mat = m.material;
       for (const x of Array.isArray(mat) ? mat : [mat]) materials.add(x);
     });
-    expect(materials.size).toBeLessThan(40);
+    expect(materials.size).toBeLessThan(43); // 40 -> 43 (2026-12-22): the two ends' windows, the shadows under who is there
     expect(meshes).toBeLessThan(200);
     // The street's pass (as arena.ts runs it) finds nothing more to merge.
     const stats = mergeStatic(map.group, { keep: new Set(map.keep), cell: 60, shadowMinRadius: 1.5 });
@@ -160,7 +160,8 @@ describe('The Whitlock scenery (map 3)', () => {
       const cam = cameraAt(v.at, v.yaw, v.back);
       map.update(0, cam);
       boxed.update(0, cam);
-      expect(drawn(map, cam).tris, v.name).toBeLessThan(160_000); // 150k -> 160k (2026-12-21): the city stays up from the landings too, ~6k, no draws
+      // (160k -> 165k down on the avenue alone, 2026-12-22: its ends' fronts and posts are built in full, seen from there.)
+      expect(drawn(map, cam).tris, v.name).toBeLessThan(v.name.startsWith('avenue') ? 165_000 : 160_000); // 150k -> 160k (2026-12-21): the city stays up from the landings too, ~6k, no draws
       expect(drawn(boxed, cam, false).calls, v.name).toBeLessThanOrEqual(110);
     }
   });

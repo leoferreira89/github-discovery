@@ -63,6 +63,19 @@ const AIM_BEND = { spine: 0.3, arms: 2.5 };
  * head he lies straight (arch), and his arms do it all. */
 const AIM_BACK = { curl: 0.6, arch: 0.04 };
 const AIM_BLEND = 0.12;
+/**
+ * A long gun on the move (the user, 2026-12-22: "the player doesn't have an animation for the thompson when fire
+ * walking"). The forward walk carries it low across him; every other gait already has it at his shoulder. Aiming or
+ * shooting, his back, arms and head come from the standing aim over the walk's legs (UPPER, by a weight that all but
+ * replaces the walk's own), and his spine turns so the gun points dead ahead whatever his hips are doing.
+ */
+const UPPER = /(Spine\d?|Neck|Head|Shoulder|Arm|Hand)[^.]*\.quaternion$/;
+const GUN_UP = 'up:idle';
+const UP_WEIGHT = 30;
+/** Seconds to bring it up and to let it down, and how long it stays up after the last shot. */
+const UP_BLEND = 0.12;
+const DOWN_BLEND = 0.3;
+const UP_HOLD = 0.6;
 /** Of those, the arm holds: blended in and out by weight. */
 const HOLDS = ['pistol', 'unarmed'];
 /** His hands against the model's (the user: "a bit too big, they could decrease 20%"). */
@@ -189,6 +202,13 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       a.setEffectiveWeight(0);
       actions.set(arms.name, a);
     }
+    if (clip.name === 'idle') {
+      const up = new THREE.AnimationClip(GUN_UP, clip.duration, clip.tracks.filter((t) => UPPER.test(t.name)));
+      const a = mixer.clipAction(up);
+      a.setLoop(THREE.LoopRepeat, Infinity);
+      a.setEffectiveWeight(0);
+      actions.set(GUN_UP, a);
+    }
   }
   const spine = ['Spine', 'Spine1', 'Spine2'].map((n) => model.getObjectByName(`mixamorig${n}`)).filter((o): o is THREE.Object3D => !!o);
   const chest = spine[spine.length - 1] as THREE.Object3D | undefined;
@@ -227,6 +247,11 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
   let openHands = 0;
   const STRAIGHT = new THREE.Quaternion();
   let aimWeight = 0;
+  /** The long gun up at his shoulder over the walk: how far (0..1), and seconds it still stays there. */
+  let upWeight = 0;
+  let upHold = 0;
+  const vGun = new THREE.Vector3();
+  const vAhead = new THREE.Vector3();
   let armsOn: THREE.AnimationAction | undefined;
   const qChest = new THREE.Quaternion();
   const qTurn = new THREE.Quaternion();
@@ -436,6 +461,19 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       arms?.reset().setEffectiveWeight(1).fadeIn(AIM_BLEND).play();
       armsOn = arms;
     }
+    // The long gun up while he shoots or aims on the walk.
+    upHold = m.gunUp ? UP_HOLD : Math.max(0, upHold - dt);
+    const gunUp = actions.get(GUN_UP);
+    const wantUp = upHold > 0 && grip === 'long' && clipName === 'walk';
+    upWeight = wantUp ? Math.min(1, upWeight + dt / UP_BLEND) : Math.max(0, upWeight - dt / (clipName === 'walk' ? DOWN_BLEND : FADE));
+    if (gunUp) {
+      if (upWeight > 0 && !gunUp.isRunning()) gunUp.play();
+      if (upWeight > 0) {
+        // Its share against the walk's 1: even steps of the blend, not of the weight.
+        const s = upWeight * upWeight * (3 - 2 * upWeight);
+        gunUp.setEffectiveWeight(Math.min(UP_WEIGHT, s / Math.max(1e-3, 1 - s)));
+      } else if (gunUp.isRunning()) gunUp.stop();
+    }
     // On a ladder both hands are on the rungs, and a takedown (spec 0040) needs them both: no arm holds, gun away.
     const climbing = m.state === 'climb' || m.state.startsWith('takedown');
     for (const { o } of mounts) o.visible = !climbing;
@@ -464,6 +502,14 @@ export function attachThomasModel(h: Humanoid, gltf: GLTF): void {
       else k.clean.copy(k.bone.quaternion);
     }
     if (aimWeight > 0 && m.aim) aimChest(m.aim, aimWeight);
+    if (upWeight > 0 && gunMount && spine.length) {
+      model.updateWorldMatrix(true, true);
+      vGun.set(0, 0, -1).applyQuaternion(gunMount.getWorldQuaternion(qChest));
+      vAhead.set(0, 0, -1).applyQuaternion(model.getWorldQuaternion(qAhead));
+      qTurn.setFromUnitVectors(vGun, vAhead);
+      qPart.slerpQuaternions(qNone, qTurn, upWeight / spine.length);
+      for (const bone of spine) turn(bone, qPart);
+    }
     // Over a body he drags: bent to its collar, both hands on it (as the aim, his arms back to the clip's own first).
     for (const k of armBones) {
       if (k.bone.quaternion.equals(k.wrote)) k.bone.quaternion.copy(k.clean);

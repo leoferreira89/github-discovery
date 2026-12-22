@@ -418,6 +418,7 @@ export class RoomKit {
     for (const b of [...this.boxes, floor]) {
       const p = new THREE.Mesh(this.unit, proxyMat);
       p.visible = false;
+      p.userData['box'] = b; // a shot looks for what is drawn in it (bullet-shapes.ts)
       p.scale.set(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
       p.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2);
       p.updateMatrixWorld();

@@ -32,6 +32,8 @@ export interface GraphicsPreset {
   groundDetail: boolean;
   /** Every row of the far city round the Whitlock's roofs (else the near and middle ones thinned: spec 0056 A6). */
   farCityFull: boolean;
+  /** At Linden Avenue's ends, how many people and cars at once are the full models (whitlock-street-life.ts). */
+  streetLife: readonly [people: number, cars: number];
   /** The faces' pores and the eyes' glints (else off; the skin's wrap, the cloth's sheen and the rain stay: spec 0056 C1–C4). */
   characterDetail: boolean;
   /** The camera's blurs: in talks and the opening flights, and in the action beats (spec 0056 X4, X5). */
@@ -42,8 +44,8 @@ export interface GraphicsPreset {
 
 export const GRAPHICS_PRESETS: Readonly<Record<GraphicsQuality, GraphicsPreset>> = {
   // The pool 8 → 6 and 4 → 3 (spec 0056 L6): the far lamps light their walls with cards instead.
-  high: { renderScale: 1, moonShadow: true, lightPool: 6, skyDrift: true, rainFull: true, splashes: 420, smokePuffs: 60, smokeScale: 1, flashFull: true, debris: 1, groundDetail: true, farCityFull: true, characterDetail: true, cameraBlur: true, antialias: 'smaa' },
-  low: { renderScale: 0.75, moonShadow: false, lightPool: 3, skyDrift: false, rainFull: false, splashes: 160, smokePuffs: 28, smokeScale: 0.8, flashFull: false, debris: 0.5, groundDetail: false, farCityFull: false, characterDetail: false, cameraBlur: false, antialias: 'fxaa' },
+  high: { renderScale: 1, moonShadow: true, lightPool: 6, skyDrift: true, rainFull: true, splashes: 420, smokePuffs: 60, smokeScale: 1, flashFull: true, debris: 1, groundDetail: true, farCityFull: true, streetLife: [10, 7], characterDetail: true, cameraBlur: true, antialias: 'smaa' },
+  low: { renderScale: 0.75, moonShadow: false, lightPool: 3, skyDrift: false, rainFull: false, splashes: 160, smokePuffs: 28, smokeScale: 0.8, flashFull: false, debris: 0.5, groundDetail: false, farCityFull: false, streetLife: [5, 4], characterDetail: false, cameraBlur: false, antialias: 'fxaa' },
 };
 
 /** The device pixel ratio is capped here: the grain and the bloom hide the rest (spec 0035 #4). */

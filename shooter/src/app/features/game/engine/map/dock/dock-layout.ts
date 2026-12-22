@@ -242,6 +242,7 @@ export function dockBoxes(): Aabb[] {
     ...(b.kind === 'edge' ? { unseen: true } : {}),
     surface: DOCK_SURFACE[b.kind] ?? 'metal',
     ...(SKY_KINDS.has(b.kind) ? { sky: true } : {}),
+    ...(b.kind === 'car' || b.kind === 'truck' ? { body: true } : {}),
   }));
 }
 /** What the solids are made of, where it isn't iron. */

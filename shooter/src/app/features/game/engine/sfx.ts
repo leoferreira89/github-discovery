@@ -94,6 +94,8 @@ export const BEDS = {
   bar: 'audio/amb/bar_murmur.ogg',
   /** Two men talking low: follows whoever is talking in the bar, louder as Thomas comes near. */
   barTalk: 'audio/amb/bar_talk.ogg',
+  /** The Riverside's pianist (2026-12-22, gen_jukebox.py hotel_piano + mix_hotel_piano.py): very soft. */
+  piano: 'audio/music/hotel_piano.ogg',
   yard: 'audio/amb/amb_warehouse.ogg',
   harbor: 'audio/amb/amb_harbor.ogg',
   /** Outdoors (spec 0033): close rain on the pavement over `rain`, and a far city hum under `city`. */
@@ -137,6 +139,7 @@ export const STREET_LEVEL = {
   city: 0.12,
   jazz: { volume: 0.38, range: 24 },
   bar: { volume: 0.3, range: 16 }, // the bar's room tone at its door (bar_murmur.ogg is -24 LUFS)
+  piano: { volume: 0.3, range: 13 }, // the lobby's piano through the revolving door
   neon: { volume: 0.12, range: 6 },
   sizzle: { volume: 0.3, range: 10 },
   subway: { volume: 0.3, range: 18 },

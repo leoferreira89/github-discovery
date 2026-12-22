@@ -347,6 +347,7 @@ export function whitlockBoxes(): Aabb[] {
     minY: b.y0,
     maxY: b.y1,
     ...(b.kind === 'edge' ? { unseen: true, sky: true } : {}),
+    ...(b.kind === 'car' || b.kind === 'policeCar' ? { body: true } : {}),
     ...(SURFACE[b.kind] ? { surface: b.tag === 'icebox' ? 'metal' : b.tag === 'brick' ? 'brick' : SURFACE[b.kind] } : {}),
     ...(b.kind === 'fence' && (b.tag === 'boards' || b.tag === 'brick') ? { sky: true } : {}),
   }));

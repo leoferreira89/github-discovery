@@ -983,7 +983,9 @@ export class Chapter1 implements Chapter {
       this.streetHint -= dt;
       if (this.streetHint <= 0) this.thought('streetHint');
     }
-    if (!this.yardHinted && p.x > YARD_X - 6) {
+    // (On the street only: the rooms stand far off to the north, some of them, Morelli's among them, at the yard's x.)
+    const outside = p.z > -100;
+    if (!this.yardHinted && outside && p.x > YARD_X - 6) {
       this.yardHinted = true;
       this.thought('yardHint');
     }
@@ -1000,7 +1002,7 @@ export class Chapter1 implements Chapter {
       this.seen.add('in305');
       this.thought('room305');
     }
-    if (p.x > YARD_X + 1 && this.objective !== OBJECTIVES.yard && !this.found.has('manifest')) this.setObjective(OBJECTIVES.yard);
+    if (outside && p.x > YARD_X + 1 && this.objective !== OBJECTIVES.yard && !this.found.has('manifest')) this.setObjective(OBJECTIVES.yard);
 
     // The river gate stays shut to him until the yard has given up what it hides and the car has come and gone, and
     // (spec 0031) until he has been where Hart went first: 305's notebook, or inside 309.

@@ -22,9 +22,7 @@ export class InputController {
   /** F: takedown from behind (spec 0011). */
   private takedownQueued = false;
   private slowQueued = false;
-  private medkitQueued = false;
-  private syringeQueued = false;
-  private eatQueued = false;
+  private healQueued = false;
   private dryHeld = false;
   private caseFileQueued = false;
   /** Keys 1–4: index into WEAPON_ORDER. */
@@ -156,24 +154,10 @@ export class InputController {
     return i;
   }
 
-  /** X: a syringe (spec 0046). */
-  consumeSyringe(): boolean {
-    const v = this.syringeQueued;
-    this.syringeQueued = false;
-    return v;
-  }
-
-  /** B: something from the Linden Diner (2026-12-21). */
-  consumeEat(): boolean {
-    const v = this.eatQueued;
-    this.eatQueued = false;
-    return v;
-  }
-
-  /** H: a medkit (spec 0016). */
-  consumeMedkit(): boolean {
-    const v = this.medkitQueued;
-    this.medkitQueued = false;
+  /** H: a syringe or a medkit, whichever suits (spec 0046). */
+  consumeHeal(): boolean {
+    const v = this.healQueued;
+    this.healQueued = false;
     return v;
   }
 
@@ -258,9 +242,7 @@ export class InputController {
       else if (a === 'interact') this.interactQueued = true;
       else if (a === 'takedown') this.takedownQueued = true;
       else if (a === 'slowmo') this.slowQueued = true;
-      else if (a === 'medkit') this.medkitQueued = true;
-      else if (a === 'syringe') this.syringeQueued = true;
-      else if (a === 'eat') this.eatQueued = true;
+      else if (a === 'heal') this.healQueued = true;
       else if (a === 'caseFile') this.caseFileQueued = true;
     }
   }

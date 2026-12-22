@@ -516,7 +516,10 @@ function sillsFor(top: number): number[] {
 function ends(w: WKit): void {
   const shell = w.zones.beyond;
   const block = (x0: number, x1: number, z0: number, z1: number, h: number, colour: number): void => {
-    w.tbox(shell, w.m.farFront, colour, x1 - x0, h, z1 - z0, 8, (x0 + x1) / 2, h / 2, (z0 + z1) / 2, { shadow: false });
+    // Its ground floor stands back from the street: the recesses of the fronts seen from the avenue (whitlock-ends.ts) go in.
+    const back = x0 < X(0) ? -1 : 1;
+    w.tbox(shell, w.m.farFront, colour, x1 - x0, h - 3.4, z1 - z0, 8, (x0 + x1) / 2, (h + 3.4) / 2, (z0 + z1) / 2, { shadow: false });
+    w.tbox(shell, w.m.farFront, colour, x1 - x0 - 1.75, 3.4, z1 - z0, 8, (x0 + x1 + back * 1.75) / 2, 1.7, (z0 + z1) / 2, { shadow: false });
     w.tbox(shell, w.m.roof, 0x4a4846, x1 - x0, 0.05, z1 - z0, 4, (x0 + x1) / 2, h + 0.03, (z0 + z1) / 2);
     w.tbox(shell, w.m.stone, 0x8a8478, x1 - x0 + 0.3, 0.3, z1 - z0 + 0.3, 2, (x0 + x1) / 2, h - 0.2, (z0 + z1) / 2);
   };
@@ -718,8 +721,14 @@ function sawhorse(w: WKit, s: WhitlockSolid, into?: THREE.Object3D): void {
   w.box(zone, 0xd8d0b8, x, 0.94, (z0 + z1) / 2, 0.05, 0.2, s.z1 - s.z0);
   // Striped and signed on the face he sees (the far end's barrier faces back west along the avenue).
   const f = s.x0 > 80 ? -1 : 1;
+  // (Painted slanting on the rail and within it: they were turned boxes whose corners stood off it.)
   const n = Math.max(4, Math.round((s.z1 - s.z0 - 0.4) / 0.36));
-  for (let i = 0; i < n; i++) w.box(zone, 0x141414, x + f * 0.027, 0.94, s.z0 + 0.2 + i * 0.36, 0.004, 0.2, 0.17, { rx: 0.5 });
+  let slant: THREE.BufferGeometry | null = null;
+  for (let i = 0; i < n; i++) {
+    const q = w.quad(zone, w.m.paint, 0x141414, 0.16, 0.2, x + f * 0.0275, 0.94, s.z0 + 0.2 + ((s.z1 - s.z0 - 0.4) * i) / (n - 1), (f * Math.PI) / 2);
+    slant ??= w.bag.track(q.geometry.clone().applyMatrix4(new THREE.Matrix4().makeShear(0, 0, 0.75, 0, 0, 0)));
+    q.geometry = slant;
+  }
   w.sign(zone, 'noParking', 0.56, 0.14, x + f * 0.028, 0.72, (z0 + z1) / 2, (f * Math.PI) / 2, 0);
 }
 

@@ -596,3 +596,24 @@ L5, X4 and X5.
 
 Not measured on the 610M (Low has no blurs, but has the probes). Shots, off | on: `p3p-*`, `p3b-*`. The stiff-armed thug in the
 Whitlock ones is a stand-in put there for the picture, which no level script was moving; the takedown one has no victim.
+
+## As built (2026-12-22): shop interiors
+
+Morelli & Sons, Pierce & Hart, the Last Call and the Riverside: behind the street glass stands the room he walks into
+(`map/shop-interiors.ts`). Other shops and the windows upstairs keep their photos, and so do these four without the atlas.
+
+- Each room is taken once, offline, in two parts. Its **shell**: walls, floor and ceiling, each square on. Its **relief**:
+  what stands free in it (counters, columns, people), with the distance in the alpha, from 3 or 4 places along the pavement (14 in all).
+  The shader walks the eye's ray past the relief nearest the camera, then to the shell.
+- The rooms are narrower than some fronts, and doors are off the middle, so each window has a `shift` along the room. Nothing is stretched.
+- One atlas, 2048 x 3840, 1.8 MB to load (about 10 MB on the card). One material; windows still merge by street cell. No lights, no
+  render to texture in play. 44 steps on High, 22 on Low.
+- Cost, timed with the shop glass drawn and hidden (High, 1600 x 900, RTX 5070 Ti): 0 to 0.9 ms a frame. Not measured on the 610M.
+
+**To take the pictures again** (after any change to one of the four rooms, or to the views): in `shooter`, with the dev server up, run
+`node tools/textures/bake-shops.mjs`, then open `http://localhost:4200/?shopbake`. In a minute or two the tool says the size and ends. Reload.
+All four are taken each time. If the layout changes and the pictures are not retaken, the old photos come back.
+
+Limits: the rooms are still (the people in them don't move, and a room shows as it was when taken). Very near things seen at a slant have
+slightly rough edges; halfway between two places the picture changes over in a narrow band of grain. Shots: `p4i-<store>-{front,left,right}-{before,after}`,
+`p4i-<store>-room` (the real room), `p4i-hotel-other-after` (the pianist).

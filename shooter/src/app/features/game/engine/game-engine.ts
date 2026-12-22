@@ -5,6 +5,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { createArena, Arena } from './arena';
 import { Aabb, resolveAgainstWorld, type Surface } from './collision';
 import { CONFIG } from './config';
+import { BulletShapes, marksAsMoving } from './bullet-shapes';
 import { Effects, wallToBleedOn } from './effects';
 import { Enemy, hasLineOfSight, segmentBlocked } from './enemy';
 import { ChapterResults, ClueView, GameMode, GameSink, GameStart, GameStatus, Pockets, RoomView } from './game-events';
@@ -22,7 +23,7 @@ import { DELANCEY_WEST, RoomId, ROOM_DOORS, ROOM_SOUND, Spot } from './map/rooms
 import { LADDER_CLIMB } from './map/fire-ladder';
 import { BAR_PEOPLE, BAR_SPOTS, RoomPerson } from './map/rooms/bar';
 import { GUNSMITH_PEOPLE } from './map/rooms/gunsmith';
-import { HOTEL_PEOPLE } from './map/rooms/hotel';
+import { HOTEL_PEOPLE, HOTEL_PIANO, HOTEL_ORIGIN } from './map/rooms/hotel';
 import { HOTEL_FLOOR_PEOPLE } from './map/rooms/hotel-floor';
 import { RoomPeople } from './map/rooms/room-people';
 import type { ShootableLight } from './map/lights';
@@ -120,7 +121,7 @@ import { GunModels } from './gun-models';
 import { Arsenal, WEAPON_ORDER, WEAPONS, WeaponId, WeaponSpec } from './weapon';
 import { ROCK, RockThrow } from './rock-throw';
 import { bindings, codeLabel } from './bindings';
-import { HealKind, HEALS, Inventory, lootIcon, LootItem, lootLabel, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
+import { HealKind, HEALS, healWith, Inventory, lootIcon, LootItem, lootLabel, LootTable, LootView, START_RESERVE, STORY_GUNS, STORY_RESERVE } from './loot';
 import type { TalkView } from './dialogue';
 
 interface Projectile {
@@ -179,9 +180,10 @@ export class GameEngine {
   private readonly thugs = new ThugLibrary();
   private readonly effects: Effects;
   private readonly input: InputController;
-  private readonly raycaster = new THREE.Raycaster();
-  /** Finds the wall behind a man who is shot, for the blood (spec 0014). */
-  private readonly bloodRay = new THREE.Raycaster(undefined, undefined, 0, 2.6);
+  /** What a shot meets: the shapes drawn in the boxes, not the boxes. */
+  private shots!: BulletShapes;
+  /** The cars' bodies read so far, for a physics world that comes later. */
+  private readonly carBodies = new Map<Aabb, readonly Float32Array[]>();
   private readonly resizeObserver: ResizeObserver;
   private readonly projectileGeo = new THREE.SphereGeometry(CONFIG.enemies.projectile.radius, 10, 8);
   private readonly projectileMat = new THREE.MeshBasicMaterial({ color: 0xff5cf2 });
@@ -341,6 +343,14 @@ export class GameEngine {
       if (!this.indoors) this.sounds.playAt(pick(DOG_BARK[dog] ?? []), x, z, DOG_BARK_LEVEL[dog] ?? 0.6, 40, 0.08);
     };
     this.traffic = new Traffic(this.scene, this.arena.carModels);
+    this.shots = new BulletShapes(
+      this.scene,
+      () => (this.indoors ? [] : this.traffic.bodies),
+      (box, solids) => {
+        this.carBodies.set(box, solids);
+        this.physics?.setBody(box, solids);
+      },
+    );
     this.pedestrians = new Pedestrians(this.scene);
     // The street's sound (spec 0033): the cars' horns and brakes, the walkers' steps.
     this.street = new StreetSoundscape(this.sounds, {
@@ -384,13 +394,17 @@ export class GameEngine {
         const people = new RoomPeople(this.scene, this.pedestrians, cast, (cue, x, z) => {
           if (this.room === id) this.sounds.playAt(pick(BAR_SFX[cue]), x, z, BAR_SFX_LEVEL[cue], 14, 0.06);
         });
+        if (id === 'hotel') people.heard = () => this.sounds.bedAt(BEDS.piano);
         people.show(this.room === id);
         this.roomPeople.set(id, people);
       }
     });
     loads.track(crowds);
     loads.track(this.gunModels.load());
-    for (const { root } of this.arena.looseProps) root.traverse((o) => o instanceof THREE.Mesh && this.looseMeshes.push(o));
+    for (const { root } of this.arena.looseProps) {
+      marksAsMoving(root);
+      root.traverse((o) => o instanceof THREE.Mesh && this.looseMeshes.push(o));
+    }
     for (const { kind, root } of this.arena.looseProps) this.propKinds.set(root, kind);
     loads.track(this.loadPhysics());
     this.effects = new Effects(this.scene);
@@ -478,6 +492,7 @@ export class GameEngine {
       this.player.setCharacter(physics.addCharacter(P.bodyRadius, P.height, pp.x, Math.max(pp.y, streetFloorY(pp.x, pp.z)), pp.z));
       for (const e of this.enemies) if (e.alive) e.character = physics.addCharacter(e.stats.radius, e.stats.height, e.position.x, streetFloorY(e.position.x, e.position.z), e.position.z);
       this.physics = physics;
+      for (const [box, solids] of this.carBodies) physics.setBody(box, solids);
       this.contact.buildSolids(this.arena.boxes, (x, y, z, reach) => physics.floorBelow(x, y, z, reach));
     } catch (err) {
       console.warn('Physics failed to load; using simple box collision.', err);
@@ -844,10 +859,10 @@ export class GameEngine {
   }
 
   /**
-   * X: a syringe; H: a medkit (spec 0046). It takes time (HEALS), with his hands full: no shooting, running or diving
+   * H: a syringe or a medkit (healWith); from the case file's pockets, whichever he picks, bread too (spec 0046). It takes time (HEALS), with his hands full: no shooting, running or diving
    * until it's done, and the health comes at the end. Being hit doesn't stop him; dying does.
    */
-  private startHeal(kind: HealKind): void {
+  startHeal(kind: HealKind): void {
     if (this.tending || !this.player.alive || this.player.climbing || this.player.rising) return;
     const h = HEALS[kind];
     if (!this.inventory.take(kind, this.player.health, this.player.maxHealth)) {
@@ -1062,8 +1077,7 @@ export class GameEngine {
 
   /** Blood where a bullet goes into a man: the spray, and a splatter on a wall just behind him (spec 0014). */
   private bleed(at: THREE.Vector3, dir: THREE.Vector3, amount: number): void {
-    this.bloodRay.set(at, dir);
-    const first = this.bloodRay.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
+    const first = this.shots.cast(at, dir, 0, 2.6, this.arena.activeColliders);
     // Only on something there to see (2026-12-20, "blood stains are sticking to invisible walls"): not a map's
     // invisible wall, nor the box round a lamp's glass. Then the drops alone fall to the floor.
     const hit = first && wallToBleedOn(first.object) ? first : undefined;
@@ -1414,6 +1428,7 @@ export class GameEngine {
     RAIN_CLOCK.scale = world;
     this.arena.update(dt, this.player.position, this.camera, characterView.viewFrustum);
     this.effects.update(dt * world, this.camera.position);
+    this.shots.update(this.player.position, this.arena.activeColliders);
     this.updateAmbience(dt);
     this.updateDetective(dt);
     const slowLook = this.slowMo.active && this.currentStatus === 'playing' ? 1 : 0;
@@ -1536,6 +1551,9 @@ export class GameEngine {
     // The conversation nearest Thomas, close enough to hear voices, not words.
     const near = (this.roomPeople.get('bar')?.speakers() ?? []).reduce((d, t) => Math.min(d, Math.hypot(t.x - p.x, t.z - p.z)), Infinity);
     s.bed(BEDS.barTalk, this.room === 'bar' ? 0.35 * (1 - ramp(near, 1, 7)) * on * murmur : 0, 1, 'sfx');
+    // The Riverside's pianist: soft all over the lobby, softer still from its far end.
+    const piano = this.room === 'hotel' ? Math.hypot(p.x - HOTEL_ORIGIN.x - HOTEL_PIANO.x, p.z - HOTEL_ORIGIN.z - HOTEL_PIANO.z) : Infinity;
+    s.bed(BEDS.piano, this.room === 'hotel' ? (0.42 - 0.24 * ramp(piano, 2, 13)) * on : 0, 1, 'music');
     if (this.songOn) {
       // In the bar: full, louder by the machine. On the street by the door: through the wall, low and muffled.
       if (this.room === 'bar') {
@@ -1694,9 +1712,11 @@ export class GameEngine {
 
     const interact = this.input.consumeInteract();
     const takedown = this.input.consumeTakedown();
-    if (this.input.consumeSyringe()) this.startHeal('syringe');
-    if (this.input.consumeMedkit()) this.startHeal('medkit');
-    if (this.input.consumeEat()) this.startHeal('bread');
+    if (this.input.consumeHeal()) {
+      const kind = healWith(this.inventory, this.player.health, this.player.maxHealth);
+      if (kind) this.startHeal(kind);
+      else this.sink.event({ type: 'note', text: 'NOTHING TO HEAL WITH' });
+    }
     this.updateHeal(dt);
     if (this.input.consumeCaseFile()) {
       // Tab: the case file, over the paused street.
@@ -2271,7 +2291,8 @@ export class GameEngine {
     tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
     tmpUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
 
-    const targets: THREE.Object3D[] = [...this.arena.activeColliders, ...this.looseMeshes];
+    const solid = this.arena.activeColliders;
+    const targets: THREE.Object3D[] = [...this.looseMeshes];
     for (const e of this.enemies) if (e.alive) targets.push(...e.model.hitMeshes);
     const muzzle = this.player.muzzle.getWorldPosition(tmpB);
     const camPos = this.camera.position;
@@ -2298,20 +2319,14 @@ export class GameEngine {
         .normalize();
 
       // 1) Screen-centre ray → aim point. Ignore anything between camera and the player.
-      this.raycaster.set(camPos, dir);
-      this.raycaster.near = camPos.distanceTo(this.player.position) * 0.9;
-      this.raycaster.far = spec.range;
-      const aimHit = this.raycaster.intersectObjects(targets, false)[0];
+      const aimHit = this.shots.cast(camPos, dir, camPos.distanceTo(this.player.position) * 0.9, spec.range, solid, targets);
       const aimPoint = aimHit ? aimHit.point.clone() : camPos.clone().addScaledVector(dir, spec.range);
 
       // 2) Muzzle → aim point; first thing on that path takes the hit.
       const shotDir = tmpC.subVectors(aimPoint, muzzle);
       const shotLen = shotDir.length();
       shotDir.normalize();
-      this.raycaster.set(muzzle, shotDir);
-      this.raycaster.near = 0;
-      this.raycaster.far = shotLen + 0.05;
-      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      const hit = this.shots.cast(muzzle, shotDir, 0, shotLen + 0.05, solid, targets);
       const end = hit ? hit.point : aimPoint;
       this.effects.tracer(muzzle, end);
 
@@ -2345,9 +2360,9 @@ export class GameEngine {
         const seen = wallToBleedOn(hit.object);
         const surface = this.surfaceOf(hit, prop);
         if (seen) this.effects.impact(end, faceOf(hit, shotDir), surface, spec.pellets > 1 ? 0.4 : 1);
-        // A hole that stays, only in what is drawn there (the street, a floor): not in a hit box round a wall or a car,
-        // where it could hang in the air (spec 0056 M6).
-        if (seen && !prop && hit.object.visible && hit.face) this.effects.bulletHole(end, tmpHole.copy(hit.face.normal).transformDirection(hit.object.matrixWorld));
+        // A hole that stays, only in what is drawn there (the street, a floor, a parked car): not in a hit box round a
+        // wall, where it could hang in the air (spec 0056 M6), nor in what may drive off.
+        if (seen && !prop && hit.face && (hit.exact || (hit.object.visible && !hit.object.userData['surface']))) this.effects.bulletHole(end, tmpHole.copy(hit.face.normal).transformDirection(hit.object.matrixWorld));
         // What the bullet hit: wood, metal, or brick and asphalt. One sound per shot, not per pellet.
         if (i === 0 && seen) {
           const set = surface === 'wood' ? SFX.hitWood : surface === 'metal' ? SFX.hitMetal : SFX.impact;
@@ -2650,10 +2665,7 @@ export class GameEngine {
       return;
     }
     const dir = tmpC.subVectors(to, from).normalize();
-    this.raycaster.set(from, dir);
-    this.raycaster.near = 0;
-    this.raycaster.far = MISS_RANGE;
-    const wall = this.raycaster.intersectObjects(this.arena.activeColliders as THREE.Object3D[], false)[0];
+    const wall = this.shots.cast(from, dir, 0, MISS_RANGE, this.arena.activeColliders);
     const end = wall ? wall.point : tmpA.copy(from).addScaledVector(dir, MISS_RANGE);
     this.effects.tracer(from, end, 0xffe2a0);
     if (wall && wallToBleedOn(wall.object)) {

@@ -32,6 +32,7 @@ const TIPS: readonly ((key: (a: Action) => string) => string)[] = [
   (k) => `Behind a man who hasn’t seen you, ${k('takedown')} puts him down quietly.`,
   (k) => `Hold ${k('throw')} to aim a rock, let go to throw it: somebody comes to see what it was.`,
   (k) => `Hold ${k('aim')} to aim: the shots go where you look.`,
+  (k) => `${k('heal')} heals with what suits the wound. Pick for yourself, or eat, from the case file’s pockets.`,
   () => 'Innocent people can’t be shot: the bullets go straight through them.',
 ];
 

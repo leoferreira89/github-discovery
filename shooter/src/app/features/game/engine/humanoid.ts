@@ -54,6 +54,8 @@ export interface Motion {
   clipTime?: number;
   /** Where he aims (a unit vector, world): in a dive his chest, arms and gun turn to it whatever his body is doing. */
   aim?: THREE.Vector3;
+  /** Aiming or shooting: a gun he carries low on the move comes up to his shoulder. */
+  gunUp?: boolean;
   /** Playback rate of a clip played once (a quicker takedown); 1 if unset. */
   rate?: number;
   /** Radians he looks round from the hips up (positive: to his left), his feet staying put (look-twist.ts). */

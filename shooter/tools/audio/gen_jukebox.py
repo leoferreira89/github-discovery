@@ -30,7 +30,15 @@ SONGS = {
     "last_train": (f"A lonely tremolo electric guitar melody over a chugging train-rhythm drum beat and upright bass, melancholy. {OLD}", 100, "E minor", 75),
     "neon_and_rain": (f"A slow romantic dance in 12/8 triplets, organ melody over gentle piano, upright bass, soft drums. {OLD}", 60, "F major", 80),
     "before_the_tone": (f"A quick jazz piano trio number, swinging piano melody out front, fast walking upright bass, ride cymbal. {OLD}", 152, "B-flat major", 70),
+    # Not the jukebox's: the pianist in the Riverside's lobby (2026-12-22), in as hotel_piano.ogg.
+    "hotel_piano": ("Solo grand piano, very soft and slow late-night hotel lobby playing, tender 1940s ballad, sparse left-hand "
+                    "chords, gentle melody, pianissimo, felt-soft touch, warm room, no other instruments, no drums, no bass, "
+                    "instrumental, no vocals", 58, "E-flat major", 110),
 }
+
+
+def out_name(song):
+    return "hotel_piano.ogg" if song == "hotel_piano" else f"juke_{song}.ogg"
 
 
 def use(song, n):
@@ -39,7 +47,7 @@ def use(song, n):
         print(f"{song}: no take {n}", flush=True)
         return
     os.makedirs(OUT, exist_ok=True)
-    shutil.copyfile(src, os.path.join(OUT, f"juke_{song}.ogg"))
+    shutil.copyfile(src, os.path.join(OUT, out_name(song)))
     print(f"{song}: take {n} in", flush=True)
 
 
@@ -59,7 +67,7 @@ def main():
         for name in SONGS:
             if not os.path.exists(os.path.join(TAKES, f"{name}_1.ogg")):
                 subprocess.run([sys.executable, __file__, "--only", name, "--n", str(a.n)], check=False)
-            if not os.path.exists(os.path.join(OUT, f"juke_{name}.ogg")):
+            if not os.path.exists(os.path.join(OUT, out_name(name))):
                 use(name, 1)
         return
     # Offline: ACE-Step would otherwise look for its deleted turbo model and download the whole package again.

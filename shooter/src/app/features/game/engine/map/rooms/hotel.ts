@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { ResourceBag } from '../kit';
 import type { ShootableLight } from '../lights';
 import type { RoomPerson } from './bar';
+import { hyProps } from './hy-props';
+import { BENCH } from './pianist';
 import { grime, letters, paint, Room, RoomKit } from './room-kit';
 import { OUTLOOKS } from './outlook';
 import { buildStreetView } from './street-view';
@@ -12,7 +14,7 @@ import { buildStreetView } from './street-view';
  *
  *              street (north): window ·· revolving doors ·· window
  *   ┌───────────────────────────────────────────────────────────┐
- *   │ radiator        palm      ║  runner  ║  luggage    PRIVATE │
+ *   │ radiator        palm piano║  runner  ║  luggage    PRIVATE │
  *   │ sofa  low table  armchairs (col)   ║     (col)  cart        │
  *   │                                    ║        ┌── front desk ─┤ key rack
  *   │ stairs        tea table            ║        │ clerk  ·      │ clock
@@ -47,6 +49,8 @@ const COLUMNS = [
   [3.0, 2.8],
 ] as const;
 const ELEVATOR_X = -1.5;
+/** The baby grand (2026-12-22), just inside the doors: its tail to the street, the man at it facing whoever comes in. */
+export const HOTEL_PIANO = { x: -2.35, z: N + 1.1 } as const;
 const TEA = { x: -4.4, z: 1.2 };
 /** The writing desk and the telephone booth, against the back (south) wall between the stairs and the elevator. */
 const WRITING = { x: -3.9, z: S - 0.35 };
@@ -78,6 +82,8 @@ export const HOTEL_SPOTS = {
 
 /** Who's in the lobby tonight (the street's figures and the hotel's own, spec 0026). */
 export const HOTEL_PEOPLE: readonly RoomPerson[] = [
+  // The pianist, playing low for nobody in particular (pianist.ts moves his hands).
+  { name: 'commuter', role: 'walker', clip: 'sit_chair', ...at(HOTEL_PIANO.x, HOTEL_PIANO.z + BENCH.sit), yaw: 0, piano: at(HOTEL_PIANO.x, HOTEL_PIANO.z) },
   // The night clerk behind the desk, writing in the register, looking up now and then.
   { name: 'clerk', role: 'staff', clip: 'desk', ...at(DESK_X + 0.75, 0.2), yaw: Math.PI / 2 },
   // The bellhop by the luggage cart, hands behind his back, watching the doors.
@@ -900,6 +906,13 @@ export function buildHotel(bag: ResourceBag): Hotel {
   palm(WW + 0.5, N + 0.5);
   palm(-2.3, S - 0.55);
   palm(E - 0.6, N + 0.6);
+  // The baby grand by the doors, its lid up toward the room; the bench, and the man on it, are not to be walked through.
+  {
+    const hy = hyProps(k, bag, 'hotel', { piano: [1.48, 1.56, 1.0] });
+    hy.prop('piano', HOTEL_PIANO.x, HOTEL_PIANO.z, 0);
+    k.solidAt(HOTEL_PIANO.x, HOTEL_PIANO.z + BENCH.z, 0.85, 0.75, 1.3);
+    void hy.load();
+  }
   // The floor lamp by the armchairs, a fringed shade.
   {
     const fl = k.piece(-6.9, -2.6);

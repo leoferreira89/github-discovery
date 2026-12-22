@@ -98,6 +98,7 @@ export class StreetSoundscape {
   private loops: {
     jazz: Emitter;
     bar: Emitter;
+    piano: Emitter;
     neon: Emitter;
     sizzle: Emitter;
     subway: Emitter;
@@ -152,6 +153,7 @@ export class StreetSoundscape {
     l.jazz.setFilter(Math.hypot(at.x - JAZZ.x, at.z - JAZZ.z) < 3 ? 2500 : 900);
     // The Last Call's talk, under its jukebox when a song is on.
     l.bar.setLevel(on * (s.barSong ? 0.6 : 1));
+    l.piano.setLevel(on);
     l.sizzle.setLevel(on);
     // The subway breathes; now and then a train goes under the street.
     if (this.outdoors) {
@@ -240,6 +242,7 @@ export class StreetSoundscape {
     return {
       jazz: spot(s.emitter('jazz', songs[0], { ...L.jazz, bus: 'music', playlist: songs, filter: { type: 'lowpass', freq: 900 } }), JAZZ),
       bar: spot(s.emitter('barMurmur', BEDS.bar, L.bar), bar),
+      piano: spot(s.emitter('piano', BEDS.piano, { ...L.piano, bus: 'music', filter: { type: 'lowpass', freq: 650 } }), STORY_SPOTS.hotelDoor),
       neon: s.emitter('neon', STREET_LOOPS.neon, L.neon),
       sizzle: spot(s.emitter('sizzle', STREET_LOOPS.sizzle, L.sizzle), sal),
       subway: spot(s.emitter('subway', STREET_LOOPS.subway, { ...L.subway, filter: { type: 'lowpass', freq: 1200 } }), SUBWAY_AT),

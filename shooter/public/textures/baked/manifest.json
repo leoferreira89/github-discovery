@@ -254,5 +254,13 @@
   "wrapT": 1001,
   "anisotropy": 2,
   "mips": true
+ },
+ "shop_interiors": {
+  "file": "shop_interiors.ktx2",
+  "srgb": true,
+  "wrapS": 1001,
+  "wrapT": 1001,
+  "anisotropy": 1,
+  "mips": true
  }
 }

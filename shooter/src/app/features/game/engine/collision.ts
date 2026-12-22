@@ -15,6 +15,8 @@ export interface Aabb {
   surface?: Surface;
   /** A map's edge: for Thomas's capsule it goes up 60 m, so no prop and no double jump gets him over it (2026-12-20). */
   sky?: boolean;
+  /** A car or a lorry: Thomas stands on its body, not on the top of its box (body-shape.ts, 2026-12-22). */
+  body?: boolean;
 }
 
 export interface Vec2 {

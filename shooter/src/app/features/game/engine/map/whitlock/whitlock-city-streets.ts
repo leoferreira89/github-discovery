@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ResourceBag } from '../kit';
+import { busNear, crossPosts } from './whitlock-city-near';
+import { CHROME, Geo, GLASS, HEAD, IRON, K, LANTERN, placed, TAIL, TYRE, Z4 } from './whitlock-city-geo';
 import {
   cityLamps,
+  crossStreetLamps,
   EL,
   FOG_K,
   groundAt,
@@ -52,10 +55,6 @@ import { WX } from './whitlock-layout';
  * No real lights, nothing casting or taking shadows.
  */
 
-const Z4: readonly number[] = [0, 0, 0, 0];
-/** Shading kinds (aKind): the ground's, then the solids'. */
-const K = { stretch: 0, crossing: 1, yard: 2, water: 3, solid: 10, glow: 11, paint: 12, glass: 13, model: 15 } as const;
-
 /** The lamp posts are built within this of O (further, only their glow: the skyline's). */
 const NEAR_POSTS = 95;
 /** Real models within these of the camera (and back out a little further: no flicker at the line). */
@@ -63,144 +62,26 @@ const CAR_NEAR = 45;
 /** And no more than this many of the painted cars at once (the nearest): each is 1.1-1.6k triangles. */
 const CARS_NEAR_MAX = 3;
 const PED_NEAR = 32;
+/** Lower than this (m) the eye is on the street: its bus and its nearest posts are drawn in full. */
+const STREET_EYE = 6;
 /** Not drawn past this from the camera (in the fog). */
 const HIDE_FAR = 180;
-/** The painted cars' far-LODs (tools/traffic_lods.cjs). */
-const TRAFFIC_MODELS = ['sedan', 'coupe', 'taxi', 'wagon'] as const;
+/**
+ * The painted cars' far-LODs (tools/traffic_lods.cjs): the 1940s fleet's (2026-12-22; the wagon and the rest were the
+ * nineties'), so that up close each hands over to its own full model (whitlock-street-life.ts) with the same outline.
+ */
+export const TRAFFIC_MODELS = ['sedan40', 'coupe40', 'taxi40', 'truck40', 'van40'] as const;
+export type TrafficKind = (typeof TRAFFIC_MODELS)[number];
+/** How often each is met: sedans, coupes and cabs mostly; the one bakery's van is a rare sight. */
+const TRAFFIC_MIX = [0, 1, 2, 0, 1, 3, 2, 0, 1, 2, 3, 4] as const;
+/** The parked ones, down the west street then the east one (PARKED): no two alike side by side. */
+const PARKED_MIX = [0, 1, 2, 3, 0, 1, 2, 1, 0, 3, 2, 4, 0] as const;
+/** Each one's lamps, as shares of the lights' own (at ±0.6, 0.71, ∓2.5 m): where its headlamps and tail lamps are. */
+const TRAFFIC_LAMPS: Record<TrafficKind, readonly [number, number, number]> = { sedan40: [1, 1, 1], coupe40: [1, 1, 1], taxi40: [1, 1, 1], truck40: [1, 1, 1], van40: [1, 1, 1] };
 const trafficUrl = (n: string): string => `models/hy/whitlock/traffic_${n}.glb`;
-/** Room kept in the batch for each painted car (the largest is under 1.7k triangles). */
+/** Room kept in the batch for each painted car (the largest is under 1.8k triangles). */
 const MODEL_VERTS = 2600;
 const MODEL_INDEX = 6000;
-
-// ---------------------------------------------------------------- geometry
-
-/** Geometry in the street shader's layout: position, normal, colour, kind, two vec4s (the street; a limb's swing). */
-class Geo {
-  readonly pos: number[] = [];
-  readonly nrm: number[] = [];
-  readonly col: number[] = [];
-  readonly kind: number[] = [];
-  readonly a: number[] = [];
-  readonly b: number[] = [];
-  readonly idx: number[] = [];
-  /** The transform for what is added next (null: as given). */
-  m: THREE.Matrix4 | null = null;
-  private readonly nm = new THREE.Matrix3();
-  private readonly v = new THREE.Vector3();
-  private readonly e1 = new THREE.Vector3();
-  private readonly e2 = new THREE.Vector3();
-
-  private vert(p: readonly number[], n: readonly number[], c: readonly number[], kind: number, A: readonly number[], B: readonly number[]): number {
-    this.v.set(p[0], p[1], p[2]);
-    if (this.m) this.v.applyMatrix4(this.m);
-    this.pos.push(this.v.x, this.v.y, this.v.z);
-    this.v.set(n[0], n[1], n[2]);
-    if (this.m) this.v.applyMatrix3(this.nm.getNormalMatrix(this.m));
-    this.v.normalize();
-    this.nrm.push(this.v.x, this.v.y, this.v.z);
-    this.col.push(c[0], c[1], c[2]);
-    this.kind.push(kind);
-    this.a.push(A[0], A[1], A[2], A[3]);
-    this.b.push(B[0], B[1], B[2], B[3]);
-    return this.pos.length / 3 - 1;
-  }
-
-  /** A quad a-b-c-d (wound to face n, whichever way it was given). */
-  quad(a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], n: readonly number[], col: readonly number[], kind: number, A = Z4, B = Z4): void {
-    this.e1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    this.e2.set(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
-    const flip = this.e1.cross(this.e2).dot(this.v.set(n[0], n[1], n[2])) < 0;
-    const i = [a, b, c, d].map((p) => this.vert(p, n, col, kind, A, B));
-    if (flip) this.idx.push(i[0], i[2], i[1], i[0], i[3], i[2]);
-    else this.idx.push(i[0], i[1], i[2], i[0], i[2], i[3]);
-  }
-
-  /** A triangle a-b-c (wound to face n). */
-  tri(a: readonly number[], b: readonly number[], c: readonly number[], n: readonly number[], col: readonly number[], kind: number, A = Z4): void {
-    this.e1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    this.e2.set(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
-    const flip = this.e1.cross(this.e2).dot(this.v.set(n[0], n[1], n[2])) < 0;
-    const i = [a, b, c].map((p) => this.vert(p, n, col, kind, A, Z4));
-    if (flip) this.idx.push(i[0], i[2], i[1]);
-    else this.idx.push(i[0], i[1], i[2]);
-  }
-
-  /** A box round (cx, cy, cz), size sx × sy × sz; no bottom unless asked. */
-  box(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, col: readonly number[], kind: number, A = Z4, bottom = false): void {
-    const [x0, x1, y0, y1, z0, z1] = [cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2, cz - sz / 2, cz + sz / 2];
-    this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], col, kind, A);
-    this.quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], col, kind, A);
-    this.quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], col, kind, A);
-    this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], col, kind, A);
-    this.quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], col, kind, A);
-    if (bottom) this.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], col, kind, A);
-  }
-
-  /** An upright prism round (cx, cz), `sides` faces, radius r0 at y0 to r1 at y1 (z squashed by sz); a lid if asked. */
-  prism(cx: number, cz: number, y0: number, y1: number, r0: number, r1: number, sides: number, col: readonly number[], kind: number, lid = false, A = Z4, sz = 1): void {
-    const at = (k: number, r: number, y: number): number[] => {
-      const a = (k / sides) * Math.PI * 2 + Math.PI / sides;
-      return [cx + Math.cos(a) * r, y, cz + Math.sin(a) * r * sz];
-    };
-    for (let k = 0; k < sides; k++) {
-      const am = ((k + 0.5) / sides) * Math.PI * 2 + Math.PI / sides;
-      const n = [Math.cos(am), (r0 - r1) / Math.max(0.01, y1 - y0), Math.sin(am) / sz];
-      this.quad(at(k, r0, y0), at(k + 1, r0, y0), at(k + 1, r1, y1), at(k, r1, y1), n, col, kind, A);
-      if (lid) this.tri(at(k, r1, y1), at(k + 1, r1, y1), [cx, y1, cz], [0, 1, 0], col, kind, A);
-    }
-  }
-
-  /** A cone (a canopy, a cap): rim radius r at y0, its point at y1; `under` its underside too. */
-  cone(cx: number, cz: number, y0: number, y1: number, r: number, sides: number, col: readonly number[], kind: number, under = false, underCol = col): void {
-    const at = (k: number): number[] => {
-      const a = (k / sides) * Math.PI * 2;
-      return [cx + Math.cos(a) * r, y0, cz + Math.sin(a) * r];
-    };
-    const top = [cx, y1, cz];
-    for (let k = 0; k < sides; k++) {
-      const am = ((k + 0.5) / sides) * Math.PI * 2;
-      this.tri(at(k), at(k + 1), top, [Math.cos(am) * (y1 - y0), r, Math.sin(am) * (y1 - y0)], col, kind);
-      if (under) this.tri(at(k), at(k + 1), [cx, y0 + (y1 - y0) * 0.6, cz], [0, -1, 0], underCol, kind);
-    }
-  }
-
-  /** Another geometry's triangles (its own normals; its colours if `col` is 'vertex'). */
-  mesh(g: THREE.BufferGeometry, col: readonly number[] | 'vertex', kind: number): void {
-    const p = g.getAttribute('position');
-    const n = g.getAttribute('normal');
-    const c = col === 'vertex' ? g.getAttribute('color') : null;
-    const base = this.pos.length / 3;
-    for (let i = 0; i < p.count; i++) {
-      const cc = col === 'vertex' ? (c ? [c.getX(i), c.getY(i), c.getZ(i)] : [0.1, 0.1, 0.1]) : col;
-      this.vert([p.getX(i), p.getY(i), p.getZ(i)], n ? [n.getX(i), n.getY(i), n.getZ(i)] : [0, 1, 0], cc, kind, Z4, Z4);
-    }
-    const idx = g.getIndex();
-    if (idx) for (let i = 0; i < idx.count; i++) this.idx.push(base + idx.getX(i));
-    else for (let i = 0; i < p.count; i++) this.idx.push(base + i);
-  }
-
-  geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
-    g.setAttribute('aCol', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aKind', new THREE.Float32BufferAttribute(this.kind, 1));
-    g.setAttribute('aA', new THREE.Float32BufferAttribute(this.a, 4));
-    g.setAttribute('aB', new THREE.Float32BufferAttribute(this.b, 4));
-    g.setIndex(this.idx);
-    g.computeBoundingSphere();
-    g.computeBoundingBox();
-    return g;
-  }
-}
-
-/** Runs `f` with g's transform set to a turn (about y) and a place. */
-function placed(g: Geo, x: number, y: number, z: number, ry: number, f: () => void): void {
-  const prev = g.m;
-  g.m = new THREE.Matrix4().makeRotationY(ry).setPosition(x, y, z);
-  f();
-  g.m = prev;
-}
 
 // ---------------------------------------------------------------- the ground
 
@@ -294,9 +175,6 @@ function buildGround(g: Geo): void {
 
 // ---------------------------------------------------------------- the furniture
 
-const IRON = lin(0x141618);
-const LANTERN = [1.0, 0.72, 0.42].map((v) => v * 2.4);
-
 /** A cast-iron lamp post: its fluted foot, the post, the arm out over the kerb, the lantern and its cap. */
 function lampPost(g: Geo, l: CityLamp): void {
   const y = groundAt(l.x, l.z);
@@ -359,7 +237,9 @@ function newsstand(g: Geo, x: number, z: number, ry: number): void {
 /** The furniture: posts at every near lamp, a hydrant on most near stretches, mailboxes and newsstands at corners. */
 function buildFurniture(g: Geo, lamps: readonly CityLamp[]): void {
   const r = rng(0xf1e7);
-  for (const l of lamps) if (Math.hypot(l.x - O.x, l.z - O.z) < NEAR_POSTS) lampPost(g, l);
+  // (The map's two cross streets' own are apart, with a near model: crossPosts.)
+  const cross = new Set(crossStreetLamps().map((l) => `${l.x} ${l.z}`));
+  for (const l of lamps) if (Math.hypot(l.x - O.x, l.z - O.z) < NEAR_POSTS && !cross.has(`${l.x} ${l.z}`)) lampPost(g, l);
   for (const p of streetPieces()) {
     if (p.b) continue;
     const [x0, x1, z0, z1] = p.rect;
@@ -391,12 +271,6 @@ function buildFurniture(g: Geo, lamps: readonly CityLamp[]): void {
 }
 
 // ---------------------------------------------------------------- what moves: the shapes
-
-const GLASS = lin(0x0c1014);
-const CHROME = lin(0x8a8c90);
-const TYRE = lin(0x080808);
-const HEAD = [1.0, 0.9, 0.7].map((v) => v * 3.0);
-const TAIL = [1.0, 0.08, 0.04].map((v) => v * 2.2);
 
 /** The low car: a 1940s fastback's side (fenders, hood, trunk, its arches) and greenhouse, extruded; front at −z. */
 function farCar(): THREE.BufferGeometry {
@@ -1066,7 +940,7 @@ function lightsGeometry(): THREE.BufferGeometry {
 
 // ---------------------------------------------------------------- the build
 
-interface Mover {
+export interface Mover {
   id: number;
   path: Path;
   speed: number;
@@ -1087,9 +961,26 @@ interface Mover {
   car: boolean;
   /** Parked (it stays put): the painted one whenever it is near, not one of the few the traffic is held to. */
   parked?: boolean;
+  /** The bus: its near model by distance alone, and only from the street. */
+  bus?: boolean;
   /** How far from the camera it was last placed. */
   dist: number;
+  /** Where it was last placed (world), which way it faces, its nose's pitch, and the street lamps' light there. */
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  lamp: number;
+  /** A car: which of the fleet; a walker: under an umbrella. */
+  kind?: TrafficKind;
+  umbrella?: boolean;
+  /** One of the real models stands in for it now (whitlock-street-life.ts): not drawn here. */
+  taken: boolean;
 }
+
+/** What every mover starts with. */
+const AT_REST = { isNear: false, dist: 1e9, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lamp: 0, taken: false } as const;
 
 export interface CityStreets {
   /** The one draw of it all, and the cars' lamps. */
@@ -1108,6 +999,10 @@ export interface CityStreets {
   geos: { cars: readonly number[]; walkers: readonly number[] };
   /** The parked cars' instances (they are cars that do not move). */
   parked: readonly number[];
+  /** Everything that drives or walks, as last placed. */
+  movers: readonly Mover[];
+  /** Hands a mover over to a real model (its instance is not drawn; its lamps are), or takes it back. */
+  take(m: Mover, on: boolean): void;
 }
 
 export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opts: { models: boolean }): CityStreets {
@@ -1117,6 +1012,14 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
   const stat = new Geo();
   buildGround(stat);
   buildFurniture(stat, lamps);
+  /** The posts down one of the map's two cross streets (west -1, east 1), plain or in full. */
+  const posts = (near: boolean, side: -1 | 1): THREE.BufferGeometry => {
+    const g = new Geo();
+    const own = crossStreetLamps().filter((l) => (l.x > O.x ? 1 : -1) === side);
+    for (const l of own) if (near) crossPosts(g, l);
+      else lampPost(g, l);
+    return g.geometry();
+  };
   const shapes = {
     static: stat.geometry(),
     farCar: farCar(),
@@ -1125,6 +1028,11 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
     pedFar: farWalker(false),
     pedFarUmb: farWalker(true),
     bus: bus(),
+    busNear: busNear(),
+    postsW: posts(false, -1),
+    postsE: posts(false, 1),
+    postsNearW: posts(true, -1),
+    postsNearE: posts(true, 1),
     tram: streetcar(),
     el: elCar(),
   };
@@ -1154,7 +1062,7 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
     const speed = (nearMap ? 7 : 9) + r() * 2.5;
     for (let i = 0; i < n; i++) {
       const phase = ((i + 0.3 * r()) / n) * path.len;
-      carSpecs.push({ path, speed, phase, model: Math.floor(r() * TRAFFIC_MODELS.length), tint: new THREE.Color().setRGB(...lin(PAINT[Math.floor(r() * PAINT.length)])), bus: ri === 1 && i === 1 });
+      carSpecs.push({ path, speed, phase, model: TRAFFIC_MIX[Math.floor(r() * TRAFFIC_MIX.length)], tint: new THREE.Color().setRGB(...lin(PAINT[Math.floor(r() * PAINT.length)])), bus: ri === 1 && i === 1 });
     }
   });
   const walkers: { path: Path; speed: number; phase: number; umbrella: boolean; tint: THREE.Color; lift: number }[] = [];
@@ -1190,7 +1098,7 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
   );
   const trams = [0, 0.5].map((phase) => ({ path: tramPath, phase }));
 
-  const nInst = 1 + carSpecs.length + PARKED.length + walkers.length + trams.length + EL.tracks.length * EL.cars;
+  const nInst = 5 + carSpecs.length + PARKED.length + walkers.length + trams.length + EL.tracks.length * EL.cars;
   const mat = bag.track(
     new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
@@ -1214,6 +1122,11 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
     pedFar: mesh.addGeometry(shapes.pedFar),
     pedFarUmb: mesh.addGeometry(shapes.pedFarUmb),
     bus: mesh.addGeometry(shapes.bus),
+    busNear: mesh.addGeometry(shapes.busNear),
+    postsW: mesh.addGeometry(shapes.postsW),
+    postsE: mesh.addGeometry(shapes.postsE),
+    postsNearW: mesh.addGeometry(shapes.postsNearW),
+    postsNearE: mesh.addGeometry(shapes.postsNearE),
     tram: mesh.addGeometry(shapes.tram),
     el: mesh.addGeometry(shapes.el),
   };
@@ -1224,13 +1137,23 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
   const white = new THREE.Vector4(1, 1, 1, 1);
   const staticId = mesh.addInstance(gid.static);
   mesh.setColorAt(staticId, white);
+  // The cross streets' posts (west, east): plain from above and from the avenue's far half, in full from the near one.
+  const postsFar = [mesh.addInstance(gid.postsW), mesh.addInstance(gid.postsE)];
+  const postsNear = [mesh.addInstance(gid.postsNearW), mesh.addInstance(gid.postsNearE)];
+  for (const id of [...postsFar, ...postsNear]) mesh.setColorAt(id, new THREE.Vector4(1, 1, 1, 0.8));
 
   // ------------------------------------------------ the instances
   const lightsList: Mover[] = [];
   for (const c of carSpecs) {
     const id = mesh.addInstance(c.bus ? gid.bus : gid.farCar);
-    const m: Mover = { id, path: c.path, speed: c.bus ? 6 : c.speed, phase: c.phase, far: c.bus ? gid.bus : gid.farCar, near: c.bus ? gid.bus : (modelIds[c.model] ?? gid.farCar), nearR: CAR_NEAR, light: -1, tint: c.tint, lift: 0, isNear: false, car: true, dist: 1e9 };
-    if (c.bus) m.lightScale = new THREE.Vector3(1.35, 1.1, 2.16);
+    const m: Mover = { id, path: c.path, speed: c.bus ? 6 : c.speed, phase: c.phase, far: c.bus ? gid.bus : gid.farCar, near: c.bus ? gid.busNear : (modelIds[c.model] ?? gid.farCar), nearR: CAR_NEAR, light: -1, tint: c.tint, lift: 0, car: true, ...AT_REST };
+    if (c.bus) {
+      m.bus = true;
+      m.lightScale = new THREE.Vector3(1.35, 1.1, 2.16);
+    } else {
+      m.kind = TRAFFIC_MODELS[c.model];
+      m.lightScale = new THREE.Vector3(...TRAFFIC_LAMPS[m.kind]);
+    }
     movers.push(m);
     lightsList.push(m);
   }
@@ -1247,16 +1170,16 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
       0,
     );
     const tint = new THREE.Color().setRGB(...lin(PAINT[Math.floor(r() * PAINT.length)]));
-    movers.push({ id, path, speed: 0, phase: 0, far: gid.farCar, near: modelIds[i % Math.max(1, nModels)] ?? gid.farCar, nearR: CAR_NEAR, light: -1, tint, lift: 0, isNear: false, car: true, parked: true, dist: 1e9 });
+    movers.push({ id, path, speed: 0, phase: 0, far: gid.farCar, near: modelIds[PARKED_MIX[i % PARKED_MIX.length]] ?? gid.farCar, nearR: CAR_NEAR, light: -1, tint, lift: 0, car: true, parked: true, kind: TRAFFIC_MODELS[PARKED_MIX[i % PARKED_MIX.length]], ...AT_REST });
     parked.push(id);
   });
   for (const w of walkers) {
     const far = w.umbrella ? gid.pedFarUmb : gid.pedFar;
     const near = w.umbrella ? gid.pedNearUmb : gid.pedNear;
-    movers.push({ id: mesh.addInstance(far), path: w.path, speed: w.speed, phase: w.phase, far, near, nearR: PED_NEAR, light: -1, tint: w.tint, lift: w.lift, isNear: false, car: false, dist: 1e9 });
+    movers.push({ id: mesh.addInstance(far), path: w.path, speed: w.speed, phase: w.phase, far, near, nearR: PED_NEAR, light: -1, tint: w.tint, lift: w.lift, car: false, umbrella: w.umbrella, ...AT_REST });
   }
   for (const t of trams) {
-    const m: Mover = { id: mesh.addInstance(gid.tram), path: t.path, speed: 7, phase: t.phase, far: gid.tram, near: gid.tram, nearR: 0, light: -1, tint: new THREE.Color(1, 1, 1), lift: 0, dwell: 12, isNear: false, car: true, dist: 1e9, lightScale: new THREE.Vector3(0.25, 1.2, 2.86) };
+    const m: Mover = { id: mesh.addInstance(gid.tram), path: t.path, speed: 7, phase: t.phase, far: gid.tram, near: gid.tram, nearR: 0, light: -1, tint: new THREE.Color(1, 1, 1), lift: 0, dwell: 12, car: true, ...AT_REST, lightScale: new THREE.Vector3(0.25, 1.2, 2.86) };
     movers.push(m);
     lightsList.push(m);
   }
@@ -1392,18 +1315,23 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
     m.dist = d;
     // A little further out to go back to the low one than to come in (no flicker at the line).
     const key = d - (m.isNear ? 4 : 0);
-    const near = key < (m.car && m.near !== m.far && !m.parked ? carLimit : m.nearR);
+    const near = m.bus ? low && key < m.nearR : key < (m.car && m.near !== m.far && !m.parked ? carLimit : m.nearR);
     if (near !== m.isNear) {
       m.isNear = near;
       mesh.setGeometryIdAt(m.id, near ? m.near : m.far);
     }
-    mesh.setVisibleAt(m.id, streetLevel && d < HIDE_FAR);
+    mesh.setVisibleAt(m.id, streetLevel && d < HIDE_FAR && !m.taken);
     const yf = groundAt(at.x + at.hx * 2, 0);
     const yb = groundAt(at.x - at.hx * 2, 0);
-    e.set(m.car ? Math.atan2(yf - yb, 4) : 0, Math.atan2(-at.hx, -at.hz), 0);
+    m.x = wx;
+    m.y = y;
+    m.z = at.z;
+    m.yaw = Math.atan2(-at.hx, -at.hz);
+    m.pitch = m.car ? Math.atan2(yf - yb, 4) : 0;
+    e.set(m.pitch, m.yaw, 0);
     mtx.compose(p.set(wx, y, at.z), q.setFromEuler(e), one);
     mesh.setMatrixAt(m.id, mtx);
-    const lk = lampLight(at.x, at.z);
+    const lk = (m.lamp = lampLight(at.x, at.z));
     mesh.setColorAt(m.id, col.set(m.tint.r, m.tint.g, m.tint.b, lk));
     if (m.light >= 0) {
       if (d >= HIDE_FAR) mtx.makeScale(0, 0, 0);
@@ -1413,21 +1341,37 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
   };
   const elStart = EL.tracks.map((_, ti) => (ti === 0 ? EL.z0 - EL.loop / 2 : EL.z1 + EL.loop / 2));
   let streetLevel = true;
+  /** The eye is down on the street (or in the shops), not on the landings or the roofs. */
+  let low = false;
+  /** Which street's posts are in full: 0 west, 1 east, -1 neither, null all of them (nobody looks: the warm-up). */
+  let inFull: number | null = null;
+  const showPosts = (): void => {
+    postsFar.forEach((id, i) => mesh.setVisibleAt(id, streetLevel && inFull !== i));
+    postsNear.forEach((id, i) => mesh.setVisibleAt(id, streetLevel && (inFull === null || inFull === i)));
+  };
   const setStreetLevel = (on: boolean): boolean => {
     if (on === streetLevel) return false;
     streetLevel = on;
     mesh.setVisibleAt(staticId, on);
+    showPosts();
     lights.visible = on;
     if (!on) for (const m of movers) mesh.setVisibleAt(m.id, false);
     return on;
   };
   // The painted cars: the nearest few (by last frame's distances) within CAR_NEAR.
-  const swappable = movers.filter((m) => m.car && m.near !== m.far && !m.parked);
+  const swappable = movers.filter((m) => m.car && m.near !== m.far && !m.parked && !m.bus);
   const best = new Float64Array(CARS_NEAR_MAX);
   let carLimit = CAR_NEAR;
   const update = (time: number, cam: THREE.Vector3 | null): void => {
+    low = cam !== null && cam.y < STREET_EYE;
+    const full = cam === null ? null : !low ? -1 : cam.x < X(O.x) ? 0 : 1;
+    if (full !== inFull) {
+      inFull = full;
+      showPosts();
+    }
     best.fill(1e9);
     for (const m of swappable) {
+      if (m.taken) continue; // (a real model has it)
       let d = m.dist - (m.isNear ? 4 : 0);
       for (let k = 0; k < CARS_NEAR_MAX; k++) {
         if (d < best[k]) {
@@ -1474,5 +1418,9 @@ export function buildCityStreets(bag: ResourceBag, clock: { value: number }, opt
   };
 
   const geos = { cars: [gid.farCar, ...modelIds], walkers: [gid.pedNear, gid.pedNearUmb, gid.pedFar, gid.pedFarUmb] };
-  return { mesh, lights, update, setStreetLevel, ready, trisIn, geos, parked };
+  const take = (m: Mover, on: boolean): void => {
+    m.taken = on;
+    mesh.setVisibleAt(m.id, streetLevel && !on && m.dist < HIDE_FAR);
+  };
+  return { mesh, lights, update, setStreetLevel, ready, trisIn, geos, parked, movers, take };
 }

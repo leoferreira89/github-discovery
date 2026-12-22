@@ -21,7 +21,7 @@ export interface ShopItem {
 }
 
 export const SHOP_ITEMS: readonly ShopItem[] = [
-  { id: 'silenced', label: '.32 ROUNDS × 8', note: 'For the quiet pistol.', price: 6, goods: { kind: 'ammo', weapon: 'silenced', amount: 8 } },
+  { id: 'silenced', label: '.32 SUB-SONIC × 8', note: 'Sub-sonic rounds, for the silenced pistol.', price: 6, goods: { kind: 'ammo', weapon: 'silenced', amount: 8 } },
   { id: 'shotgun', label: 'BUCKSHOT × 5', note: 'Twelve gauge.', price: 8, goods: { kind: 'ammo', weapon: 'shotgun', amount: 5 } },
   { id: 'thompson', label: 'DRUM, .45 × 30', note: 'For the Thompson.', price: 15, goods: { kind: 'ammo', weapon: 'thompson', amount: 30 } },
   { id: 'syringe', label: 'SYRINGE', note: 'Army surplus. Two seconds, and it takes the edge off.', price: 6, goods: { kind: 'syringe' } },

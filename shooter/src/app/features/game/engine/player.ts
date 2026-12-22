@@ -380,6 +380,7 @@ export class Player {
       const winding = this.diving !== null && this.divePhase === 'wind';
       this.motion.fade = winding ? 0.32 : undefined; // slower than the wind-up lasts: a half squat, not down on his heels
       this.motion.clipTime = this.diving !== null && !winding ? this.diveClip : undefined;
+      this.motion.gunUp = faceCamera;
       this.motion.aim = this.diving !== null && !winding && this.divePhase !== 'up' ? this.aimDir : undefined;
       this.motion.drag = this.dragging && this.diving === null ? this.dragAt : undefined;
       this.model.animate(dt, this.motion);

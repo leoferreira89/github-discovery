@@ -153,6 +153,8 @@ export class Physics {
   private readonly loose: Loose[] = [];
   private readonly byRoot = new Map<THREE.Object3D, Loose>();
   private ragdolls: Ragdoll[] = [];
+  /** The cars' boxes, until their bodies are known (setBody). */
+  private readonly cars = new Map<Aabb, { fixed: RAPIER.RigidBody; boxes: RAPIER.Collider[] }>();
 
   private constructor(readonly world: RAPIER.World) {}
 
@@ -187,8 +189,20 @@ export class Physics {
     for (const b of boxes) {
       // A map's edge (sky): as tall as the sky for the capsules; bullets and sight still see it at its own height.
       const top = b.sky ? Math.max(b.maxY, SKY) : b.maxY;
-      for (const t of tiles({ ...b, maxY: top })) w.createCollider(box(t).setFriction(0.7), fixed);
+      const made = tiles({ ...b, maxY: top }).map((t) => w.createCollider(box(t).setFriction(0.7), fixed));
+      if (b.body) this.cars.set(b, { fixed, boxes: made });
     }
+  }
+
+  /** A car's own body, in convex solids, in place of its box (body-shape.ts). Once; without solids the box stays. */
+  setBody(b: Aabb, solids: readonly Float32Array[]): void {
+    const car = this.cars.get(b);
+    if (!car) return;
+    const hulls = solids.map((p) => RAPIER.ColliderDesc.convexHull(p)).filter((d): d is RAPIER.ColliderDesc => d !== null);
+    if (!hulls.length) return;
+    for (const h of hulls) this.world.createCollider(h.setFriction(0.7), car.fixed);
+    for (const c of car.boxes) this.world.removeCollider(c, false);
+    this.cars.delete(b);
   }
 
   /**

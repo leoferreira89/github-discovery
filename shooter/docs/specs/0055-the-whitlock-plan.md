@@ -366,3 +366,24 @@ the road is block with buildings".
   the invisible edges), in a batched group of their own shown only from the avenue.
 - **Budget**: no new materials; the ground views down the cross streets 133-140k triangles, 32-41 draws (boxed); the
   avenue's start 157k / 82; the roofs unchanged (Mercantile west 110 draws). New views in `whitlock.spec.ts`.
+
+## As built (2026-12-22): the avenue's two ends, up close
+
+The user: at both ends of the street "you can see people and cars, but the detailing is really weak. I understand that
+from the rooftop, but up close the detail should be good".
+- **People and cars** (`whitlock-street-life.ts`): with the eye down on the avenue near an end, the nearest walkers and
+  cars of the streets' batch are handed to the game's real models at the same places, the batch's instance hidden:
+  Delancey's rigged people (11, nobody twice; the step comes from the distance walked, so no foot slides; umbrellas
+  rebuilt as one mesh) and the 1940s fleet (12k near, low twin past 16 m). At most 10 people and 7 cars (Low: 5 and 4,
+  `streetLife` in `graphics.ts`). Swaps happen some 50 m off or behind a corner. Lit by the batch's own lamps (no lights).
+- **The traffic is the forties' now** in the batch too: `traffic_*40.glb` (`tools/traffic_lods.cjs`), for the nineties'
+  cars (`traffic_{sedan,coupe,taxi,wagon}.glb`, no longer used).
+- **Near models in the batch** (`whitlock-city-near.ts`, no draws): the cross streets' bishop's-crook lamp posts, the bus.
+- **What faces the avenue** (`whitlock-ends.ts`): real fronts with rooms behind the windows, doors, cornices and three
+  shops an end, before the painted blocks; zones `endW`/`endE`, shown from the avenue's near part and only in view.
+- **The barriers**: stripes painted within the rail; NO PARKING reads whole (sheets `wl:371`, `wl:431` baked again).
+- **Budget, flagged**: `whitlock.spec.ts` holds the avenue's views to 165k (was 160k; the rest stay at 160k) and the
+  materials under 43 (was 40). The people and cars are outside that count. In game (High, whole frame, before -> after):
+  west across 72 -> 87 draws, 296k -> 386k triangles; west north 94 -> 102, 308k -> 401k; west south 83 -> 97,
+  322k -> 435k; east across 70 -> 84, 294k -> 338k. The pool costs 0.2-0.3 ms of CPU. None of it is drawn from the roofs.
+- **Left**: the streetcar and the El stay low (behind the blocks from the avenue); past z ±32 the blocks are painted.

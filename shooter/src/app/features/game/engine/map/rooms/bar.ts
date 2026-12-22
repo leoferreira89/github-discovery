@@ -87,6 +87,8 @@ export interface RoomPerson {
   hold?: 'pint' | 'tumbler';
   /** Talking with the others of the same group, by turns: `clip` while it's their turn, `turn` seconds each. */
   talk?: { group: string; clip: string; turn: readonly [number, number] };
+  /** At the piano whose middle is here: his hands play it (pianist.ts). */
+  piano?: { x: number; z: number };
   /** A tint over their clothes, so a face seen twice isn't the same man twice. */
   tint?: number;
 }

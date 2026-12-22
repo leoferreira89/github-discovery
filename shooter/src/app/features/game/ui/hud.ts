@@ -1,5 +1,6 @@
 import { Component, computed, inject } from '@angular/core';
 import { bindings, codeLabel } from '../engine/bindings';
+import { type HealKind, healWith } from '../engine/loot';
 import { WEAPON_ORDER, WEAPONS } from '../engine/weapon';
 import { GameStore } from '../state/game-store';
 
@@ -14,9 +15,11 @@ export class Hud {
   protected readonly store = inject(GameStore);
   protected readonly guns = WEAPON_ORDER.map((id) => WEAPONS[id]);
   /** Crosshair arm offset in px, derived from weapon spread. */
-  /** The keys for the two things that heal him, as they are bound now. */
-  protected keys(): { syringe: string; medkit: string; eat: string } {
-    return { syringe: codeLabel(bindings().syringe), medkit: codeLabel(bindings().medkit), eat: codeLabel(bindings().eat) };
+  /** The healing key, as it is bound now, shown by whichever it would use. */
+  protected healKey(kind: HealKind): string {
+    const s = this.store;
+    const next = healWith({ syringes: s.syringes(), medkits: s.medkits() }, s.health(), s.maxHealth());
+    return next === kind ? ` · ${codeLabel(bindings().heal)}` : '';
   }
   protected readonly crosshairGap = computed(() => Math.round(5 + this.store.spread() * 550));
 }

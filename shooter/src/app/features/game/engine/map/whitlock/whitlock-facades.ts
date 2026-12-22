@@ -14,7 +14,9 @@ import { Face, type FaceDir, type Lintel, P, type WinOpts, type WKit } from './w
 export interface ShopSpec {
   a0: number;
   a1: number;
-  sign: SignKey;
+  sign?: SignKey;
+  /** Or its name in gold leaf on the board (the ends' shops: whitlock-ends.ts). */
+  board?: LetterKey;
   room: RoomKey;
   bright: number;
   /** The door at the left or the right end (seen from outside). */
@@ -246,7 +248,8 @@ export function shopfront(w: WKit, f: Face, s: ShopSpec, groundH: number): void 
   const fc = (ul + ur) / 2;
   w.piece(f.g, 'fascia', fc, top + 0.02, 0, fw, 1, 1, { paint: frame });
   w.box(f.g, frame, fc, top + 0.3, 0.03, fw, 0.5, 0.06);
-  w.sign(f.g, s.sign, Math.min(fw - 0.5, 5.4), 0.4, fc, top + 0.3, 0.065, 0, 0, s.lit ?? false);
+  if (s.board) w.letter(f.g, s.board, 2.3, fc, top + 0.29, 0.065);
+  if (s.sign) w.sign(f.g, s.sign, Math.min(fw - 0.5, 5.4), 0.4, fc, top + 0.3, 0.065, 0, 0, s.lit ?? false);
   if (s.awning) {
     // The awning in metre lengths along the front, its stripes the sign sheet's; iron arms out to its front bar.
     const aw = ur - ul + 0.1;

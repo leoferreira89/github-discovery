@@ -76,6 +76,7 @@ import { LoadingScreen } from './ui/loading-screen';
       (menuRequested)="toMenu()"
       (spendAttribute)="engine?.spendAttribute($event)"
       (spendSkill)="engine?.spendSkill($event)"
+      (useItem)="engine?.startHeal($event)"
     />
   `,
   styles: `

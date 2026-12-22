@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { marksAsMoving } from '../bullet-shapes';
 import { AVENUE, SIDE_STREET, STREET_LANE } from './layout';
 import { farModels } from '../index-lod';
 import { CAR_FAR, CAR_MODELS } from './cars';
@@ -285,6 +286,7 @@ export function hornFor(car: HornState, blocker: Blocker, dt: number): 'horn' | 
 export class Traffic {
   private readonly group = new THREE.Group();
   private readonly cars: Car[] = [];
+  private readonly shapes: { root: THREE.Object3D; radius: number }[] = [];
   private readonly glow = glowTexture();
   private throughTimer = 1;
   private crossTimer = 4;
@@ -297,6 +299,7 @@ export class Traffic {
 
   constructor(scene: THREE.Scene, models: Promise<THREE.Object3D | null>) {
     scene.add(this.group);
+    marksAsMoving(this.group);
     void models.then((scene) => {
       if (!scene || this.disposed) return;
       const bodies = CAR_MODELS.map((n) => scene.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o);
@@ -305,6 +308,11 @@ export class Traffic {
       // Some already on the avenue, so it isn't empty when the street comes up.
       for (const [north, at] of [[true, 0.3], [false, 0.55], [true, 0.8]] as const) this.start(throughRoute(north), 'through', -1, at);
     });
+  }
+
+  /** The cars themselves, for what a bullet meets (bullet-shapes.ts); the ones off the road aren't visible. */
+  get bodies(): readonly { root: THREE.Object3D; radius: number }[] {
+    return this.shapes;
   }
 
   private makeCar(body: THREE.Object3D): Car {
@@ -331,6 +339,8 @@ export class Traffic {
     root.visible = false;
     this.group.add(root);
     farModels.add(model, CAR_FAR, 2.6);
+    root.userData['surface'] = 'metal';
+    this.shapes.push({ root, radius: Math.hypot(box.max.x, box.max.y, Math.max(-box.min.z, box.max.z)) });
     return { root, front: -box.min.z, rear: box.max.z, halfW: Math.max(-box.min.x, box.max.x), head, brake, path: null, kind: 'through', spot: -1, s: 0, v: 0, parked: 0, stuck: 0, waited: 0, honked: false, leaned: false, hornCd: 0, brakeCd: 0, x: 0, z: 0, heading: 0 };
   }
 
